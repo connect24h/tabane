@@ -1,0 +1,36 @@
+import { collect } from '../../app/collect.ts';
+import type { CollectResult } from '../../app/collect.ts';
+import { loadAppConfig } from '../../app/config.ts';
+import { parseOptions } from '../args.ts';
+import type { CliIO } from '../io.ts';
+
+/** Reports individual source failures as warnings without failing the collection. */
+export function printCollectionWarnings(result: CollectResult, io: CliIO): void {
+  for (const failure of result.failures) io.stderr.write(`Warning: ${failure.id}: ${failure.error}\n`);
+  for (const problem of result.problems) io.stderr.write(`Warning: ${problem}\n`);
+}
+
+/** Collects local usage and reports the write and publish results. */
+export async function collectCommand(args: readonly string[], io: CliIO): Promise<number> {
+  const { values } = parseOptions(args, {
+    backfill: { type: 'boolean' },
+    'no-publish': { type: 'boolean' },
+    reencrypt: { type: 'boolean' },
+  });
+  if (values.help) {
+    io.stdout.write(
+      'Usage: tabane collect [--backfill] [--no-publish] [--reencrypt]\nRead all retained logs with --backfill; skip publishing with --no-publish;\nrewrite every month for the current recipients with --reencrypt (after changing keys).\n',
+    );
+    return 0;
+  }
+  const result = await collect(await loadAppConfig(io.context), io.context, {
+    backfill: values.backfill === true,
+    publish: values['no-publish'] !== true,
+    reencrypt: values.reencrypt === true,
+  });
+  io.stdout.write(
+    `Changed months: ${result.changed.join(', ') || 'none'}\nWritten: ${result.written.length}\nPublished: ${result.published ? 'yes' : 'no'}\n`,
+  );
+  printCollectionWarnings(result, io);
+  return 0;
+}

@@ -1,0 +1,170 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { claudeDefaults, createClaudeSource, parseClaudeStatusInput } from './index.ts';
+
+const roots: string[] = [];
+const since = new Date('2026-01-02T00:00:00Z');
+const ctx = { since, now: new Date('2026-01-03T00:00:00Z'), signal: new AbortController().signal };
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map(async (root) => rm(root, { recursive: true, force: true })));
+});
+
+it('deduplicates assistant messages across files with the last valid line winning', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const line = (id: string, output: number, timestamp = since.toISOString(), model = 'claude-sonnet-5') =>
+    JSON.stringify({
+      timestamp,
+      message: {
+        id,
+        role: 'assistant',
+        model,
+        usage: { input_tokens: 10, cache_read_input_tokens: 20, cache_creation_input_tokens: 5, output_tokens: output },
+      },
+    });
+  await writeFile(
+    join(root, 'a.jsonl'),
+    [
+      line('same', 1),
+      line('old', 10, '2026-01-01T00:00:00Z'),
+      line('synthetic', 10, undefined, '<synthetic>'),
+      '{broken',
+      '{"message":{"usage":{"input_tokens":-1}}}',
+      'null',
+    ].join('\n'),
+  );
+  await writeFile(join(root, 'b.jsonl'), [line('same', 9), line('second', 2, undefined, 'unpriced-model')].join('\n'));
+  const source = createClaudeSource({ projectsDirs: [root, root], snapshotPaths: [] });
+  expect(source.id).toBe('claude');
+  const result = await source.read(ctx);
+  expect(result.events).toHaveLength(2);
+  expect(result.events[0]).toEqual({
+    at: since,
+    model: 'claude-sonnet-5',
+    tokens: { input: 10, cachedInput: 20, cacheWrite: 5, output: 9 },
+    costUsd: 0.0001265,
+  });
+  expect(result.events[1]?.costUsd).toBeNull();
+});
+
+it('parses status input with epoch or ISO resets and strips unrelated fields', () => {
+  const iso = '2026-01-04T00:00:00.000Z';
+  const result = parseClaudeStatusInput({
+    timestamp: since.getTime() / 1000,
+    rate_limits: {
+      five_hour: { used_percentage: 120, resets_at: Date.parse(iso) / 1000 },
+      seven_day: { used_percentage: 31, resets_at: iso },
+    },
+    private: 'ignored',
+  });
+  expect(result).toEqual({
+    observedAt: since.toISOString(),
+    windows: [
+      { name: '5h', usedPercent: 100, resetsAt: iso },
+      { name: '7d', usedPercent: 31, resetsAt: iso },
+    ],
+    notes: [],
+  });
+  expect(parseClaudeStatusInput({ observedAt: iso }).observedAt).toBe(iso);
+  expect(parseClaudeStatusInput(null).windows).toEqual([]);
+  expect(
+    parseClaudeStatusInput({ rate_limits: { five_hour: { used_percentage: -1, resets_at: 1e100 } } }).windows[0]
+      ?.usedPercent,
+  ).toBeNull();
+});
+
+it('uses the newest valid snapshot and tolerates missing directories and malformed snapshots', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const older = join(root, 'older.json');
+  const newer = join(root, 'newer.json');
+  const invalid = join(root, 'invalid.json');
+  await writeFile(
+    older,
+    JSON.stringify({ timestamp: since.getTime() / 1000, rate_limits: { five_hour: { used_percentage: 12 } } }),
+  );
+  await writeFile(
+    newer,
+    JSON.stringify({ observedAt: ctx.now.toISOString(), rate_limits: { five_hour: { used_percentage: 44 } } }),
+  );
+  await writeFile(invalid, '{broken');
+  const result = await createClaudeSource({
+    projectsDirs: [join(root, 'missing')],
+    snapshotPaths: [newer, invalid, older],
+  }).read(ctx);
+  expect(result.events).toEqual([]);
+  expect(result.limits?.windows[0]?.usedPercent).toBe(44);
+  const empty = await createClaudeSource({ projectsDirs: [], snapshotPaths: [join(root, 'missing')] }).read(ctx);
+  expect(empty.limits?.windows).toEqual([]);
+});
+
+it('computes default paths from injected home, environment and state directories', () => {
+  const homeDir = join(tmpdir(), 'synthetic-home');
+  const stateDir = join(tmpdir(), 'synthetic-state');
+  expect(claudeDefaults({ homeDir, stateDir, env: {} })).toEqual({
+    projectsDirs: [join(homeDir, '.config/claude/projects'), join(homeDir, '.claude/projects')],
+    snapshotPaths: [join(stateDir, 'claude-status.json')],
+  });
+  expect(
+    claudeDefaults({ homeDir, stateDir, env: { CLAUDE_CONFIG_DIR: join(homeDir, 'custom') } }).projectsDirs,
+  ).toEqual([join(homeDir, 'custom/projects')]);
+});
+
+it('falls back from empty ids without dropping usage or merging unrelated responses', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const record = (ids: object, output: number) =>
+    JSON.stringify({
+      timestamp: since.toISOString(),
+      requestId: '',
+      uuid: '',
+      ...ids,
+      message: { id: '', role: 'assistant', usage: { output_tokens: output } },
+    });
+  await writeFile(
+    join(root, 'empty-ids.jsonl'),
+    [
+      record({}, 1),
+      record({}, 2),
+      record({ requestId: 'request-a' }, 3),
+      record({ requestId: 'request-b' }, 4),
+      record({ uuid: 'uuid-a' }, 5),
+      record({ uuid: 'uuid-b' }, 6),
+    ].join('\n'),
+  );
+  const result = await createClaudeSource({ projectsDirs: [root], snapshotPaths: [] }).read(ctx);
+  expect(result.events.map((event) => event.tokens.output)).toEqual([1, 2, 3, 4, 5, 6]);
+});
+
+it.each([since.getTime() / 1000, since.getTime(), String(since.getTime() / 1000), String(since.getTime())])(
+  'accepts seconds and milliseconds for reset epochs (%s)',
+  (resets_at) => {
+    const result = parseClaudeStatusInput({
+      timestamp: since.getTime(),
+      rate_limits: { five_hour: { used_percentage: 20, resets_at } },
+    });
+    expect(result.windows[0]?.resetsAt).toBe(since.toISOString());
+    expect(result.observedAt).toBe(since.toISOString());
+  },
+);
+
+it.each(['', '   ', 1e100, '1e100', 8640000000000000, -1])('ignores invalid reset epochs (%s)', (resets_at) => {
+  const input = { rate_limits: { five_hour: { used_percentage: 20, resets_at } } };
+  expect(() => parseClaudeStatusInput(input)).not.toThrow();
+  expect(parseClaudeStatusInput(input).windows[0]).toEqual({ name: '5h', usedPercent: 20, resetsAt: null });
+});
+
+it('accepts null window fields without dropping the other window', () => {
+  const result = parseClaudeStatusInput({
+    rate_limits: {
+      five_hour: { used_percentage: null, resets_at: null },
+      seven_day: { used_percentage: 20, resets_at: null },
+    },
+  });
+  expect(result.windows).toEqual([
+    { name: '5h', usedPercent: null, resetsAt: null },
+    { name: '7d', usedPercent: 20, resetsAt: null },
+  ]);
+});

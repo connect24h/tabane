@@ -1,0 +1,414 @@
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { appConfigPath } from '../app/config.ts';
+import type { AppContext } from '../app/context.ts';
+import { main } from './main.ts';
+
+let home: string;
+let ctx: AppContext;
+
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), 'tabane-cli-'));
+  ctx = {
+    environment: { platform: 'linux', homeDir: home, variables: {} },
+    localTimeZone: 'UTC',
+    now: () => new Date('2026-12-03T12:00:00Z'),
+    fetch: () => Promise.reject(new Error('Unexpected network request')),
+    run: () => Promise.reject(new Error('Unexpected command')),
+  };
+});
+
+afterEach(async () => {
+  await rm(home, { recursive: true, force: true });
+});
+
+async function invoke(args: readonly string[], stdin = '', signal?: AbortSignal) {
+  let stdout = '';
+  let stderr = '';
+  let exitCode = -1;
+  const code = await main(args, {
+    context: ctx,
+    stdout: {
+      write: (text: string) => {
+        stdout += text;
+      },
+    },
+    stderr: {
+      write: (text: string) => {
+        stderr += text;
+      },
+    },
+    stdin: Readable.from([stdin]),
+    exitCode: (value: number) => {
+      exitCode = value;
+    },
+    ...(signal === undefined ? {} : { signal }),
+  });
+  expect(exitCode).toBe(code);
+  return { code, stdout, stderr };
+}
+
+async function init() {
+  return invoke(['init', '--env', 'laptop', '--storage', 'folder', '--path', join(home, 'ledger')]);
+}
+
+describe('CLI', () => {
+  it.each(
+    [
+      [],
+      ['--help'],
+      ...['init', 'collect', 'preview', 'status', 'watch', 'serve', 'build', 'source', 'hook', 'doctor'].map(
+        (command) => [command, '--help'],
+      ),
+    ].map((args) => ({ args })),
+  )('shows help without loading config: $args', async ({ args }) => {
+    const result = await invoke(args);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('Usage: tabane');
+    expect(result.stderr).toBe('');
+  });
+
+  it('shows the development version', async () => {
+    expect(await invoke(['--version'])).toMatchObject({ code: 0, stdout: 'dev\n', stderr: '' });
+  });
+
+  it.each(
+    [['unknown'], ['status', '--unknown'], ['status', 'extra'], ['--version', 'extra']].map((args) => ({ args })),
+  )('rejects unknown arguments: $args', async ({ args }) => {
+    const result = await invoke(args);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toMatch(/^tabane: /);
+  });
+
+  it('prints public setup information and defaults to the context time zone', async () => {
+    const result = await init();
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain(appConfigPath(ctx));
+    expect(result.stdout).toContain('Machine public key: age1');
+    expect(result.stdout).toContain('Dashboard public key: age1');
+    expect(result.stdout).toContain('--dashboard-key');
+    expect(result.stdout).not.toContain('AGE-SECRET-KEY');
+    expect(await readFile(appConfigPath(ctx), 'utf-8')).toContain('"timeZone": "UTC"');
+  });
+
+  it.each(
+    [
+      ['--time-zone', 'invalid-zone'],
+      ['--remote', 'bad'],
+      ['--branch', '-bad'],
+    ].map((extra) => ({ extra })),
+  )('validates init before creating keys: $extra', async ({ extra }) => {
+    const result = await invoke([
+      'init',
+      '--env',
+      'laptop',
+      '--storage',
+      'folder',
+      '--path',
+      join(home, 'ledger'),
+      ...extra,
+    ]);
+    expect(result.code).toBe(1);
+    await expect(stat(appConfigPath(ctx))).rejects.toThrow();
+  });
+
+  it.each([42, 90, 93])('returns the threshold exit code for %i percent and prints only status lines', async (used) => {
+    await init();
+    await invoke(
+      ['hook', 'claude-statusline'],
+      JSON.stringify({ rate_limits: { five_hour: { used_percentage: used, resets_at: 1796306400 } } }),
+    );
+    const result = await invoke(['status']);
+    expect(result.code).toBe(used >= 90 ? 2 : 0);
+    expect(result.stdout).toBe(`claude 5h  ${used}%  ${used >= 90 ? 'warning' : 'ok'}  resets 14:00\n`);
+    expect(result.stderr).toBe('');
+    expect((await invoke(['status', '--json'])).stdout).toContain('"windows"');
+  });
+
+  it('reports a missing config with an actionable hint', async () => {
+    const result = await invoke(['status']);
+    expect(result.code).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('tabane init');
+  });
+
+  it.each(['not JSON', '{}', '{"rate_limits":{"five_hour":{"used_percentage":42}}}'])(
+    'keeps the hook quiet: %s',
+    async (input) => {
+      expect(await invoke(['hook', 'claude-statusline'], input)).toEqual({ code: 0, stdout: '', stderr: '' });
+    },
+  );
+
+  it('prints hook percentages only when requested', async () => {
+    const result = await invoke(
+      ['hook', 'claude-statusline', '--print'],
+      JSON.stringify({ rate_limits: { five_hour: { used_percentage: 42 }, seven_day: { used_percentage: 63 } } }),
+    );
+    expect(result).toEqual({ code: 0, stdout: '5h 42% · 7d 63%\n', stderr: '' });
+  });
+
+  it('silently tolerates hook write errors', async () => {
+    const blocker = join(home, 'blocker');
+    await writeFile(blocker, 'synthetic');
+    ctx = { ...ctx, environment: { ...ctx.environment, variables: { TABANE_STATE_DIR: blocker } } };
+    expect(await invoke(['hook', 'claude-statusline'], '{"rate_limits":{"five_hour":{"used_percentage":42}}}')).toEqual(
+      { code: 0, stdout: '', stderr: '' },
+    );
+  });
+
+  it('writes a private HTML report, including when replacing a public file', async () => {
+    await init();
+    const output = join(home, 'report.html');
+    await writeFile(output, 'old');
+    await chmod(output, 0o644);
+    expect((await invoke(['build', '-o', output])).code).toBe(0);
+    expect(await readFile(output, 'utf-8')).toContain('<!doctype html>');
+    expect((await stat(output)).mode & 0o777).toBe(0o600);
+  });
+
+  it('previews canonical months without writing storage and collects on demand', async () => {
+    await init();
+    await invoke(['hook', 'claude-statusline'], '{"rate_limits":{"five_hour":{"used_percentage":42}}}');
+    const preview = await invoke(['preview']);
+    expect(preview.code).toBe(0);
+    expect(preview.stdout).toMatch(/^\{\n {2}"days":/);
+    expect(preview.stdout).toContain('"month": "2026-12"');
+    await expect(stat(join(home, 'ledger'))).rejects.toThrow();
+    const collected = await invoke(['collect', '--backfill', '--no-publish']);
+    expect(collected.code).toBe(0);
+    expect(collected.stdout).toContain('Written: 1');
+    expect((await invoke(['collect'])).code).toBe(0);
+  });
+
+  it('says so on stderr when preview and status have nothing to show, keeping stdout empty', async () => {
+    await init();
+    const preview = await invoke(['preview']);
+    expect(preview).toMatchObject({ code: 0, stdout: '' });
+    expect(preview.stderr).toContain('Nothing new to store');
+    const status = await invoke(['status']);
+    expect(status).toMatchObject({ code: 0, stdout: '' });
+    expect(status.stderr).toContain('No rate-limit windows');
+    expect((await invoke(['status', '--json'])).stderr).toBe('');
+  });
+
+  it('prints doctor checks for storage and key permissions', async () => {
+    await init();
+    await mkdir(join(home, 'ledger'));
+    const healthy = await invoke(['doctor']);
+    expect(healthy.code).toBe(0);
+    expect(healthy.stdout).toContain('ok  storage');
+    await chmod(join(home, '.config', 'tabane', 'machine.key'), 0o644);
+    const unhealthy = await invoke(['doctor']);
+    expect(unhealthy.code).toBe(1);
+    expect(unhealthy.stdout).toContain('fail  key');
+  });
+
+  it.each(
+    [
+      ['watch', '--once'],
+      ['watch', '--interval', '0'],
+      ['serve', '--port', '65536'],
+    ].map((args) => ({ args })),
+  )('handles watch once and invalid numeric options: $args', async ({ args }) => {
+    await init();
+    expect((await invoke(args)).code).toBe(args.includes('--once') ? 0 : 1);
+  });
+
+  it('stops watch cleanly on an aborted signal', async () => {
+    await init();
+    expect((await invoke(['watch'], '', AbortSignal.abort())).code).toBe(0);
+  });
+
+  it('stops watch during the interval without starting another check', async () => {
+    await init();
+    const controller = new AbortController();
+    const pending = invoke(['watch'], '', controller.signal);
+    // A turn of the event loop lets the first check finish before aborting its delay.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    controller.abort();
+    expect((await pending).code).toBe(0);
+  });
+
+  it('prints successful watch notifications and reports notification errors', async () => {
+    await init();
+    await invoke(['hook', 'claude-statusline'], '{"rate_limits":{"five_hour":{"used_percentage":93}}}');
+    const configFile = appConfigPath(ctx);
+    const raw = await readFile(configFile, 'utf-8');
+    await writeFile(configFile, raw.replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"desktop": true},'));
+    const failed = await invoke(['watch', '--once']);
+    expect(failed.code).toBe(0);
+    expect(failed.stderr).toContain('desktop notification failed');
+    ctx = { ...ctx, run: () => Promise.resolve({ stdout: '' }) };
+    const successful = await invoke(['watch', '--once']);
+    expect(successful.code).toBe(0);
+    expect(successful.stdout).toContain('claude 5h window at 93%');
+    expect(successful.stderr).toBe('');
+  });
+
+  it('serves a report until aborted and releases its listener', async () => {
+    await init();
+    const controller = new AbortController();
+    let ready: ((url: string) => void) | undefined;
+    const address = new Promise<string>((resolve) => {
+      ready = resolve;
+    });
+    let url = '';
+    let stderr = '';
+    const pending = main(['serve', '--port', '0'], {
+      context: ctx,
+      stdin: Readable.from([]),
+      stdout: {
+        write: (text) => {
+          url = text.trim();
+          ready?.(url);
+        },
+      },
+      stderr: {
+        write: (text) => {
+          stderr += text;
+        },
+      },
+      signal: controller.signal,
+    });
+    try {
+      await Promise.race([
+        address,
+        pending.then(() => {
+          throw new Error('Server stopped before binding');
+        }),
+      ]);
+      expect((await fetch(url)).status).toBe(200);
+    } finally {
+      controller.abort();
+      expect(await pending).toBe(0);
+    }
+    expect(stderr).toBe('');
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]{32}$/);
+    await expect(fetch(url)).rejects.toThrow();
+  });
+
+  it('does not bind a server after a preexisting stop request', async () => {
+    expect((await invoke(['serve'], '', AbortSignal.abort())).code).toBe(0);
+  });
+
+  it('runs source test without requiring machine configuration', async () => {
+    const definition = join(home, 'definition.json');
+    const log = join(home, 'usage.jsonl');
+    await writeFile(
+      log,
+      '{"time":"2026-12-03T10:00:00Z","model":"synthetic-model","input":12,"output":7,"cost":0.25}\n',
+    );
+    await writeFile(
+      definition,
+      JSON.stringify({
+        id: 'sample-tool',
+        path: log,
+        format: 'jsonl',
+        fields: { time: 'time', model: 'model', input: 'input', output: 'output', cost: 'cost' },
+      }),
+    );
+    const result = await invoke(['source', 'test', definition, '--days', '30']);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toContain('Source: sample-tool');
+    expect(result.stdout).toContain('filesMatched');
+    expect(result.stdout).toContain('synthetic-model');
+    expect(result.stdout).toContain('0.25');
+  });
+
+  it.each(
+    [['source'], ['source', 'test'], ['source', 'test', 'one', 'two'], ['hook', 'other']].map((args) => ({ args })),
+  )('rejects invalid subcommands: $args', async ({ args }) => {
+    expect((await invoke(args)).code).toBe(1);
+  });
+
+  it('reports config and missing storage failures in the doctor checklist', async () => {
+    expect((await invoke(['doctor'])).stdout).toContain('fail  config');
+    await init();
+    expect((await invoke(['doctor'])).stdout).toContain('fail  storage');
+    await rm(join(home, '.config', 'tabane', 'machine.key'));
+    expect((await invoke(['doctor'])).stdout).toContain('missing or unreadable');
+  });
+
+  it('reports source problems as warnings and keeps collection successful', async () => {
+    await init();
+    const file = appConfigPath(ctx);
+    const raw = await readFile(file, 'utf-8');
+    await writeFile(
+      file,
+      raw.replace(
+        '"timeZone": "UTC",',
+        `"timeZone": "UTC", "customSources": [${JSON.stringify(join(home, 'missing-source.json'))}],`,
+      ),
+    );
+    const result = await invoke(['collect']);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain('Warning:');
+    expect((await invoke(['doctor'])).stdout).toContain('warn  source');
+  });
+
+  it('prints source read failures as warnings while collection succeeds', async () => {
+    await init();
+    const plugin = join(home, 'failing.mjs');
+    await writeFile(
+      plugin,
+      'export default { id: "synthetic-source", read() { throw new Error("synthetic failure"); } };',
+      { mode: 0o600 },
+    );
+    const file = appConfigPath(ctx);
+    const raw = await readFile(file, 'utf-8');
+    await writeFile(
+      file,
+      raw.replace('"timeZone": "UTC",', `"timeZone": "UTC", "plugins": [${JSON.stringify(plugin)}],`),
+    );
+    const collected = await invoke(['collect']);
+    expect(collected.code).toBe(0);
+    expect(collected.stderr).toContain('Warning: synthetic-source:');
+    const status = await invoke(['status']);
+    expect(status.code).toBe(1);
+    expect(status.stderr).toContain('Warning: synthetic-source:');
+  });
+
+  it.each(['git', 'rclone'])('reuses a dashboard public key for %s storage', async (storage) => {
+    const first = await init();
+    const key = /Dashboard public key: (age1\w+)/.exec(first.stdout)?.[1];
+    expect(key).toBeDefined();
+    ctx = {
+      ...ctx,
+      environment: { ...ctx.environment, variables: { TABANE_CONFIG_DIR: join(home, 'second-config') } },
+    };
+    const result = await invoke([
+      'init',
+      '--env',
+      'desktop',
+      '--storage',
+      storage,
+      '--path',
+      '~/ledger',
+      '--dashboard-key',
+      key ?? '',
+      ...(storage === 'git' ? ['--branch', 'usage'] : ['--remote', 'nas:tabane']),
+    ]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain('Machine public key: age1');
+    expect(result.stdout).not.toContain('Dashboard public key:');
+    const config = await readFile(appConfigPath(ctx), 'utf-8');
+    expect(config).toContain(join(home, 'ledger'));
+    expect(config).toContain(storage === 'git' ? '"branch": "usage"' : '"remote": "nas:tabane"');
+  });
+
+  it('reports unexpected errors without a stack unless debug is enabled', async () => {
+    await init();
+    const output = join(home, 'report-directory');
+    await mkdir(output);
+    const result = await invoke(['build', '-o', output]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('tabane: unexpected error:');
+    expect(result.stderr).not.toContain('    at ');
+    ctx = { ...ctx, environment: { ...ctx.environment, variables: { TABANE_DEBUG: '1' } } };
+    expect((await invoke(['build', '-o', output])).stderr).toContain('Error:');
+  });
+});

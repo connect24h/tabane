@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest';
+import type { LedgerMonth, ModelDay } from '../ledger/schema.ts';
+import { evaluateBudget, monthlySpend } from './budgets.ts';
+import {
+  evaluateWindow,
+  latestObservations,
+  normalizeWindowName,
+  windowMinutes,
+  type SourceObservation,
+} from './windows.ts';
+
+const observation = (overrides: Partial<SourceObservation>): SourceObservation => ({
+  source: 'claude',
+  env: 'laptop',
+  name: '5h',
+  usedPercent: 50,
+  resetsAt: '2026-12-03T15:00:00.000Z',
+  observedAt: '2026-12-03T12:30:00.000Z',
+  ...overrides,
+});
+
+describe('window names', () => {
+  it('maps legacy names and reads lengths', () => {
+    expect(normalizeWindowName('週')).toBe('7d');
+    expect(normalizeWindowName('5時間')).toBe('5h');
+    expect(windowMinutes('5h')).toBe(300);
+    expect(windowMinutes('7d')).toBe(10_080);
+    expect(windowMinutes('週')).toBe(10_080);
+    expect(windowMinutes('quota')).toBeNull();
+  });
+});
+
+describe('evaluateWindow', () => {
+  const now = new Date('2026-12-03T13:00:00Z');
+
+  it('projects usage at reset from the pace at observation time', () => {
+    // 5h window ending 15:00 started 10:00; observed at 12:30 = half way, 50% used -> 100% projected
+    const status = evaluateWindow(observation({}), now, 90);
+    expect(status.level).toBe('ok');
+    expect(status.elapsed).toBeCloseTo(0.5);
+    expect(status.projectedPercent).toBeCloseTo(100);
+    expect(status.unusedPercent).toBeCloseTo(0);
+  });
+
+  it('shows how much would go unused at a slow pace', () => {
+    const status = evaluateWindow(observation({ usedPercent: 20 }), now, 90);
+    expect(status.projectedPercent).toBeCloseTo(40);
+    expect(status.unusedPercent).toBeCloseTo(60);
+  });
+
+  it.each([
+    [89.9, 'ok'],
+    [90, 'warning'],
+    [100, 'warning'],
+  ] as const)('at %s%% the level is %s', (used, level) => {
+    expect(evaluateWindow(observation({ usedPercent: used }), now, 90).level).toBe(level);
+  });
+
+  it('treats a window whose reset time has passed as reset to zero', () => {
+    const status = evaluateWindow(observation({ usedPercent: 95, resetsAt: '2026-12-03T12:59:00.000Z' }), now, 90);
+    expect(status).toMatchObject({ level: 'reset', usedPercent: 0, projectedPercent: null });
+  });
+
+  it('marks an observation older than its window as stale when the reset time is unknown', () => {
+    const status = evaluateWindow(observation({ resetsAt: null, observedAt: '2026-12-03T07:00:00.000Z' }), now, 90);
+    expect(status.level).toBe('stale');
+  });
+
+  it('does not project in the first moments of a window', () => {
+    const status = evaluateWindow(observation({ usedPercent: 3, observedAt: '2026-12-03T10:05:00.000Z' }), now, 90);
+    expect(status.projectedPercent).toBeNull();
+  });
+});
+
+const month = (env: string, limitsDay: LedgerMonth['limits']): LedgerMonth => ({
+  version: 1,
+  env,
+  month: '2026-12',
+  updatedAt: '2026-12-03T00:00:00.000Z',
+  days: {},
+  limits: limitsDay,
+});
+
+describe('latestObservations', () => {
+  it('keeps the newest observation per source and window across machines', () => {
+    const result = latestObservations([
+      month('laptop', {
+        '2026-12-02': {
+          claude: [{ name: '週', usedPercent: 30, resetsAt: null, observedAt: '2026-12-02T10:00:00.000Z' }],
+        },
+      }),
+      month('server', {
+        '2026-12-03': {
+          claude: [{ name: '7d', usedPercent: 45, resetsAt: null, observedAt: '2026-12-03T09:00:00.000Z' }],
+        },
+      }),
+    ]);
+    expect(result).toEqual([
+      {
+        source: 'claude',
+        env: 'server',
+        name: '7d',
+        usedPercent: 45,
+        resetsAt: null,
+        observedAt: '2026-12-03T09:00:00.000Z',
+      },
+    ]);
+  });
+});
+
+describe('budgets', () => {
+  const day = (costUsd: number | null): ModelDay => ({
+    input: 1,
+    cachedInput: 0,
+    cacheWrite: 0,
+    output: 1,
+    events: 1,
+    costUsd,
+  });
+
+  it('sums cost per source for one month across machines', () => {
+    const a: LedgerMonth = {
+      ...month('laptop', {}),
+      days: { '2026-12-01': { openrouter: { spend: day(3.5) }, claude: { opus: day(null) } } },
+    };
+    const b: LedgerMonth = { ...month('server', {}), days: { '2026-12-02': { openrouter: { spend: day(1.5) } } } };
+    const spend = monthlySpend([a, b, { ...b, month: '2026-11', days: {} }], '2026-12');
+    expect(spend.get('openrouter')).toBeCloseTo(5);
+    expect(spend.has('claude')).toBe(false);
+  });
+
+  it('warns at the threshold and projects to the end of the month', () => {
+    const now = new Date('2026-12-16T15:00:00Z'); // Dec 17 00:00 in Tokyo: 16 of 31 days passed
+    const status = evaluateBudget('openrouter', 45, 50, now, 'Asia/Tokyo', 90);
+    expect(status.level).toBe('warning');
+    expect(status.usedPercent).toBeCloseTo(90);
+    expect(status.elapsed).toBeCloseTo(16 / 31);
+    expect(status.projectedPercent).toBeCloseTo(90 / (16 / 31));
+    expect(evaluateBudget('openrouter', 44.9, 50, now, 'Asia/Tokyo', 90).level).toBe('ok');
+  });
+});

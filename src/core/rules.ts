@@ -1,0 +1,71 @@
+import { z } from 'zod';
+
+/** Object keys excluded from externally supplied identifiers and field paths. */
+export const RESERVED_OBJECT_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Built-in source ids that declarative sources and plugins may not replace. */
+export const RESERVED_SOURCE_IDS: ReadonlySet<string> = new Set(['claude', 'codex', 'agy', 'grok', 'openrouter']);
+
+/** Named rclone remotes only; whitespace, control characters and option-like names are refused. */
+export const rcloneRemoteSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}:[^\s\p{Cc}]{0,1024}$/u,
+    'must be a named rclone remote without whitespace, such as "nas:tabane"',
+  );
+
+/** Git branches supported by both configuration and the storage backend. */
+export const gitBranchSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/)
+  .refine(
+    (branch) =>
+      !branch.includes('..') &&
+      !branch.includes('//') &&
+      !branch.endsWith('/') &&
+      !branch.endsWith('.') &&
+      branch.split('/').every((part) => !part.startsWith('.') && !part.endsWith('.lock')),
+    'must be a valid git branch name',
+  );
+
+const BECH32_ALPHABET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+const BECH32_GENERATORS = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+
+function validRecipientChecksum(value: string): boolean {
+  const words = Array.from(value.slice(4), (character) => BECH32_ALPHABET.indexOf(character));
+  const prefix = Array.from('age', (character) => character.charCodeAt(0));
+  const expanded = [...prefix.map((code) => code >> 5), 0, ...prefix.map((code) => code & 31), ...words];
+  let checksum = 1;
+  for (const word of expanded) {
+    const top = checksum >>> 25;
+    checksum = ((checksum & 0x1ffffff) << 5) ^ word;
+    for (const [index, generator] of BECH32_GENERATORS.entries()) {
+      if ((top >>> index) & 1) checksum ^= generator;
+    }
+  }
+  // 32 bytes use 52 five-bit words; the final four padding bits must be zero.
+  return checksum === 1 && ((words[51] ?? -1) & 15) === 0;
+}
+
+/** Supported X25519 age recipients, including their Bech32 checksum and padding. */
+export const ageRecipientSchema = z
+  .string()
+  .regex(/^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/, 'must be an age public key (age1...)')
+  .refine(validRecipientChecksum, 'must be a valid X25519 age public key (age1...)');
+
+/** Vendor-style model ids suitable for storage; paths, addresses and free text are excluded. */
+export const storableModelSchema = z
+  .string()
+  .max(200)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._:+-]{0,99}(?:\/[A-Za-z0-9][A-Za-z0-9._:+-]{0,99})?$/)
+  .refine((name) => !RESERVED_OBJECT_KEYS.has(name), 'reserved name');
+
+/** Uses a model id when it is safe to store, otherwise the neutral name "unknown". */
+export function storableModelName(name: string): string {
+  return storableModelSchema.safeParse(name).data ?? 'unknown';
+}
+
+/** Identity used for operations that read every machine rather than publish one machine's data. */
+export const DASHBOARD_IDENTITY = 'tabane-dashboard';

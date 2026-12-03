@@ -1,0 +1,280 @@
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { TabaneError } from '../../core/errors.ts';
+import { parseDeclarativeSource, loadDeclarativeSource, type DeclarativeSourceDefinition } from './definition.ts';
+import { compilePathPattern, findMatchingFiles } from './path-pattern.ts';
+import { createDeclarativeSource, testDeclarativeSource } from './reader.ts';
+import { csvRecords, parseCsv, pick, recordToEvent } from './records.ts';
+
+const SINCE = new Date('2026-12-01T00:00:00Z');
+const NOW = new Date('2026-12-03T12:00:00Z');
+const signal = new AbortController().signal;
+
+function definition(patch: Record<string, unknown> = {}): DeclarativeSourceDefinition {
+  return parseDeclarativeSource({
+    id: 'my-tool',
+    path: '/logs/*.jsonl',
+    format: 'jsonl',
+    fields: {
+      time: 'ts',
+      model: 'model',
+      input: 'usage.in',
+      cachedInput: 'usage.cached',
+      output: 'usage.out',
+      cost: 'usage.cost',
+    },
+    ...patch,
+  });
+}
+
+describe('parseDeclarativeSource', () => {
+  it('fills defaults', () => {
+    const def = definition();
+    expect(def.fields.timeFormat).toBe('iso');
+    expect(def.fields.inputIncludesCached).toBe(false);
+  });
+
+  it.each(['claude', 'codex', 'agy', 'grok', 'openrouter'])('rejects the reserved id %s', (id) => {
+    expect(() => definition({ id })).toThrow(/id: is reserved/);
+  });
+
+  it.each([
+    ['an unknown format', { format: 'xml' }, 'format'],
+    ['records outside json', { records: 'data' }, 'records'],
+    ['no usage fields', { fields: { time: 'ts' } }, 'needs at least one'],
+    ['a prototype field path', { fields: { time: '__proto__.x', input: 'a' } }, 'prototype'],
+    ['a field path with brackets', { fields: { time: 'a[0]', input: 'a' } }, 'dotted field path'],
+    ['unknown keys (no code hooks)', { transform: 'return 1' }, 'transform'],
+  ])('rejects %s', (_name, patch, expected) => {
+    expect(() => definition(patch)).toThrow(TabaneError);
+    expect(() => definition(patch)).toThrow(expected);
+  });
+});
+
+describe('records', () => {
+  it('picks dotted paths through own properties only', () => {
+    expect(pick({ a: { b: 3 } }, 'a.b')).toBe(3);
+    expect(pick({ a: {} }, 'a.toString')).toBeUndefined();
+    expect(pick({ 'a.b': 1 }, 'a.b', true)).toBe(1);
+  });
+
+  it('maps a record to an event', () => {
+    const event = recordToEvent(
+      definition({ fields: { ...definition().fields, inputIncludesCached: true } }),
+      { ts: '2026-12-02T10:00:00Z', model: 'tool-large', usage: { in: '120', cached: 20, out: 7.6, cost: 0.25 } },
+      SINCE,
+    );
+    expect(event).toEqual({
+      at: new Date('2026-12-02T10:00:00Z'),
+      model: 'tool-large',
+      tokens: { input: 100, cachedInput: 20, cacheWrite: 0, output: 8 },
+      costUsd: 0.25,
+    });
+  });
+
+  it('reports why a record was skipped', () => {
+    const def = definition();
+    expect(recordToEvent(def, { ts: 'not a time', usage: { in: 1 } }, SINCE)).toBe('no-time');
+    expect(recordToEvent(def, { ts: '2026-11-01T00:00:00Z', usage: { in: 1 } }, SINCE)).toBe('before-since');
+    expect(recordToEvent(def, { ts: '2026-12-02T00:00:00Z', usage: { in: -5 } }, SINCE)).toBe('no-usage');
+  });
+
+  it('parses epoch times', () => {
+    const at = new Date('2026-12-02T10:00:00Z');
+    const def = definition();
+    const seconds = { ...def, fields: { ...def.fields, timeFormat: 'epoch-s' as const } };
+    const millis = { ...def, fields: { ...def.fields, timeFormat: 'epoch-ms' as const } };
+    expect(recordToEvent(seconds, { ts: at.getTime() / 1000, usage: { out: 1 } }, SINCE)).toMatchObject({ at });
+    expect(recordToEvent(millis, { ts: String(at.getTime()), usage: { out: 1 } }, SINCE)).toMatchObject({ at });
+  });
+
+  it('falls back to the source id for missing or unusual model names', () => {
+    const def = definition();
+    const free = recordToEvent(
+      def,
+      { ts: '2026-12-02T00:00:00Z', model: 'a free text sentence', usage: { in: 1 } },
+      SINCE,
+    );
+    expect(typeof free === 'object' && free.model).toBe('my-tool');
+    const proto = recordToEvent(def, { ts: '2026-12-02T00:00:00Z', model: '__proto__', usage: { in: 1 } }, SINCE);
+    expect(typeof proto === 'object' && proto.model).toBe('my-tool');
+  });
+
+  it('parses CSV with quotes and CRLF', () => {
+    expect(parseCsv('a,b\r\n"x, y","say ""hi"""\n\n')).toEqual([
+      ['a', 'b'],
+      ['x, y', 'say "hi"'],
+    ]);
+    const [row] = csvRecords('__proto__,n\nx,1\n');
+    expect(Object.getPrototypeOf(row)).toBe(Object.prototype);
+    expect(Object.getOwnPropertyDescriptor(row, '__proto__')?.value).toBe('x');
+  });
+});
+
+describe('compilePathPattern', () => {
+  it('splits a literal base from the wildcard part', () => {
+    const pattern = compilePathPattern('/data/logs/**/*.jsonl', '/home/user');
+    expect(pattern.base).toBe('/data/logs');
+    expect(pattern.recursive).toBe(true);
+    expect(pattern.matches('a.jsonl')).toBe(true);
+    expect(pattern.matches('x/y/a.jsonl')).toBe(true);
+    expect(pattern.matches('x/a.json')).toBe(false);
+  });
+
+  it('supports ? and single-level *', () => {
+    const pattern = compilePathPattern('/d/log-?.csv', '/h');
+    expect(pattern.recursive).toBe(false);
+    expect(pattern.matches('log-1.csv')).toBe(true);
+    expect(pattern.matches('log-12.csv')).toBe(false);
+    expect(compilePathPattern('/d/*/u.json', '/h').matches('a/b/u.json')).toBe(false);
+  });
+
+  it('treats a trailing ** as every file below', () => {
+    expect(compilePathPattern('/d/**', '/h').matches('a/b/c.txt')).toBe(true);
+  });
+
+  it('matches a literal file and escapes regex characters', () => {
+    const pattern = compilePathPattern('/d/usage(1).json', '/h');
+    expect(pattern.base).toBe('/d');
+    expect(pattern.matches('usage(1).json')).toBe(true);
+    expect(pattern.matches('usage1.json')).toBe(false);
+  });
+
+  it('expands ~/ and rejects relative patterns', () => {
+    expect(compilePathPattern('~/x/*.jsonl', '/home/user').base).toBe('/home/user/x');
+    expect(() => compilePathPattern('logs/*.jsonl', '/h')).toThrow(TabaneError);
+  });
+});
+
+describe('reading files', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'tabane-declarative-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const line = (ts: string, input: number, model = 'tool-small'): string =>
+    JSON.stringify({ ts, model, usage: { in: input, out: 1 } });
+
+  it('reads JSON Lines files below the base, skipping broken lines', async () => {
+    await mkdir(join(dir, 'a', 'b'), { recursive: true });
+    await writeFile(
+      join(dir, 'a', 'b', 'one.jsonl'),
+      [line('2026-12-02T01:00:00Z', 10), '{broken', '', line('2026-11-02T01:00:00Z', 5)].join('\n'),
+    );
+    await writeFile(join(dir, 'a', 'two.jsonl'), line('2026-12-02T02:00:00Z', 20) + '\n');
+    await writeFile(join(dir, 'a', 'ignored.txt'), line('2026-12-02T02:00:00Z', 99));
+
+    const source = createDeclarativeSource(definition({ path: join(dir, '**', '*.jsonl') }), { homeDir: dir });
+    const reading = await source.read({ since: SINCE, now: NOW, signal });
+    expect(source.id).toBe('my-tool');
+    expect(reading.events.map((event) => event.tokens.input)).toEqual([10, 20]);
+
+    const result = await testDeclarativeSource(definition({ path: join(dir, '**', '*.jsonl') }), SINCE, {
+      homeDir: dir,
+      sampleSize: 1,
+    });
+    expect(result.stats).toEqual({
+      filesMatched: 2,
+      filesRead: 2,
+      filesTooLarge: 0,
+      records: 3,
+      unparseable: 1,
+      events: 2,
+      skipped: { 'no-time': 0, 'before-since': 1, 'no-usage': 0 },
+    });
+    expect(result.sample).toHaveLength(1);
+  });
+
+  it('skips files last modified before since', async () => {
+    const file = join(dir, 'old.jsonl');
+    await writeFile(file, line('2026-12-02T01:00:00Z', 10));
+    await utimes(file, new Date('2026-11-01T00:00:00Z'), new Date('2026-11-01T00:00:00Z'));
+    const result = await testDeclarativeSource(definition({ path: join(dir, '*.jsonl') }), SINCE, { homeDir: dir });
+    expect(result.stats.filesMatched).toBe(1);
+    expect(result.stats.filesRead).toBe(0);
+  });
+
+  it('reads a JSON document with a records path', async () => {
+    await writeFile(
+      join(dir, 'usage.json'),
+      JSON.stringify({ data: [{ ts: '2026-12-02T03:00:00Z', usage: { in: 3, out: 4 } }, { nothing: true }] }),
+    );
+    const def = definition({ path: join(dir, 'usage.json'), format: 'json', records: 'data' });
+    const { stats, sample } = await testDeclarativeSource(def, SINCE, { homeDir: dir });
+    expect(sample.map((event) => event.model)).toEqual(['my-tool']);
+    expect(stats.skipped['no-time']).toBe(1);
+  });
+
+  it('counts a JSON document without a record array as unparseable', async () => {
+    await writeFile(join(dir, 'usage.json'), JSON.stringify({ data: 'nope' }));
+    const def = definition({ path: join(dir, 'usage.json'), format: 'json', records: 'data' });
+    expect((await testDeclarativeSource(def, SINCE, { homeDir: dir })).stats.unparseable).toBe(1);
+  });
+
+  it('reads CSV files by column name', async () => {
+    await writeFile(join(dir, 'u.csv'), 'when,usage.in,cost\n2026-12-02T04:00:00Z,7,0.5\n');
+    const def = parseDeclarativeSource({
+      id: 'csv-tool',
+      path: join(dir, '*.csv'),
+      format: 'csv',
+      fields: { time: 'when', input: 'usage.in', cost: 'cost' },
+    });
+    const reading = await createDeclarativeSource(def, { homeDir: dir }).read({ since: SINCE, now: NOW, signal });
+    expect(reading.events).toEqual([
+      {
+        at: new Date('2026-12-02T04:00:00Z'),
+        model: 'csv-tool',
+        tokens: { input: 7, cachedInput: 0, cacheWrite: 0, output: 0 },
+        costUsd: 0.5,
+      },
+    ]);
+  });
+
+  it('does not follow symbolic links', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'tabane-outside-'));
+    try {
+      await writeFile(join(outside, 'x.jsonl'), line('2026-12-02T01:00:00Z', 10));
+      await symlink(outside, join(dir, 'link'));
+      await symlink(join(outside, 'x.jsonl'), join(dir, 'file-link.jsonl'));
+      const found = await findMatchingFiles(compilePathPattern(join(dir, '**', '*.jsonl'), dir), signal);
+      expect(found).toEqual([]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('stops at the file limit', async () => {
+    await Promise.all(['a', 'b', 'c'].map((name) => writeFile(join(dir, `${name}.jsonl`), '')));
+    const found = await findMatchingFiles(compilePathPattern(join(dir, '*.jsonl'), dir), signal, {
+      maxDepth: 1,
+      maxFiles: 2,
+    });
+    expect(found).toHaveLength(2);
+  });
+
+  it('honours an aborted signal', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const source = createDeclarativeSource(definition({ path: join(dir, '*.jsonl') }), { homeDir: dir });
+    await expect(source.read({ since: SINCE, now: NOW, signal: controller.signal })).rejects.toThrow();
+  });
+
+  it('loads a definition file and rejects oversized or invalid ones', async () => {
+    const file = join(dir, 'def.json');
+    await writeFile(
+      file,
+      JSON.stringify({ id: 'x-tool', path: '/l/*.jsonl', format: 'jsonl', fields: { time: 't', input: 'i' } }),
+    );
+    expect((await loadDeclarativeSource(file)).id).toBe('x-tool');
+    await writeFile(file, '{"id": ');
+    await expect(loadDeclarativeSource(file)).rejects.toMatchObject({ code: 'SOURCE_INVALID' });
+    await writeFile(file, ' '.repeat(70 * 1024));
+    await expect(loadDeclarativeSource(file)).rejects.toMatchObject({ code: 'SOURCE_INVALID' });
+    await expect(loadDeclarativeSource(join(dir, 'missing.json'))).rejects.toMatchObject({ code: 'SOURCE_INVALID' });
+  });
+});

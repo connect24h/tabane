@@ -1,0 +1,45 @@
+import { createFolderStore } from './folder.ts';
+import { createGitStore } from './git.ts';
+import { createRcloneStore } from './rclone.ts';
+
+/** A local data root with optional synchronization to user-owned storage. */
+export interface Store {
+  readonly root: string;
+  sync(env: string): Promise<void>;
+  /** Pulls every environment for dashboard reads. */
+  syncAll(): Promise<void>;
+  /** Publishes changes; written contains month filenames (including their format) from this run. */
+  publish(env: string, message: string, written: readonly string[]): Promise<boolean>;
+}
+
+/** Parsed configuration supplied by the app layer. */
+export type StorageConfig =
+  | { readonly type: 'folder'; readonly path: string }
+  | { readonly type: 'git'; readonly path: string; readonly branch?: string | undefined }
+  | { readonly type: 'rclone'; readonly path: string; readonly remote: string };
+
+/** Command execution is injected so backends never read the process environment. */
+export interface StoreDeps {
+  /** Both command backends receive this environment (empty when omitted); git removes identity overrides. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly run: (
+    cmd: string,
+    args: readonly string[],
+    options: { readonly cwd?: string; readonly env?: Readonly<Record<string, string | undefined>> },
+  ) => Promise<{ readonly stdout: string }>;
+}
+
+/** Opens a backend without running commands or changing the local directory. */
+export function openStore(config: StorageConfig, deps: StoreDeps): Store {
+  switch (config.type) {
+    case 'folder':
+      return createFolderStore(config.path);
+    case 'git':
+      return createGitStore(config, deps);
+    case 'rclone':
+      return createRcloneStore(config, deps);
+    default:
+      config satisfies never;
+      throw new Error('Unsupported storage configuration');
+  }
+}

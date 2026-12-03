@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "tabane declarative source",
+  "description": "A declarative usage source: where the logs are and which fields hold the numbers. Never runs code.",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string", "maxLength": 1024 },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
+    "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
+    "format": { "type": "string", "enum": ["jsonl", "json", "csv"] },
+    "records": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9_$ -]+(\\.[A-Za-z0-9_$ -]+)*$" },
+    "fields": {
+      "type": "object",
+      "properties": {
+        "time": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9_$ -]+(\\.[A-Za-z0-9_$ -]+)*$" },
+        "timeFormat": { "default": "iso", "type": "string", "enum": ["iso", "epoch-s", "epoch-ms"] },
+        "model": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9_$ -]+(\\.[A-Za-z0-9_$ -]+)*$" },
+        "input": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9_$ -]+(\\.[A-Za-z0-9_$ -]+)*$" },
+        "cachedInput": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9_$ -]+(\\.[A-Za-z0-9_$ -]+)*$" },
+        "cacheWrite": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9_$ -]+(\\.[A-Za-z0-9_$ -]+)*$" },
+        "output": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9_$ -]+(\\.[A-Za-z0-9_$ -]+)*$" },
+        "inputIncludesCached": { "default": false, "type": "boolean" },
+        "cost": { "type": "string", "maxLength": 200, "pattern": "^[A-Za-z0-9_$ -]+(\\.[A-Za-z0-9_$ -]+)*$" }
+      },
+      "required": ["time"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["id", "path", "format", "fields"],
+  "additionalProperties": false
+}

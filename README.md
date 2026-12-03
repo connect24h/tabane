@@ -1,0 +1,262 @@
+# tabane
+
+**Bundle your AI CLI token usage from every machine into one encrypted ledger — through storage you
+already own.**
+
+[日本語](README.ja.md)
+
+tabane (束ね, "to bundle") collects token usage and rate-limit usage from AI coding CLIs on each of your
+machines, keeps it as small encrypted files in a git repository, a synced folder (Google Drive, OneDrive,
+Dropbox, Syncthing, a NAS) or an rclone remote, and renders one dashboard from all of them.
+
+- **No server.** There is no tabane service and no account. Storage is yours.
+- **Encrypted by default.** Each machine encrypts with [age](https://age-encryption.org) to the
+  dashboard's public key. Your storage provider sees machine names, months and file sizes, nothing else.
+- **History survives.** Claude Code deletes old logs; days already recorded stay in the ledger.
+- **Use your plan fully.** See each rate-limit window's pace and whether you are on track to leave quota
+  unused, with a warning at 90%.
+- **Minimal data.** Dates, model names, token counts, costs and rate-limit percentages. Never prompts,
+  file paths, project names, host names or account ids. `tabane preview` shows exactly what is stored.
+
+Supported sources: Claude Code, Codex CLI, Antigravity CLI (agy), Grok Build CLI, OpenRouter, and anything
+you describe with a [declarative source definition](#add-your-own-sources) or a local plugin.
+
+## How it works
+
+```
+laptop      ─ tabane collect ─┐
+workstation ─ tabane collect ─┼─► data/<machine>/<YYYY-MM>.json.age ─► tabane serve / tabane build
+server      ─ tabane collect ─┘   (git · synced folder · rclone)        (decrypts with the dashboard key)
+```
+
+Each machine writes only its own folder, so machines never conflict. Details are in
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/threat-model.md](docs/threat-model.md).
+
+## Install
+
+Requires Node.js 22.5 or later.
+
+```sh
+npm install -g tabane
+```
+
+## Quick start
+
+### 1. The dashboard machine
+
+Pick the machine where you will look at the dashboard. Create the storage first: a private git repository
+cloned locally, a folder inside your Google Drive / OneDrive / Dropbox, or a local folder that other
+machines reach with rclone.
+
+```sh
+tabane init --env laptop --storage folder --path ~/GoogleDrive/tabane
+```
+
+This creates this machine's key, the **dashboard key**, and `~/.config/tabane/config.json`. It prints the
+dashboard's public key (`age1...`); the other machines need it.
+
+Use a pseudonym for `--env` ("laptop", "work-1"), not a host name: env names are visible in storage.
+
+### 2. Every other machine
+
+```sh
+tabane init --env server --storage git --path ~/tabane-ledger --dashboard-key age1...
+```
+
+### 3. Collect
+
+```sh
+tabane preview     # what would be stored, as plain JSON (nothing is written)
+tabane collect     # read logs, write encrypted month files, push / copy
+```
+
+The first run reads everything your CLIs still keep. Later runs recount the last 14 days.
+
+### 4. Look
+
+```sh
+tabane serve                 # prints http://127.0.0.1:7420/?token=... (open that URL)
+tabane build -o report.html  # one self-contained HTML file
+```
+
+## Run it every day
+
+**Linux (systemd user units)** — `~/.config/systemd/user/tabane-collect.service`:
+
+```ini
+[Unit]
+Description=Collect AI CLI token usage with tabane
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env tabane collect
+```
+
+`~/.config/systemd/user/tabane-collect.timer`:
+
+```ini
+[Timer]
+OnCalendar=*-*-* 23:50:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now tabane-collect.timer
+loginctl enable-linger "$USER"   # keep running while logged out
+```
+
+**macOS (launchd)** — a LaunchAgent with `ProgramArguments` = `tabane collect` and a
+`StartCalendarInterval` of 23:50. Missed runs happen after wake.
+
+**Windows (Task Scheduler)**:
+
+```powershell
+$action = New-ScheduledTaskAction -Execute "tabane.cmd" -Argument "collect"
+$trigger = New-ScheduledTaskTrigger -Daily -At 23:50
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
+Register-ScheduledTask -TaskName "tabane-collect" -Action $action -Trigger $trigger -Settings $settings
+```
+
+If you use the AI CLIs inside WSL, install and schedule tabane inside WSL.
+
+## Storage
+
+| Storage                                                         | Config                                                                                 | Notes                                                                                                                                                                              |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Synced folder (Google Drive, OneDrive, Dropbox, Syncthing, NAS) | `{"type": "folder", "path": "~/GoogleDrive/tabane"}`                                   | tabane only writes files; the desktop client syncs them. tabane never holds cloud credentials.                                                                                     |
+| Git (GitHub, GitLab, self-hosted)                               | `{"type": "git", "path": "~/tabane-ledger", "branch": "main"}`                         | Use a private repository and a deploy key per machine. Commits are made as `tabane-<env>@users.noreply.invalid`.                                                                   |
+| rclone                                                          | `{"type": "rclone", "path": "~/.local/state/tabane/staging", "remote": "dash:tabane"}` | For servers without a sync client. We recommend an sftp remote to the dashboard machine over a private network such as Tailscale, with a key restricted to sftp and to one folder. |
+
+On the dashboard machine of an rclone setup, use `folder` storage pointing at the directory the other
+machines upload to.
+
+## Goals and warnings
+
+The aim is to use what you pay for, without hitting the wall.
+
+- **Subscription windows** (Claude 5h / 7d, Codex windows): used %, the pace within the window, the usage
+  projected at reset, and how much would go unused at the current pace.
+- **Pay-as-you-go** (OpenRouter, ...): spend against a monthly budget you set.
+- **Warning at 90%** (configurable with `goals.warnPercent`):
+  - `tabane status` prints the current windows and exits with code 2 at or above the threshold, so a
+    status line or script can react.
+  - `tabane watch` checks every 15 minutes (or `tabane watch --once` from a timer) and sends one desktop
+    notification and/or webhook message (Slack- and Discord-compatible) per window cycle.
+
+```json
+{
+  "goals": { "warnPercent": 90, "monthlyBudgetUsd": { "openrouter": 30 } },
+  "notify": { "desktop": true, "webhookUrlFile": "~/.config/tabane/webhook" }
+}
+```
+
+The webhook URL is a secret: keep it in a file with mode 600, never in the config.
+
+### Claude Code rate limits
+
+Claude Code passes rate limits to your status line command. Let tabane keep the numbers:
+
+```json
+{ "statusLine": { "type": "command", "command": "tabane hook claude-statusline --print" } }
+```
+
+Only the percentages and reset times are saved; the rest of the status line input (working directory,
+session id) is discarded. Without `--print` the hook prints nothing, so you can chain it in an existing
+status line script.
+
+## Add your own sources
+
+### Declarative definitions (no code)
+
+Describe where a tool writes usage records and which fields hold the numbers:
+
+```json
+{
+  "id": "my-tool",
+  "path": "~/.local/share/my-tool/usage/**/*.jsonl",
+  "format": "jsonl",
+  "fields": {
+    "time": "created_at",
+    "model": "model",
+    "input": "usage.prompt_tokens",
+    "cachedInput": "usage.cached_tokens",
+    "output": "usage.completion_tokens",
+    "inputIncludesCached": true,
+    "cost": "usage.cost"
+  }
+}
+```
+
+```sh
+tabane source test my-tool.json   # try it against your files
+```
+
+Then list the file in `customSources`. Definitions never run code, so they are safe to share. Formats:
+`jsonl`, `json` (with `records` pointing at the array) and `csv` (fields are column headers). A JSON Schema
+for editors is in [`schemas/source.schema.json`](schemas/source.schema.json).
+
+### Plugins
+
+An ES module whose default export is `{ id, read(ctx) }`, listed by absolute path in `plugins`. A plugin
+runs with your user's rights: install only plugins you have read. tabane refuses plugins and definitions
+stored inside the shared storage folder.
+
+### OpenRouter
+
+```json
+{ "sources": { "openrouter": { "mode": "credits" } } }
+```
+
+- `credits` (default): daily spend from `GET /api/v1/key` with a normal API key (`OPENROUTER_API_KEY`).
+- `activity`: daily tokens per model from `GET /api/v1/activity`. This needs a **management key**
+  (`OPENROUTER_MANAGEMENT_KEY`), which can create and delete keys — enable it on the dashboard machine
+  only.
+
+## Commands
+
+| Command                                                    |                                                                                              |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `tabane init`                                              | Create keys and config for this machine                                                      |
+| `tabane collect [--backfill] [--no-publish] [--reencrypt]` | Read logs, write and publish this machine's months (`--reencrypt` after changing recipients) |
+| `tabane preview`                                           | Show what `collect` would store, without writing                                             |
+| `tabane status [--json]`                                   | Current rate-limit windows; exit code 2 at the warning threshold                             |
+| `tabane watch [--once] [--interval <min>]`                 | Notify at the warning threshold                                                              |
+| `tabane serve [--port <n>]`                                | Dashboard on 127.0.0.1                                                                       |
+| `tabane build [-o <file>]`                                 | Dashboard as one HTML file                                                                   |
+| `tabane source test <file>`                                | Try a declarative source definition                                                          |
+| `tabane hook claude-statusline [--print]`                  | Save Claude Code rate limits from the status line                                            |
+| `tabane doctor`                                            | Check config, keys, storage and sources                                                      |
+
+## Privacy and security
+
+- Nothing is sent anywhere except to the storage and the APIs you configure. No telemetry.
+- Keys, config and output files are created with mode 600; key and webhook files that other users can
+  read are refused.
+- The dashboard loads nothing external and escapes every value from storage. The local server only
+  answers 127.0.0.1 / localhost requests that carry the random token it printed at start.
+
+See [SECURITY.md](SECURITY.md) to report a vulnerability, and [docs/threat-model.md](docs/threat-model.md).
+
+## Related tools
+
+[ccusage](https://github.com/ccusage/ccusage) and [tokscale](https://github.com/junhoyeo/tokscale) read
+far more CLIs on one machine. tabane focuses on combining many machines through storage you own, with
+encryption, durable history and rate-limit goals. Using them side by side is fine.
+
+## Development
+
+```sh
+pnpm install
+pnpm check   # typecheck, lint, format, tests
+pnpm build   # dist/tabane.mjs
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE)

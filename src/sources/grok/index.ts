@@ -1,0 +1,81 @@
+// Grok Build records turns[].modelUsage in <sessions>/<workspace>/<session>/usage.json.
+// Plan limits are only shown by /usage in its interactive UI.
+// Origin: Grok Build session usage.json observed in local logs, checked 2026-12-03.
+import { join } from 'node:path';
+import { z } from 'zod';
+import { modelNameSchema, tokenCount } from '../../core/usage.ts';
+import type { UsageEvent } from '../../core/usage.ts';
+import { findFiles, readJsonFile } from '../files.ts';
+import type { Source } from '../source.ts';
+
+const turnSchema = z.object({
+  endedAt: z.string().optional(),
+  modelUsage: z
+    .record(
+      modelNameSchema,
+      z.object({
+        inputTokens: tokenCount.optional(),
+        outputTokens: tokenCount.optional(),
+        cachedReadTokens: tokenCount.optional(),
+        cacheCreationTokens: tokenCount.optional(),
+      }),
+    )
+    .optional(),
+});
+const usageSchema = z.object({
+  turns: z.array(z.unknown()).optional(),
+});
+
+/** Explicit session root for Grok Build. */
+export interface GrokSourceOptions {
+  readonly sessionsDir: string;
+}
+
+/** Computes Grok's session directory from an injected home directory. */
+export function grokDefaults(options: { readonly homeDir: string }): GrokSourceOptions {
+  return { sessionsDir: join(options.homeDir, '.grok/sessions') };
+}
+
+/** Creates a Grok Build source with cached reads separated from uncached input. */
+export function createGrokSource(options: GrokSourceOptions): Source {
+  const { sessionsDir } = options;
+  return {
+    id: 'grok',
+    async read(ctx) {
+      const events: UsageEvent[] = [];
+      const files = await findFiles(sessionsDir, (name) => name === 'usage.json', ctx.since, {
+        maxDepth: 2,
+        signal: ctx.signal,
+      });
+      for (const file of files) {
+        const data = await readJsonFile(file, usageSchema, ctx.signal);
+        for (const rawTurn of data?.turns ?? []) {
+          const parsed = turnSchema.safeParse(rawTurn);
+          if (!parsed.success) continue;
+          const turn = parsed.data;
+          const at = new Date(turn.endedAt ?? '');
+          if (!Number.isFinite(at.getTime()) || at < ctx.since) continue;
+          for (const [model, usage] of Object.entries(turn.modelUsage ?? {})) {
+            const cachedInput = usage.cachedReadTokens ?? 0;
+            // inputTokens already includes cachedReadTokens in Grok's usage format.
+            const tokens = {
+              input: Math.max(0, (usage.inputTokens ?? 0) - cachedInput),
+              cachedInput,
+              cacheWrite: usage.cacheCreationTokens ?? 0,
+              output: usage.outputTokens ?? 0,
+            };
+            events.push({ at, model, tokens, costUsd: null });
+          }
+        }
+      }
+      return {
+        events,
+        limits: {
+          windows: [],
+          observedAt: null,
+          notes: ['Plan usage is only shown by /usage in the Grok interactive UI'],
+        },
+      };
+    },
+  };
+}

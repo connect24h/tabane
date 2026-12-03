@@ -1,0 +1,22 @@
+// `tabane source test`: runs a declarative definition once against local files so a user can
+// check the field mapping before adding it to the config. Nothing is written.
+
+import type { UsageEvent } from '../core/usage.ts';
+import { loadDeclarativeSource } from '../sources/declarative/definition.ts';
+import { testDeclarativeSource, type DeclarativeScanStats } from '../sources/declarative/reader.ts';
+import type { AppContext } from './context.ts';
+
+/** A declarative source identifier, scan diagnostics and a small usage sample. */
+export interface SourceTestResult {
+  readonly id: string;
+  readonly stats: DeclarativeScanStats;
+  readonly sample: readonly UsageEvent[];
+}
+
+/** Runs a declarative source against recent local files without writing usage or state. */
+export async function testSource(file: string, ctx: AppContext, days: number): Promise<SourceTestResult> {
+  const definition = await loadDeclarativeSource(file);
+  const since = new Date(ctx.now().getTime() - days * 24 * 60 * 60 * 1000);
+  const result = await testDeclarativeSource(definition, since, { homeDir: ctx.environment.homeDir });
+  return { id: definition.id, ...result };
+}

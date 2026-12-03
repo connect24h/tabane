@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+*.tgz
+.env
+.env.*
+.vitest/
+
+# These are source files that read key files safely; they hold no secrets. Listed so that a broad
+# personal ignore rule such as "*secret*" cannot drop them from a commit.
+!src/config/secrets.ts
+!src/io/secrets.ts
+!src/io/secrets.test.ts

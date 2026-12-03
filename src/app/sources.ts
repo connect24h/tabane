@@ -1,0 +1,110 @@
+// Turns the config into the list of sources to read. Built-in CLI readers are on by default;
+// OpenRouter, declarative definitions and plugins are opt-in.
+
+import { join } from 'node:path';
+import { isInsideDir } from '../io/paths.ts';
+import type { Config } from '../config/schema.ts';
+import { stateDir } from '../config/paths.ts';
+import { errorMessage } from '../core/errors.ts';
+import { agyDefaults, createAgySource } from '../sources/agy/index.ts';
+import { claudeDefaults, createClaudeSource } from '../sources/claude/index.ts';
+import { codexDefaults, createCodexSource } from '../sources/codex/index.ts';
+import { loadDeclarativeSource } from '../sources/declarative/definition.ts';
+import { createDeclarativeSource } from '../sources/declarative/reader.ts';
+import { createGrokSource, grokDefaults } from '../sources/grok/index.ts';
+import { createOpenRouterSource } from '../sources/openrouter/source.ts';
+import { loadPlugin } from '../sources/plugin.ts';
+import type { Source } from '../sources/source.ts';
+import type { AppContext } from './context.ts';
+
+/** Loaded sources and safe diagnostics for definitions that were refused. */
+export interface BuiltSources {
+  readonly sources: readonly Source[];
+  /** Definitions or plugins that could not be loaded; they are skipped, the rest still run. */
+  readonly problems: readonly string[];
+}
+
+function builtinSources(config: Config, ctx: AppContext): Source[] {
+  const { homeDir, variables } = ctx.environment;
+  const state = stateDir(ctx.environment);
+  const { claude, codex, agy, grok, openrouter } = config.sources;
+  const sources: Source[] = [];
+
+  if (claude.enabled) {
+    const defaults = claudeDefaults({ homeDir, env: variables, stateDir: state });
+    sources.push(
+      createClaudeSource({
+        projectsDirs: claude.dir === undefined ? defaults.projectsDirs : [claude.dir],
+        snapshotPaths:
+          claude.snapshot === undefined ? defaults.snapshotPaths : [claude.snapshot, ...defaults.snapshotPaths],
+      }),
+    );
+  }
+  if (codex.enabled) {
+    sources.push(
+      createCodexSource(
+        codex.dir === undefined ? codexDefaults({ homeDir, env: variables }) : { sessionsDir: codex.dir },
+      ),
+    );
+  }
+  if (agy.enabled) {
+    sources.push(createAgySource(agy.dir === undefined ? agyDefaults({ homeDir }) : { baseDir: agy.dir }));
+  }
+  if (grok.enabled) {
+    sources.push(createGrokSource(grok.dir === undefined ? grokDefaults({ homeDir }) : { sessionsDir: grok.dir }));
+  }
+  if (openrouter.enabled) {
+    sources.push(
+      createOpenRouterSource(
+        {
+          mode: openrouter.mode,
+          keyEnv: openrouter.keyEnv,
+          keyFile: openrouter.keyFile,
+          stateFile: join(state, 'openrouter-credits.json'),
+          timeZone: config.timeZone,
+        },
+        { fetch: ctx.fetch, variables, platform: ctx.environment.platform },
+      ),
+    );
+  }
+  return sources;
+}
+
+/**
+ * Builds every enabled source. Definitions and plugins stored inside the shared storage folder are
+ * refused: anyone who can write to the storage must not be able to choose what this machine reads
+ * or runs.
+ */
+export async function buildSources(config: Config, ctx: AppContext): Promise<BuiltSources> {
+  const sources = builtinSources(config, ctx);
+  const problems: string[] = [];
+  const storageRoot = config.storage.path;
+
+  for (const file of config.customSources) {
+    try {
+      if (await isInsideDir(file, storageRoot, ctx.environment.platform))
+        throw new Error('definitions inside the storage folder are not loaded');
+      sources.push(createDeclarativeSource(await loadDeclarativeSource(file), { homeDir: ctx.environment.homeDir }));
+    } catch (error) {
+      problems.push(`custom source ${file}: ${errorMessage(error)}`);
+    }
+  }
+  for (const file of config.plugins) {
+    try {
+      sources.push(await loadPlugin(file, { storageRoot, platform: ctx.environment.platform }));
+    } catch (error) {
+      problems.push(`plugin ${file}: ${errorMessage(error)}`);
+    }
+  }
+
+  const seen = new Set<string>();
+  const unique = sources.filter((source) => {
+    if (!seen.has(source.id)) {
+      seen.add(source.id);
+      return true;
+    }
+    problems.push(`source id "${source.id}" is used twice; the second one is skipped`);
+    return false;
+  });
+  return { sources: unique, problems };
+}

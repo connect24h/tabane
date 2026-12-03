@@ -1,0 +1,27 @@
+// `tabane build` and `tabane serve`: the dashboard as one file or on a local port.
+
+import type { Config } from '../config/schema.ts';
+import { renderDashboard } from '../dashboard/render.ts';
+import { startServer } from '../dashboard/server.ts';
+import type { AppContext } from './context.ts';
+import { loadDashboardInput } from './dashboard-data.ts';
+
+/** Renders the dashboard to a self-contained HTML document (no external requests). */
+export async function buildReport(config: Config, ctx: AppContext): Promise<string> {
+  return renderDashboard(await loadDashboardInput(config, ctx, { sync: true }));
+}
+
+/** A loopback dashboard URL and its asynchronous shutdown operation. */
+export interface RunningDashboard {
+  readonly url: string;
+  close(): Promise<void>;
+}
+
+/**
+ * Serves the dashboard on 127.0.0.1. Storage is pulled once at start; every page load re-reads the
+ * local files, so a sync client or a later `git pull` shows up on reload.
+ */
+export async function serveDashboard(config: Config, ctx: AppContext, port: number): Promise<RunningDashboard> {
+  await loadDashboardInput(config, ctx, { sync: true });
+  return startServer({ port, render: async () => renderDashboard(await loadDashboardInput(config, ctx)) });
+}

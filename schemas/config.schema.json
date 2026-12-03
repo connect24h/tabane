@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "tabane config",
+  "description": "Local tabane configuration (config.json). Holds no secrets: only file paths and environment variable names.",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string", "maxLength": 1024 },
+    "env": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
+    "timeZone": { "type": "string", "maxLength": 64 },
+    "storage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "const": "folder" },
+            "path": { "type": "string", "minLength": 1, "maxLength": 1024 }
+          },
+          "required": ["type", "path"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "const": "git" },
+            "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "branch": { "type": "string", "pattern": "^(?!-)(?!.*\\.\\.)[A-Za-z0-9._/-]{1,100}$" }
+          },
+          "required": ["type", "path"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string", "const": "rclone" },
+            "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
+            "remote": { "type": "string", "pattern": "^\\w[\\w. -]{0,63}:[^\\p{Cc}]{0,1024}$" }
+          },
+          "required": ["type", "path", "remote"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "encryption": {
+      "type": "object",
+      "properties": {
+        "enabled": { "default": true, "type": "boolean" },
+        "recipients": {
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": { "type": "string", "pattern": "^age1[0-9a-z]{58,2000}$" }
+        },
+        "identityFile": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      },
+      "additionalProperties": false
+    },
+    "sources": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "claude": {
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "properties": {
+                "enabled": { "default": true, "type": "boolean" },
+                "dir": { "type": "string", "minLength": 1, "maxLength": 1024 },
+                "snapshot": { "type": "string", "minLength": 1, "maxLength": 1024 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "codex": {
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "properties": {
+                "enabled": { "default": true, "type": "boolean" },
+                "dir": { "type": "string", "minLength": 1, "maxLength": 1024 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "agy": {
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "properties": {
+                "enabled": { "default": true, "type": "boolean" },
+                "dir": { "type": "string", "minLength": 1, "maxLength": 1024 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "grok": {
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "properties": {
+                "enabled": { "default": true, "type": "boolean" },
+                "dir": { "type": "string", "minLength": 1, "maxLength": 1024 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "openrouter": {
+          "anyOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "properties": {
+                "enabled": { "default": true, "type": "boolean" },
+                "mode": { "default": "credits", "type": "string", "enum": ["credits", "activity"] },
+                "keyEnv": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,63}$" },
+                "keyFile": { "type": "string", "minLength": 1, "maxLength": 1024 }
+              },
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "customSources": {
+      "maxItems": 100,
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
+    },
+    "plugins": { "maxItems": 50, "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 1024 } },
+    "goals": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "warnPercent": { "default": 90, "type": "number", "minimum": 1, "maximum": 100 },
+        "monthlyBudgetUsd": {
+          "default": {},
+          "type": "object",
+          "propertyNames": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
+          "additionalProperties": { "type": "number", "exclusiveMinimum": 0 }
+        }
+      },
+      "additionalProperties": false
+    },
+    "notify": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "desktop": { "default": false, "type": "boolean" },
+        "webhookUrlFile": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      },
+      "additionalProperties": false
+    },
+    "dashboard": {
+      "default": {},
+      "type": "object",
+      "properties": { "identityFile": { "type": "string", "minLength": 1, "maxLength": 1024 } },
+      "additionalProperties": false
+    }
+  },
+  "required": ["env", "storage", "encryption"],
+  "additionalProperties": false
+}

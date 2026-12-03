@@ -1,0 +1,80 @@
+// The ledger month file: daily token counts per source and model, plus rate-limit observations,
+// for one machine (env) and one calendar month. Version 1 supports open-ended source ids and
+// an optional timeZone for importing files that do not record their calendar zone.
+
+import { z } from 'zod';
+import { isValidTimeZone } from '../time.ts';
+import { idSchema, modelNameSchema, tokenCount, tokenCountsShape } from '../usage.ts';
+
+export const LEDGER_VERSION = 1;
+
+const MAX_MODELS_PER_SOURCE_DAY = 500;
+/** Upper bound for rate-limit windows stored per source and day. */
+export const MAX_LIMIT_WINDOWS = 10;
+
+/** A real calendar day, "YYYY-MM-DD" (2026-02-31 is rejected). */
+export const daySchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'expected YYYY-MM-DD')
+  .refine((day) => new Date(`${day}T00:00:00Z`).toISOString().startsWith(day), 'not a calendar day');
+export const monthSchema = z.string().regex(/^\d{4}-\d{2}$/, 'expected YYYY-MM');
+const isoTimestamp = z.iso.datetime({ offset: true });
+
+export const modelDaySchema = z
+  .object({
+    ...tokenCountsShape,
+    /** Number of usage records (API responses) */
+    events: tokenCount,
+    /** USD; null when the price is unknown */
+    costUsd: z.number().nonnegative().nullable(),
+  })
+  .readonly();
+export type ModelDay = z.infer<typeof modelDaySchema>;
+
+/** model → usage of one source on one day */
+export const modelDaysSchema = z
+  .record(modelNameSchema, modelDaySchema)
+  .refine((models) => Object.keys(models).length <= MAX_MODELS_PER_SOURCE_DAY, 'too many models')
+  .readonly();
+export type ModelDays = z.infer<typeof modelDaysSchema>;
+
+/** source id → models used that day */
+export const sourceDaysSchema = z.record(idSchema, modelDaysSchema).readonly();
+export type SourceDays = z.infer<typeof sourceDaysSchema>;
+
+export const limitObservationSchema = z
+  .object({
+    name: z.string().min(1).max(50),
+    usedPercent: z.number().min(0).max(100).nullable(),
+    resetsAt: isoTimestamp.nullable(),
+    observedAt: isoTimestamp,
+  })
+  .readonly();
+export type LimitObservation = z.infer<typeof limitObservationSchema>;
+
+const sourceLimitsSchema = z
+  .record(idSchema, z.array(limitObservationSchema).max(MAX_LIMIT_WINDOWS).readonly())
+  .readonly();
+export type SourceLimits = z.infer<typeof sourceLimitsSchema>;
+
+export const ledgerMonthSchema = z
+  .object({
+    version: z.literal(LEDGER_VERSION),
+    env: idSchema,
+    month: monthSchema,
+    timeZone: z.string().min(1).max(64).refine(isValidTimeZone, 'unknown time zone').optional(),
+    updatedAt: isoTimestamp,
+    days: z.record(daySchema, sourceDaysSchema).readonly(),
+    limits: z.record(daySchema, sourceLimitsSchema).readonly(),
+  })
+  .superRefine((value, ctx) => {
+    for (const day of [...Object.keys(value.days), ...Object.keys(value.limits)]) {
+      if (!day.startsWith(value.month))
+        ctx.addIssue({ code: 'custom', message: `day ${day} is outside ${value.month}` });
+    }
+  })
+  .readonly();
+export type LedgerMonth = z.infer<typeof ledgerMonthSchema>;
+
+/** All days of a ledger, keyed by day: what aggregation produces and merging consumes. */
+export type LedgerDays = Readonly<Record<string, SourceDays>>;

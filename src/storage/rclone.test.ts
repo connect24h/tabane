@@ -1,0 +1,154 @@
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openStore } from './store.ts';
+import type { StoreDeps } from './store.ts';
+
+describe('rclone storage', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'tabane-rclone-'));
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it.each(['synthetic:ledger/', 'synthetic:'])(
+    'syncs every environment from %s without temporary files',
+    async (remote) => {
+      const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+      await openStore({ type: 'rclone', path: root, remote }, { run }).syncAll();
+      expect(run.mock.calls).toEqual([
+        [
+          'rclone',
+          [
+            'copy',
+            '--update',
+            '--exclude',
+            '.tabane-*.tmp',
+            '--',
+            remote === 'synthetic:' ? 'synthetic:data' : 'synthetic:ledger/data',
+            join(root, 'data'),
+          ],
+          { env: {} },
+        ],
+      ]);
+      expect((await stat(join(root, 'data'))).isDirectory()).toBe(true);
+    },
+  );
+
+  it('allows a missing all-environment remote but hides other sync errors', async () => {
+    const run = vi.fn<StoreDeps['run']>().mockRejectedValue({ stderr: 'directory not found' });
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+    await expect(store.syncAll()).resolves.toBeUndefined();
+    run.mockRejectedValue(new Error('synthetic secret'));
+    await expect(store.syncAll()).rejects.toMatchObject({
+      code: 'STORAGE_FAILED',
+      message: 'Cannot sync rclone storage',
+    });
+  });
+
+  it('copies with exact argument arrays and excludes atomic-write temporary files', async () => {
+    const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:ledger/' }, { run });
+    await store.sync('machine-a');
+    expect((await stat(join(root, 'data', 'machine-a'))).isDirectory()).toBe(true);
+    expect(await store.publish('machine-a', 'synthetic', [])).toBe(true);
+    expect(run.mock.calls).toEqual([
+      [
+        'rclone',
+        ['copy', '--update', '--', 'synthetic:ledger/data/machine-a', join(root, 'data', 'machine-a')],
+        { env: {} },
+      ],
+      [
+        'rclone',
+        [
+          'copy',
+          '--exclude',
+          '.tabane-*.tmp',
+          '--',
+          join(root, 'data', 'machine-a'),
+          'synthetic:ledger/data/machine-a',
+        ],
+        { env: {} },
+      ],
+    ]);
+  });
+
+  it('ignores a missing remote directory on every sync but never on publish', async () => {
+    const missing = Object.assign(new Error('synthetic'), { stderr: 'directory not found' });
+    const run = vi.fn<StoreDeps['run']>().mockRejectedValue(missing);
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+    await store.sync('machine-a');
+    await expect(store.sync('machine-a')).resolves.toBeUndefined();
+    await expect(store.publish('machine-a', 'synthetic', [])).rejects.toMatchObject({ code: 'STORAGE_FAILED' });
+  });
+
+  it('uses a root remote without a leading slash and deletes only newly encrypted plaintext', async () => {
+    const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+    await store.sync('machine-a');
+    await store.publish('machine-a', 'synthetic', ['2026-11.json.age', '2026-12.json']);
+    expect(run.mock.calls).toEqual([
+      ['rclone', ['copy', '--update', '--', 'synthetic:data/machine-a', join(root, 'data', 'machine-a')], { env: {} }],
+      [
+        'rclone',
+        ['copy', '--exclude', '.tabane-*.tmp', '--', join(root, 'data', 'machine-a'), 'synthetic:data/machine-a'],
+        { env: {} },
+      ],
+      ['rclone', ['deletefile', '--', 'synthetic:data/machine-a/2026-11.json'], { env: {} }],
+    ]);
+  });
+
+  it.each(['object not found', 'file not found'])('ignores deletefile %s after a successful upload', async (stderr) => {
+    const run = vi.fn<StoreDeps['run']>().mockResolvedValueOnce({ stdout: '' }).mockRejectedValueOnce({ stderr });
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:ledger' }, { run });
+    await expect(store.publish('machine-a', 'synthetic', ['2026-12.json.age'])).resolves.toBe(true);
+    expect(run.mock.calls[1]).toEqual([
+      'rclone',
+      ['deletefile', '--', 'synthetic:ledger/data/machine-a/2026-12.json'],
+      { env: {} },
+    ]);
+  });
+
+  it('does not delete plaintext after an upload failure', async () => {
+    const run = vi.fn<StoreDeps['run']>().mockRejectedValue({ stderr: 'directory not found' });
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+    await expect(store.publish('machine-a', 'synthetic', ['2026-12.json.age'])).rejects.toMatchObject({
+      code: 'STORAGE_FAILED',
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['permission denied', 'directory not found'])('reports deletefile failure: %s', async (stderr) => {
+    const run = vi.fn<StoreDeps['run']>().mockResolvedValueOnce({ stdout: '' }).mockRejectedValueOnce({ stderr });
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+    await expect(store.publish('machine-a', 'synthetic', ['2026-12.json.age'])).rejects.toMatchObject({
+      code: 'STORAGE_FAILED',
+    });
+  });
+
+  it.each(['../2026-12.json.age', '/synthetic/2026-12.json.age', '2026-13.json.age'])(
+    'rejects unsafe written filenames: %s',
+    async (filename) => {
+      const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+      const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+      await expect(store.publish('machine-a', 'synthetic', [filename])).rejects.toMatchObject({
+        code: 'STORAGE_FAILED',
+      });
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+
+  it('surfaces other command failures and rejects traversal before invoking commands', async () => {
+    const run = vi.fn<StoreDeps['run']>().mockRejectedValue(new Error('synthetic-private-content'));
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:path' }, { run });
+    await expect(store.sync('machine-a')).rejects.toMatchObject({ code: 'STORAGE_FAILED' });
+    await expect(store.sync('machine-a')).rejects.not.toThrow('synthetic-private-content');
+    run.mockClear();
+    await expect(store.sync('../outside')).rejects.toMatchObject({ code: 'STORAGE_FAILED' });
+    await expect(store.publish('../outside', 'synthetic', [])).rejects.toMatchObject({ code: 'STORAGE_FAILED' });
+    expect(run).not.toHaveBeenCalled();
+  });
+});

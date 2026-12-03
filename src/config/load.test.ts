@@ -1,0 +1,213 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { TabaneError } from '../core/errors.ts';
+import { loadConfig, parseConfig } from './load.ts';
+import { generateKeyPair } from '../crypto/age.ts';
+
+const deps = { platform: 'linux', homeDir: '/home/user', localTimeZone: 'Europe/Berlin' };
+
+// A generated synthetic recipient with a valid checksum.
+const RECIPIENT = (await generateKeyPair()).recipient;
+
+const minimal = {
+  env: 'laptop',
+  storage: { type: 'folder', path: '~/Sync/tabane' },
+  encryption: { recipients: [RECIPIENT], identityFile: '~/.config/tabane/key.txt' },
+};
+
+function codeOf(fn: () => unknown): string | undefined {
+  try {
+    fn();
+  } catch (error) {
+    return error instanceof TabaneError ? error.code : 'not a TabaneError';
+  }
+  return undefined;
+}
+
+function messageOf(fn: () => unknown): string {
+  try {
+    fn();
+  } catch (error) {
+    return error instanceof Error ? error.message : '';
+  }
+  return '';
+}
+
+describe('parseConfig', () => {
+  it('fills defaults and expands paths', () => {
+    const config = parseConfig(minimal, deps);
+    expect(config.timeZone).toBe('Europe/Berlin');
+    expect(config.storage).toEqual({ type: 'folder', path: '/home/user/Sync/tabane' });
+    expect(config.encryption).toEqual({
+      enabled: true,
+      recipients: [RECIPIENT],
+      identityFile: '/home/user/.config/tabane/key.txt',
+    });
+    expect(config.sources.claude).toEqual({ enabled: true });
+    expect(config.sources.grok).toEqual({ enabled: true });
+    expect(config.sources.openrouter).toEqual({ enabled: false, mode: 'credits' });
+    expect(config.customSources).toEqual([]);
+    expect(config.plugins).toEqual([]);
+    expect(config.goals).toEqual({ warnPercent: 90, monthlyBudgetUsd: {} });
+    expect(config.notify).toEqual({ desktop: false });
+    expect(config.dashboard).toEqual({});
+  });
+
+  it('falls back to UTC when the injected local zone is invalid', () => {
+    expect(parseConfig(minimal, { ...deps, localTimeZone: 'Not/AZone' }).timeZone).toBe('UTC');
+  });
+
+  it('accepts every documented field', () => {
+    const config = parseConfig(
+      {
+        $schema: './config.schema.json',
+        ...minimal,
+        timeZone: 'Asia/Tokyo',
+        storage: { type: 'git', path: '/srv/ledger', branch: 'main' },
+        sources: {
+          claude: { dir: '~/.claude/projects', snapshot: '~/.claude/limits.json' },
+          codex: false,
+          agy: { enabled: false },
+          grok: true,
+          openrouter: { mode: 'activity', keyEnv: 'MY_OR_KEY', keyFile: '~/.config/tabane/openrouter-key' },
+        },
+        customSources: ['~/defs/tool.json'],
+        plugins: ['/opt/plugins/thing.mjs'],
+        goals: { warnPercent: 80, monthlyBudgetUsd: { openrouter: 25 } },
+        notify: { desktop: true, webhookUrlFile: '~/.config/tabane/webhook' },
+        dashboard: { identityFile: '~/.config/tabane/dashboard.txt' },
+      },
+      deps,
+    );
+    expect(config.storage).toEqual({ type: 'git', path: '/srv/ledger', branch: 'main' });
+    expect(config.sources.claude).toEqual({
+      enabled: true,
+      dir: '/home/user/.claude/projects',
+      snapshot: '/home/user/.claude/limits.json',
+    });
+    expect(config.sources.codex).toEqual({ enabled: false });
+    expect(config.sources.agy).toEqual({ enabled: false });
+    expect(config.sources.openrouter).toEqual({
+      enabled: true,
+      mode: 'activity',
+      keyEnv: 'MY_OR_KEY',
+      keyFile: '/home/user/.config/tabane/openrouter-key',
+    });
+    expect(config.goals.monthlyBudgetUsd).toEqual({ openrouter: 25 });
+    expect(config.notify.webhookUrlFile).toBe('/home/user/.config/tabane/webhook');
+  });
+
+  it('accepts an rclone storage with a named remote', () => {
+    const config = parseConfig(
+      { ...minimal, storage: { type: 'rclone', path: '/tmp/stage', remote: 'nas:tabane' } },
+      deps,
+    );
+    expect(config.storage).toEqual({ type: 'rclone', path: '/tmp/stage', remote: 'nas:tabane' });
+  });
+
+  it('allows disabling encryption explicitly', () => {
+    expect(parseConfig({ ...minimal, encryption: { enabled: false } }, deps).encryption).toEqual({ enabled: false });
+  });
+
+  it('requires recipients and identityFile while encryption is enabled', () => {
+    const message = messageOf(() => parseConfig({ ...minimal, encryption: {} }, deps));
+    expect(message).toContain('encryption.recipients: is required');
+    expect(message).toContain('encryption.identityFile: is required');
+  });
+
+  it.each([
+    ['a relative path', { storage: { type: 'folder', path: 'relative/dir' } }, 'storage.path'],
+    ['an unknown storage type', { storage: { type: 's3', path: '/x' } }, 'storage.type'],
+    ['an invalid env', { env: 'My Laptop' }, 'env'],
+    ['an invalid zone', { timeZone: 'Mars/Olympus' }, 'timeZone'],
+    ['a non-age recipient', { encryption: { recipients: ['nope'], identityFile: '/k' } }, 'encryption.recipients[0]'],
+    [
+      'an option-like git branch',
+      { storage: { type: 'git', path: '/x', branch: '--upload-pack=x' } },
+      'storage.branch',
+    ],
+    [
+      'an rclone connection string',
+      { storage: { type: 'rclone', path: '/x', remote: ':sftp,host=h:' } },
+      'storage.remote',
+    ],
+    ['an unknown top-level key', { colour: 'blue' }, 'unknown key "colour"'],
+    ['a bad warnPercent', { goals: { warnPercent: 0 } }, 'goals.warnPercent'],
+    ['a bad budget key', { goals: { monthlyBudgetUsd: { 'Bad Id': 3 } } }, 'goals.monthlyBudgetUsd'],
+    ['a bad source object', { sources: { codex: { enabled: 'yes' } } }, 'sources.codex.enabled'],
+    ['a bad env var name', { sources: { openrouter: { keyEnv: 'has space' } } }, 'sources.openrouter.keyEnv'],
+  ])('rejects %s with the issue path', (_name, patch, expected) => {
+    const run = (): unknown => parseConfig({ ...minimal, ...patch }, deps);
+    expect(codeOf(run)).toBe('CONFIG_INVALID');
+    expect(messageOf(run)).toContain(expected);
+  });
+
+  it('never echoes values in error messages', () => {
+    const message = messageOf(() =>
+      parseConfig({ ...minimal, env: 'SECRETVALUE-123', storage: { type: 'folder', path: 'secretvalue/x' } }, deps),
+    );
+    expect(message).toContain('env');
+    expect(message.toLowerCase()).not.toContain('secretvalue');
+  });
+
+  it('hides unrecognized keys that do not look like identifiers', () => {
+    const message = messageOf(() => parseConfig({ ...minimal, 'weird key!': 1 }, deps));
+    expect(message).toContain('<key>');
+    expect(message).not.toContain('weird');
+  });
+
+  it.each([
+    ['an age identity', { dashboard: { identityFile: `AGE-SECRET-KEY-1${'Q'.repeat(58)}` } }, 'dashboard.identityFile'],
+    [
+      'an API key',
+      { sources: { openrouter: { keyFile: `sk-or-v1-${'0'.repeat(32)}` } } },
+      'sources.openrouter.keyFile',
+    ],
+    [
+      'a webhook URL',
+      { notify: { webhookUrlFile: 'https://hooks.example.invalid/T000/B000/XXXX' } },
+      'notify.webhookUrlFile',
+    ],
+  ])('refuses %s pasted into the config without echoing it', (_name, patch, path) => {
+    const message = messageOf(() => parseConfig({ ...minimal, ...patch }, deps));
+    expect(message).toContain(`${path}: looks like a secret`);
+    expect(message).not.toContain('AGE-SECRET-KEY');
+    expect(message).not.toContain('sk-or');
+    expect(message).not.toContain('example.invalid');
+  });
+});
+
+describe('loadConfig', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'tabane-config-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('reads a config file, tolerating a byte order mark', async () => {
+    const path = join(dir, 'config.json');
+    await writeFile(path, String.fromCharCode(0xfeff) + JSON.stringify(minimal));
+    const config = await loadConfig(path, deps);
+    expect(config.env).toBe('laptop');
+  });
+
+  it('throws CONFIG_MISSING for a missing file', async () => {
+    await expect(loadConfig(join(dir, 'nope.json'), deps)).rejects.toMatchObject({ code: 'CONFIG_MISSING' });
+  });
+
+  it('throws CONFIG_INVALID for broken JSON without quoting it', async () => {
+    const path = join(dir, 'config.json');
+    await writeFile(path, '{"env": "laptop", "secret": hunter2}');
+    const error: unknown = await loadConfig(path, deps).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'CONFIG_INVALID' });
+    expect(error instanceof Error ? error.message : '').not.toContain('hunter2');
+  });
+
+  it('throws CONFIG_INVALID for a directory', async () => {
+    await expect(loadConfig(dir, deps)).rejects.toMatchObject({ code: 'CONFIG_INVALID' });
+  });
+});

@@ -1,0 +1,63 @@
+import { execFile } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { expect, it } from 'vitest';
+
+const execute = promisify(execFile);
+
+it('builds one executable with bundled dependencies and the package version', async () => {
+  const temporary = await mkdtemp(join(tmpdir(), 'tabane-bundle-'));
+  const repository = join(import.meta.dirname, '../..');
+  try {
+    const buildRoot = join(temporary, 'build');
+    await mkdir(join(buildRoot, 'scripts'), { recursive: true });
+    await symlink(join(repository, 'src'), join(buildRoot, 'src'), 'dir');
+    await symlink(join(repository, 'node_modules'), join(buildRoot, 'node_modules'), 'dir');
+    await copyFile(join(repository, 'package.json'), join(buildRoot, 'package.json'));
+    await copyFile(join(repository, 'scripts/build.mjs'), join(buildRoot, 'scripts/build.mjs'));
+    await execute('node', ['scripts/build.mjs'], { cwd: buildRoot });
+    const built = join(buildRoot, 'dist/tabane.mjs');
+    expect((await stat(built)).mode & 0o777).toBe(0o755);
+    const content = await readFile(built, 'utf-8');
+    expect(content.startsWith('#!/usr/bin/env node\n')).toBe(true);
+    expect(content).not.toMatch(/from ["'](?:zod|age-encryption)["']/);
+    const executable = join(temporary, 'tabane.mjs');
+    await rename(built, executable);
+    await rm(buildRoot, { recursive: true });
+    // The moved executable has no node_modules or package.json anywhere in its temporary root.
+    const { stdout, stderr } = await execute('node', [executable, '--version'], { cwd: temporary });
+    expect(stdout, stderr).not.toBe('');
+    const manifest = await readFile(join(repository, 'package.json'), 'utf-8');
+    expect(manifest).toContain(`"version": "${stdout.trim()}"`);
+    expect((await execute('node', [executable, '--help'], { cwd: temporary })).stdout).toContain('Usage: tabane');
+    const setup = await execute(
+      'node',
+      [executable, 'init', '--env', 'synthetic', '--storage', 'folder', '--path', join(temporary, 'ledger')],
+      {
+        cwd: temporary,
+        env: { TABANE_CONFIG_DIR: join(temporary, 'config'), TABANE_STATE_DIR: join(temporary, 'state') },
+      },
+    );
+    expect(setup.stdout).toContain('Machine public key: age1');
+    expect((await stat(join(temporary, 'config/machine.key'))).mode & 0o777).toBe(0o600);
+    const hook = await new Promise<{ readonly stdout: string; readonly stderr: string }>((resolve, reject) => {
+      const child = execFile(
+        'node',
+        [executable, 'hook', 'claude-statusline'],
+        { cwd: temporary },
+        (error, stdout, stderr) => {
+          if (error instanceof Error) reject(error);
+          else resolve({ stdout, stderr });
+        },
+      );
+      child.stdin?.end('not JSON');
+    });
+    expect(hook.stdout).toBe('');
+    // Node 22 emits an experimental warning from the app's static node:sqlite import.
+    expect(hook.stderr.replace(/\(node:\d+\) ExperimentalWarning: SQLite[^\n]*\n\(Use[^\n]*\n/g, '')).toBe('');
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+});

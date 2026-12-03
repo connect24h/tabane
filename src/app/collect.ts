@@ -1,0 +1,140 @@
+// `tabane collect`: read this machine's logs, merge them into its month files, write and publish.
+// The steps follow docs/ARCHITECTURE.md; only aggregation and merging (in core) decide anything.
+
+import { basename } from 'node:path';
+import type { Config } from '../config/schema.ts';
+import { aggregateDays } from '../core/ledger/aggregate.ts';
+import { mergeLedger, recountStart } from '../core/ledger/merge.ts';
+import type { LedgerMonth } from '../core/ledger/schema.ts';
+import { dayIn, startOfDay } from '../core/time.ts';
+import type { Id, LimitSnapshot, UsageEvent } from '../core/usage.ts';
+import { decrypt, encrypt, recipientOf } from '../crypto/age.ts';
+import { listMonthFiles, readMonthFile, writeMonths } from '../storage/month-files.ts';
+import type { AppContext } from './context.ts';
+import { readIdentities } from './keys.ts';
+import { readSources } from './read-sources.ts';
+import { openConfiguredStore } from './store.ts';
+import { buildSources } from './sources.ts';
+
+/** Controls recounting, local writes, publication and recipient migration. */
+export interface CollectOptions {
+  /** Read every log the CLIs still keep, even when this machine already has history */
+  readonly backfill?: boolean;
+  /** false: compute only (`tabane preview`); nothing is written or published */
+  readonly write?: boolean;
+  /** false: write the files but skip git push / rclone copy */
+  readonly publish?: boolean;
+  /** Rewrite every month, including unchanged history, after changing encryption recipients. */
+  readonly reencrypt?: boolean;
+}
+
+/** A source read failure whose recorded history remains intact. */
+export interface SourceFailure {
+  readonly id: Id;
+  readonly error: string;
+}
+
+/** Recounted usage, required rewrites and publication diagnostics. */
+export interface CollectResult {
+  /** Months whose content changed or whose storage format/recipients require rewriting */
+  readonly changed: readonly string[];
+  /** The resulting months (for preview) */
+  readonly months: Readonly<Record<string, LedgerMonth>>;
+  /** Files written this run */
+  readonly written: readonly string[];
+  readonly published: boolean;
+  readonly failures: readonly SourceFailure[];
+  readonly problems: readonly string[];
+}
+
+async function readOwnMonths(config: Config, identities: readonly string[]) {
+  const months: Record<string, LedgerMonth> = {};
+  const plainMonths: string[] = [];
+  for (const file of await listMonthFiles(config.storage.path, config.env)) {
+    // An unreadable month throws: overwriting it would destroy history that cannot be recounted.
+    const month = await readMonthFile(file, identities, { decrypt });
+    months[month.month] = month;
+    if (!file.encrypted) plainMonths.push(month.month);
+  }
+  return { months, plainMonths };
+}
+
+/** Recounts local sources, preserves unreadable history and optionally writes and publishes months. */
+export async function collect(config: Config, ctx: AppContext, options: CollectOptions = {}): Promise<CollectResult> {
+  const write = options.write ?? true;
+  const publish = write && (options.publish ?? true);
+  const now = ctx.now();
+  const store = openConfiguredStore(config, ctx);
+
+  if (publish) await store.sync(config.env);
+
+  let identities: readonly string[] = [];
+  let recipients: readonly string[] | null = null;
+  if (config.encryption.enabled) {
+    identities = await readIdentities(config.encryption.identityFile, ctx.environment.platform);
+    const own = await recipientOf(identities[0] ?? '');
+    // The machine's own key is a recipient too, so it can read its months back and merge into them.
+    recipients = [...new Set([...config.encryption.recipients, own])];
+  }
+
+  const { months: existing, plainMonths } = await readOwnMonths(config, identities);
+  const firstRun = Object.keys(existing).length === 0;
+  const since =
+    firstRun || options.backfill === true
+      ? new Date(0)
+      : startOfDay(recountStart(now, config.timeZone), config.timeZone);
+
+  const built = await buildSources(config, ctx);
+  const outcomes = await readSources(built.sources, { since, now });
+
+  const events = new Map<Id, readonly UsageEvent[]>();
+  const limits = new Map<Id, LimitSnapshot>();
+  const failures: SourceFailure[] = [];
+  for (const outcome of outcomes) {
+    if (!outcome.ok) {
+      failures.push({ id: outcome.id, error: outcome.error });
+      continue;
+    }
+    events.set(outcome.id, outcome.reading.events);
+    if (outcome.reading.limits) limits.set(outcome.id, outcome.reading.limits);
+  }
+
+  const merged = mergeLedger({
+    existing,
+    env: config.env,
+    counted: aggregateDays(events, config.timeZone),
+    limits,
+    now,
+    timeZone: config.timeZone,
+  });
+
+  const changed = [
+    ...new Set([
+      ...merged.changed,
+      ...(recipients === null ? [] : plainMonths),
+      ...(options.reencrypt === true ? Object.keys(merged.months) : []),
+    ]),
+  ].sort();
+  const result = { changed, months: merged.months, failures, problems: built.problems };
+  if (!write) return { ...result, written: [], published: false };
+
+  const written =
+    changed.length === 0
+      ? []
+      : await writeMonths(
+          config.storage.path,
+          config.env,
+          recipients === null
+            ? { months: merged.months, changed, recipients: null }
+            : { months: merged.months, changed, recipients, encrypt },
+        );
+
+  const published = publish
+    ? await store.publish(
+        config.env,
+        `usage: ${config.env} ${dayIn(now, config.timeZone)}`,
+        written.map((p) => basename(p)),
+      )
+    : false;
+  return { ...result, written, published };
+}

@@ -1,0 +1,270 @@
+import { describe, expect, it } from 'vitest';
+import type { LimitSnapshot, UsageEvent } from '../usage.ts';
+import { aggregateDays } from './aggregate.ts';
+import { mergeLedger, recountStart, type MergeInput } from './merge.ts';
+import { ledgerMonthSchema, type LedgerDays, type LedgerMonth, type ModelDay } from './schema.ts';
+import { serializeMonth } from './serialize.ts';
+import { storableModelName } from '../rules.ts';
+
+const TZ = 'Asia/Tokyo';
+const NOW = new Date('2026-12-03T14:00:00Z'); // 23:00 in Tokyo
+
+const event = (at: string, model: string, input: number, costUsd: number | null = null): UsageEvent => ({
+  at: new Date(at),
+  model,
+  tokens: { input, cachedInput: 0, cacheWrite: 0, output: input * 2 },
+  costUsd,
+});
+
+const usage = (input: number, events = 1): ModelDay => ({
+  input,
+  cachedInput: 0,
+  cacheWrite: 0,
+  output: input * 2,
+  events,
+  costUsd: null,
+});
+
+function merge(overrides: Partial<MergeInput>): ReturnType<typeof mergeLedger> {
+  return mergeLedger({
+    existing: {},
+    env: 'laptop',
+    counted: {},
+    limits: new Map(),
+    now: NOW,
+    timeZone: TZ,
+    ...overrides,
+  });
+}
+
+describe('recountStart', () => {
+  it('is the first of the last 14 days, counted in the zone', () => {
+    expect(recountStart(NOW, TZ)).toBe('2026-11-20');
+    expect(recountStart(NOW, 'America/Los_Angeles')).toBe('2026-11-20');
+    expect(recountStart(new Date('2026-12-03T16:00:00Z'), TZ)).toBe('2026-11-21');
+  });
+});
+
+describe('aggregateDays', () => {
+  it('sums per day in the zone, source and model, counting events and known costs', () => {
+    const days = aggregateDays(
+      new Map([
+        [
+          'claude',
+          [
+            event('2026-12-02T14:59:00Z', 'opus', 10, 0.5), // 23:59 Dec 2 in Tokyo
+            event('2026-12-02T15:00:00Z', 'opus', 20, 0.25), // 00:00 Dec 3
+            event('2026-12-02T16:00:00Z', 'opus', 30, null),
+          ],
+        ],
+        ['codex', [event('2026-12-03T01:00:00Z', 'gpt', 5)]],
+      ]),
+      TZ,
+    );
+    expect(days['2026-12-02']?.claude?.opus).toEqual({ ...usage(10), costUsd: 0.5 });
+    expect(days['2026-12-03']?.claude?.opus).toEqual({ ...usage(50, 2), costUsd: 0.25 });
+    expect(days['2026-12-03']?.codex?.gpt).toEqual(usage(5));
+  });
+});
+
+describe('model names in the ledger', () => {
+  it.each(['claude-opus-5-5', 'gpt-6.1-sol', 'openai/gpt-4.1', 'anthropic/claude-3.5-sonnet:beta'])(
+    'keeps %s',
+    (name) => {
+      expect(storableModelName(name)).toBe(name);
+    },
+  );
+
+  it.each([
+    '/home/someone/models/x.gguf',
+    'someone@example.invalid',
+    'C:\\models\\x',
+    ' leading-space',
+    'a/b/c',
+    '<img>',
+  ])('replaces %s with unknown', (name) => {
+    expect(storableModelName(name)).toBe('unknown');
+  });
+
+  it('aggregates unsafe names under unknown', () => {
+    const days = aggregateDays(new Map([['local', [event('2026-12-02T12:00:00Z', '/srv/models/x.gguf', 5)]]]), TZ);
+    expect(Object.keys(days['2026-12-02']?.local ?? {})).toEqual(['unknown']);
+  });
+});
+
+describe('aggregateDays with daily totals', () => {
+  it('counts a record that stands for several responses by its count', () => {
+    const days = aggregateDays(new Map([['openrouter', [{ ...event('2026-12-02T12:00:00Z', 'm', 1), count: 4 }]]]), TZ);
+    expect(days['2026-12-02']?.openrouter?.m?.events).toBe(4);
+  });
+});
+
+describe('mergeLedger', () => {
+  it('splits the first run into month files', () => {
+    const { months, changed } = merge({
+      counted: { '2026-11-30': { claude: { opus: usage(1) } }, '2026-12-01': { claude: { opus: usage(2) } } },
+    });
+    expect(changed).toEqual(['2026-11', '2026-12']);
+    expect(months['2026-11']).toMatchObject({ version: 1, env: 'laptop', month: '2026-11', timeZone: TZ });
+    expect(months['2026-12']?.days['2026-12-01']).toEqual({ claude: { opus: usage(2) } });
+  });
+
+  const existing: Record<string, LedgerMonth> = {
+    '2026-11': {
+      version: 1,
+      env: 'laptop',
+      month: '2026-11',
+      timeZone: TZ,
+      updatedAt: '2026-11-30T00:00:00.000Z',
+      days: {
+        '2026-11-01': { claude: { opus: usage(100) } }, // outside the window
+        '2026-11-25': { claude: { opus: usage(200) }, codex: { gpt: usage(7) } }, // inside
+      },
+      limits: {},
+    },
+  };
+
+  it('replaces recounted sources inside the window and keeps older days', () => {
+    const { months } = merge({
+      existing,
+      counted: { '2026-11-01': { claude: { opus: usage(1) } }, '2026-11-25': { claude: { opus: usage(2) } } },
+    });
+    expect(months['2026-11']?.days['2026-11-01']).toEqual({ claude: { opus: usage(100) } });
+    expect(months['2026-11']?.days['2026-11-25']).toEqual({ claude: { opus: usage(2) }, codex: { gpt: usage(7) } });
+  });
+
+  it('adds sources that had no value, even outside the window', () => {
+    const { months } = merge({ existing, counted: { '2026-11-01': { grok: { 'grok-4': usage(3) } } } });
+    expect(months['2026-11']?.days['2026-11-01']).toEqual({
+      claude: { opus: usage(100) },
+      grok: { 'grok-4': usage(3) },
+    });
+  });
+
+  it('keeps a day inside the window that a source no longer reports (its logs were deleted)', () => {
+    // Observed on a real machine: Claude Code session logs disappeared eight days later, while the
+    // ledger still held that day. A recount that sees nothing must not erase it.
+    const { months, changed } = merge({ existing, counted: { '2026-11-26': { claude: { opus: usage(9) } } } });
+    expect(changed).toEqual(['2026-11']);
+    expect(months['2026-11']?.days['2026-11-25']).toEqual({ claude: { opus: usage(200) }, codex: { gpt: usage(7) } });
+  });
+
+  it('does not modify its inputs', () => {
+    const snapshot = serializeMonth(existing['2026-11']!);
+    const counted: LedgerDays = { '2026-11-25': { claude: { opus: usage(2) } } };
+    merge({ existing, counted });
+    expect(serializeMonth(existing['2026-11']!)).toBe(snapshot);
+    expect(counted).toEqual({ '2026-11-25': { claude: { opus: usage(2) } } });
+  });
+
+  it('reports no change and keeps updatedAt when nothing changed', () => {
+    const first = merge({ counted: { '2026-12-01': { claude: { opus: usage(2) } } } });
+    const second = merge({
+      existing: first.months,
+      counted: { '2026-12-01': { claude: { opus: usage(2) } } },
+      now: new Date('2026-12-03T15:00:00Z'),
+    });
+    expect(second.changed).toEqual([]);
+    expect(second.months['2026-12']?.updatedAt).toBe(NOW.toISOString());
+  });
+
+  it('stores limit observations on the day observed and keeps the newest', () => {
+    const snapshot = (observedAt: string, used: number): LimitSnapshot => ({
+      observedAt,
+      notes: [],
+      windows: [
+        { name: '7d', usedPercent: used, resetsAt: '2026-12-07T00:00:00.000Z' },
+        { name: '5h', usedPercent: null, resetsAt: null },
+      ],
+    });
+    const first = merge({ limits: new Map([['claude', snapshot('2026-12-03T10:00:00.000Z', 40)]]) });
+    expect(first.months['2026-12']?.limits['2026-12-03']?.claude).toEqual([
+      { name: '7d', usedPercent: 40, resetsAt: '2026-12-07T00:00:00.000Z', observedAt: '2026-12-03T10:00:00.000Z' },
+    ]);
+
+    const older = merge({
+      existing: first.months,
+      limits: new Map([['claude', snapshot('2026-12-03T09:00:00.000Z', 10)]]),
+    });
+    expect(older.changed).toEqual([]);
+
+    const newer = merge({
+      existing: first.months,
+      limits: new Map([['claude', snapshot('2026-12-03T12:00:00.000Z', 55)]]),
+    });
+    expect(newer.months['2026-12']?.limits['2026-12-03']?.claude?.[0]?.usedPercent).toBe(55);
+  });
+
+  it('ignores snapshots without an observation time or known values', () => {
+    const { changed } = merge({
+      limits: new Map([
+        ['claude', { observedAt: null, notes: [], windows: [{ name: '7d', usedPercent: 10, resetsAt: null }] }],
+        [
+          'codex',
+          { observedAt: NOW.toISOString(), notes: [], windows: [{ name: '5h', usedPercent: null, resetsAt: null }] },
+        ],
+      ]),
+    });
+    expect(changed).toEqual([]);
+  });
+});
+
+describe('serializeMonth and ledgerMonthSchema', () => {
+  const month: LedgerMonth = {
+    version: 1,
+    env: 'laptop',
+    month: '2026-12',
+    updatedAt: NOW.toISOString(),
+    days: { '2026-12-01': { codex: { gpt: usage(1) }, claude: { opus: usage(2) } } },
+    limits: {},
+  };
+
+  it('writes sorted keys and parses back to the same value', () => {
+    const text = serializeMonth(month);
+    expect(text.indexOf('"claude"')).toBeLessThan(text.indexOf('"codex"'));
+    expect(text.endsWith('}\n')).toBe(true);
+    expect(ledgerMonthSchema.parse(JSON.parse(text))).toEqual(month);
+  });
+
+  it.each([
+    ['a wrong version', { ...month, version: 2 }],
+    ['an invalid env', { ...month, env: 'My Laptop' }],
+    ['a day outside the month', { ...month, days: { '2026-11-30': {} } }],
+    ['a negative count', { ...month, days: { '2026-12-01': { claude: { opus: { ...usage(1), input: -1 } } } } }],
+    [
+      'too many limit windows',
+      {
+        ...month,
+        limits: {
+          '2026-12-01': {
+            claude: Array.from({ length: 11 }, () => ({ name: '7d', usedPercent: 1, resetsAt: null, observedAt: 'x' })),
+          },
+        },
+      },
+    ],
+  ])('rejects %s', (_label, value) => {
+    expect(ledgerMonthSchema.safeParse(value).success).toBe(false);
+  });
+
+  it('drops prototype keys from records without polluting the prototype', () => {
+    const value = {
+      ...month,
+      days: { '2026-12-01': { claude: JSON.parse('{"__proto__": {"polluted": 1}}') as object } },
+    };
+    const parsed = ledgerMonthSchema.parse(value);
+    expect(Object.keys(parsed.days['2026-12-01']?.claude ?? {})).toEqual([]);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it('accepts files written by the earlier prototype collector (Japanese window names, no timeZone)', () => {
+    const legacy = {
+      ...month,
+      limits: {
+        '2026-12-01': {
+          claude: [{ name: '週', usedPercent: 40, resetsAt: null, observedAt: '2026-12-01T00:00:00.000Z' }],
+        },
+      },
+    };
+    expect(ledgerMonthSchema.safeParse(legacy).success).toBe(true);
+  });
+});

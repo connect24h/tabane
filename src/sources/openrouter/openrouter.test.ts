@@ -1,0 +1,324 @@
+import type { Fetch } from '../../core/http.ts';
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { activityToEvents } from './activity.ts';
+import { activityRowSchema, getJson, keyResponseSchema, OPENROUTER_API } from './api.ts';
+import { readCredential, redact } from './credential.ts';
+import { creditEvents, keyLimit, readCreditsState, recordCredits, writeCreditsState } from './credits.ts';
+import { createOpenRouterSource, type OpenRouterOptions } from './source.ts';
+
+// Synthetic credential: deliberately unlike any real key format.
+const KEY = 'synthetic-test-credential-0123456789';
+const signal = new AbortController().signal;
+
+interface Call {
+  readonly url: string;
+  readonly init: RequestInit;
+}
+
+function fakeFetch(respond: (url: string) => Response): { fetch: Fetch; calls: Call[] } {
+  const calls: Call[] = [];
+  return {
+    calls,
+    fetch: (url, init) => {
+      calls.push({ url, init });
+      return Promise.resolve(respond(url));
+    },
+  };
+}
+
+const json = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
+
+const row = (patch: Record<string, unknown>) =>
+  activityRowSchema.parse({
+    date: '2026-12-02',
+    model: 'vendor/model-a',
+    prompt_tokens: 1000,
+    completion_tokens: 200,
+    reasoning_tokens: 50,
+    cached_tokens: 300,
+    requests: 4,
+    usage: 0.5,
+    ...patch,
+  });
+
+describe('activityToEvents', () => {
+  it('sums endpoint rows by date and model and places days at 12:00 UTC', () => {
+    const events = activityToEvents(
+      [
+        row({}),
+        row({ prompt_tokens: 100, cached_tokens: 0, usage: 0.25 }),
+        row({ date: '2026-12-01', model: 'vendor/model-b' }),
+      ],
+      new Date('2026-11-01T00:00:00Z'),
+    );
+    expect(events).toEqual([
+      {
+        at: new Date('2026-12-01T12:00:00Z'),
+        model: 'vendor/model-b',
+        tokens: { input: 700, cachedInput: 300, cacheWrite: 0, output: 200 },
+        costUsd: 0.5,
+        count: 4,
+      },
+      {
+        at: new Date('2026-12-02T12:00:00Z'),
+        model: 'vendor/model-a',
+        tokens: { input: 800, cachedInput: 300, cacheWrite: 0, output: 400 },
+        costUsd: 0.75,
+        count: 8,
+      },
+    ]);
+  });
+
+  it('never makes input negative and drops days before since', () => {
+    const events = activityToEvents(
+      [row({ prompt_tokens: 10, cached_tokens: 50 }), row({ date: '2026-11-01' })],
+      new Date('2026-12-01T00:00:00Z'),
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0]?.tokens.input).toBe(0);
+  });
+
+  it('tolerates null counts and extra fields', () => {
+    expect(row({ reasoning_tokens: null, provider_name: 'x' }).reasoning_tokens).toBe(0);
+  });
+});
+
+describe('credits', () => {
+  const key = (usage: number, usageDaily = 0, limit: number | null = null, remaining: number | null = null) =>
+    keyResponseSchema.parse({ data: { usage, usage_daily: usageDaily, limit, limit_remaining: remaining } }).data;
+
+  it('uses usage_daily on the first run and differences afterwards', () => {
+    const first = recordCredits(null, key(10, 1.5), '2026-12-02');
+    expect(first).toEqual({ version: 1, lastTotalUsd: 10, days: { '2026-12-02': 1.5 } });
+    const second = recordCredits(first, key(10.75), '2026-12-02');
+    expect(second.days).toEqual({ '2026-12-02': 2.25 });
+    const third = recordCredits(second, key(11.25), '2026-12-03');
+    expect(third).toEqual({ version: 1, lastTotalUsd: 11.25, days: { '2026-12-02': 2.25, '2026-12-03': 0.5 } });
+  });
+
+  it('treats a lower total as a new baseline and prunes old days', () => {
+    const state = recordCredits({ version: 1, lastTotalUsd: 50, days: { '2026-01-01': 3 } }, key(2), '2026-12-03');
+    expect(state).toEqual({ version: 1, lastTotalUsd: 2, days: {} });
+  });
+
+  it('emits one spend event per day inside [since, now]', () => {
+    const state = {
+      version: 1 as const,
+      lastTotalUsd: 5,
+      days: { '2026-11-20': 1, '2026-12-02': 2, '2026-12-03': 0.5 },
+    };
+    const since = new Date('2026-12-02T00:00:00Z');
+    const now = new Date('2026-12-03T08:00:00Z');
+    const events = creditEvents(state, since, now, 'UTC');
+    expect(events.map((event) => [event.at.toISOString(), event.model, event.costUsd])).toEqual([
+      ['2026-12-02T12:00:00.000Z', 'spend', 2],
+      ['2026-12-03T08:00:00.000Z', 'spend', 0.5],
+    ]);
+    expect(events[0]?.tokens).toEqual({ input: 0, cachedInput: 0, cacheWrite: 0, output: 0 });
+  });
+
+  it('reports the key limit as a window', () => {
+    const now = new Date('2026-12-03T00:00:00Z');
+    expect(keyLimit(key(5), now)).toBeUndefined();
+    expect(keyLimit(key(5, 0, 20), now)?.windows).toEqual([{ name: 'key limit', usedPercent: 25, resetsAt: null }]);
+    expect(keyLimit(key(5, 0, 20, 15), now)?.windows[0]?.usedPercent).toBe(25);
+    expect(keyLimit(key(50, 0, 20, null), now)?.windows[0]?.usedPercent).toBe(100);
+  });
+});
+
+describe('files', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'tabane-openrouter-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('writes the state file with mode 600 and reads it back', async () => {
+    const file = join(dir, 'state', 'openrouter.json');
+    expect(await readCreditsState(file)).toBeNull();
+    await writeCreditsState(file, { version: 1, lastTotalUsd: 1, days: { '2026-12-02': 1 } });
+    expect(await readCreditsState(file)).toEqual({ version: 1, lastTotalUsd: 1, days: { '2026-12-02': 1 } });
+    if (process.platform !== 'win32') expect((await stat(file)).mode & 0o777).toBe(0o600);
+  });
+
+  it('refuses a corrupt state file', async () => {
+    const file = join(dir, 'openrouter.json');
+    await writeFile(file, '{"version": 2}');
+    await expect(readCreditsState(file)).rejects.toMatchObject({ code: 'SOURCE_INVALID' });
+  });
+
+  it('reads the key from the environment first, then from a private file', async () => {
+    const file = join(dir, 'key');
+    await writeFile(file, `${KEY}\n`, { mode: 0o600 });
+    const deps = { variables: {}, platform: 'linux' };
+    expect(
+      await readCredential({ envName: 'OR_KEY', file }, { ...deps, variables: { OR_KEY: 'from-env-12345' } }),
+    ).toBe('from-env-12345');
+    expect(await readCredential({ envName: 'OR_KEY', file }, deps)).toBe(KEY);
+  });
+
+  it('refuses a key file others can read, without revealing the key', async () => {
+    if (process.platform === 'win32') return;
+    const file = join(dir, 'key');
+    await writeFile(file, KEY);
+    await chmod(file, 0o644);
+    const error: unknown = await readCredential(
+      { envName: 'OR_KEY', file },
+      { variables: {}, platform: 'linux' },
+    ).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'KEY_INSECURE' });
+    expect(String(error)).toContain('chmod 600');
+    expect(String(error)).not.toContain(KEY);
+  });
+
+  it('reports a missing key and a malformed key by location only', async () => {
+    const deps = { variables: { OR_KEY: 'has a space in it' }, platform: 'linux' };
+    await expect(readCredential({ envName: 'NONE' }, deps)).rejects.toMatchObject({ code: 'KEY_MISSING' });
+    const error: unknown = await readCredential({ envName: 'OR_KEY' }, deps).catch((e: unknown) => e);
+    expect(String(error)).toContain('$OR_KEY');
+    expect(String(error)).not.toContain('has a space');
+  });
+
+  it('redacts every occurrence', () => {
+    expect(redact(`a ${KEY} b ${KEY}`, KEY)).toBe('a [redacted] b [redacted]');
+  });
+});
+
+describe('getJson', () => {
+  it('sends the key as a bearer token, refuses redirects and passes a signal', async () => {
+    const { fetch, calls } = fakeFetch(() => json({ data: { usage: 1 } }));
+    await getJson('/key', KEY, keyResponseSchema, { fetch }, signal);
+    expect(calls[0]?.url).toBe(`${OPENROUTER_API}/key`);
+    expect(calls[0]?.init.headers).toMatchObject({ Authorization: `Bearer ${KEY}` });
+    expect(calls[0]?.init.redirect).toBe('error');
+    expect(calls[0]?.init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('times out', async () => {
+    const fetch: Fetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(new Error('aborted'));
+        });
+      });
+    await expect(getJson('/key', KEY, keyResponseSchema, { fetch, timeoutMs: 20 }, signal)).rejects.toThrow(
+      'did not answer within 0.02 s',
+    );
+  });
+
+  it('rethrows the caller abort', async () => {
+    const controller = new AbortController();
+    const fetch: Fetch = () => {
+      controller.abort(new Error('stop'));
+      return Promise.reject(new Error('aborted'));
+    };
+    await expect(getJson('/key', KEY, keyResponseSchema, { fetch }, controller.signal)).rejects.toThrow('stop');
+  });
+
+  it.each([
+    ['an HTTP error', () => json({ error: { message: `bad key ${KEY}` } }, 401), 'HTTP 401; check the key'],
+    ['invalid JSON', () => new Response(`not json ${KEY}`), 'invalid JSON'],
+    ['an unexpected shape', () => json({ data: { usage: 'lots' } }), 'unexpected shape at data.usage'],
+  ])('reports %s without the body or key', async (_name, respond, expected) => {
+    const { fetch } = fakeFetch(respond);
+    const error: unknown = await getJson('/key', KEY, keyResponseSchema, { fetch }, signal).catch((e: unknown) => e);
+    expect(String(error)).toContain(expected);
+    expect(String(error)).not.toContain(KEY);
+  });
+
+  it('reports a network failure by error name only', async () => {
+    const fetch: Fetch = () => Promise.reject(new TypeError(`connect failed with ${KEY}`));
+    const error: unknown = await getJson('/key', KEY, keyResponseSchema, { fetch }, signal).catch((e: unknown) => e);
+    expect(String(error)).toContain('request failed (TypeError)');
+    expect(String(error)).not.toContain(KEY);
+    expect(error instanceof Error ? error.cause : 'x').toBeUndefined();
+  });
+});
+
+describe('createOpenRouterSource', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'tabane-openrouter-source-'));
+  });
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const options = (patch: Partial<OpenRouterOptions> = {}): OpenRouterOptions => ({
+    mode: 'credits',
+    stateFile: join(dir, 'state.json'),
+    timeZone: 'UTC',
+    ...patch,
+  });
+  const ctx = { since: new Date('2026-12-01T00:00:00Z'), now: new Date('2026-12-03T10:00:00Z'), signal };
+
+  it('activity mode reads the management key variable by default', async () => {
+    const { fetch, calls } = fakeFetch(() =>
+      json({ data: [{ date: '2026-12-02', model: 'vendor/m', prompt_tokens: 5, usage: 0.1 }] }),
+    );
+    const source = createOpenRouterSource(options({ mode: 'activity' }), {
+      fetch,
+      variables: { OPENROUTER_MANAGEMENT_KEY: KEY },
+      platform: 'linux',
+    });
+    const reading = await source.read(ctx);
+    expect(source.id).toBe('openrouter');
+    expect(calls[0]?.url).toBe(`${OPENROUTER_API}/activity`);
+    expect(reading.events).toHaveLength(1);
+    expect(JSON.stringify(reading)).not.toContain(KEY);
+  });
+
+  it('credits mode keeps state between runs and reports the limit', async () => {
+    let usage = 10;
+    const { fetch } = fakeFetch(() =>
+      json({ data: { usage, usage_daily: 1, limit: 100, limit_remaining: 100 - usage } }),
+    );
+    const source = createOpenRouterSource(options(), {
+      fetch,
+      variables: { OPENROUTER_API_KEY: KEY },
+      platform: 'linux',
+    });
+
+    const first = await source.read(ctx);
+    expect(first.events.map((event) => event.costUsd)).toEqual([1]);
+    expect(first.limits?.windows).toEqual([{ name: 'key limit', usedPercent: 10, resetsAt: null }]);
+
+    usage = 12.5;
+    const second = await source.read({ ...ctx, now: new Date('2026-12-04T10:00:00Z') });
+    expect(second.events.map((event) => [event.at.toISOString().slice(0, 10), event.costUsd])).toEqual([
+      ['2026-12-03', 1],
+      ['2026-12-04', 2.5],
+    ]);
+    const stateText = await readFile(join(dir, 'state.json'), 'utf-8');
+    expect(stateText).not.toContain(KEY);
+  });
+
+  it('a configured variable name overrides the default', async () => {
+    const { fetch } = fakeFetch(() => json({ data: { usage: 0 } }));
+    const source = createOpenRouterSource(options({ keyEnv: 'MY_KEY' }), {
+      fetch,
+      variables: { MY_KEY: KEY, OPENROUTER_API_KEY: '' },
+      platform: 'linux',
+    });
+    await expect(source.read(ctx)).resolves.toMatchObject({ events: [] });
+  });
+
+  it('scrubs the key from any error that reaches the caller', async () => {
+    const fetch: Fetch = () => Promise.resolve(json({ data: { usage: 1 } }));
+    // A state path containing the key is contrived, but it proves the last-line redaction works.
+    const source = createOpenRouterSource(options({ stateFile: join(dir, KEY, 'x') }), {
+      fetch,
+      variables: { OPENROUTER_API_KEY: KEY },
+      platform: 'linux',
+    });
+    await writeFile(join(dir, KEY), 'a file where a directory is expected');
+    const error: unknown = await source.read(ctx).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).not.toContain(KEY);
+  });
+});

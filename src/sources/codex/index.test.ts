@@ -1,0 +1,190 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it } from 'vitest';
+import { codexDefaults, createCodexSource } from './index.ts';
+
+const roots: string[] = [];
+const since = new Date('2026-01-02T00:00:00Z');
+const ctx = { since, now: new Date('2026-01-03T00:00:00Z'), signal: new AbortController().signal };
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map(async (root) => rm(root, { recursive: true, force: true })));
+});
+
+it('converts cumulative totals to deltas, subtracts cached input and handles resets', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  const count = (input: number, cached: number, output: number, timestamp = since.toISOString()) =>
+    JSON.stringify({
+      timestamp,
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } },
+      },
+    });
+  await writeFile(
+    join(root, 'rollout-test.jsonl'),
+    [
+      JSON.stringify({ type: 'turn_context', payload: { model: 'synthetic-model' } }),
+      count(100, 40, 10, '2026-01-01T23:00:00Z'),
+      '{broken',
+      'null',
+      count(150, 60, 20),
+      count(150, 60, 20),
+      count(20, 5, 3),
+      count(30, 7, 5),
+    ].join('\n'),
+  );
+  const source = createCodexSource({ sessionsDir: root });
+  expect(source.id).toBe('codex');
+  const result = await source.read(ctx);
+  expect(result.events.map((event) => event.tokens)).toEqual([
+    { input: 30, cachedInput: 20, cacheWrite: 0, output: 10 },
+    { input: 15, cachedInput: 5, cacheWrite: 0, output: 3 },
+    { input: 8, cachedInput: 2, cacheWrite: 0, output: 2 },
+  ]);
+  expect(result.events.every((event) => event.model === 'synthetic-model' && event.costUsd === null)).toBe(true);
+});
+
+it('selects the latest rate limits including secondary-only records', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  const record = (timestamp: string, rate_limits: unknown) =>
+    JSON.stringify({ timestamp, payload: { type: 'token_count', rate_limits } });
+  await writeFile(
+    join(root, 'rollout-limits.jsonl'),
+    [
+      record(ctx.now.toISOString(), {
+        primary: { used_percent: 30, window_minutes: 300, resets_at: 0 },
+        secondary: { used_percent: 70, window_minutes: 10080 },
+        rate_limit_reached_type: 'weekly',
+      }),
+      record(since.toISOString(), { secondary: { used_percent: 10, window_minutes: 60 } }),
+      record('invalid', {}),
+    ].join('\n'),
+  );
+  const result = await createCodexSource({ sessionsDir: root }).read(ctx);
+  expect(result.limits).toEqual({
+    observedAt: ctx.now.toISOString(),
+    windows: [
+      { name: '5h', usedPercent: 30, resetsAt: '1970-01-01T00:00:00.000Z' },
+      { name: '7d', usedPercent: 70, resetsAt: null },
+    ],
+    notes: ['Limit reached (weekly)'],
+  });
+  await writeFile(
+    join(root, 'rollout-limits.jsonl'),
+    record(ctx.now.toISOString(), { secondary: { used_percent: 11, window_minutes: 60 } }),
+  );
+  expect((await createCodexSource({ sessionsDir: root }).read(ctx)).limits?.windows).toEqual([
+    { name: '1h', usedPercent: 11, resetsAt: null },
+  ]);
+});
+
+it('returns empty results for missing directories and derives defaults without globals', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  const result = await createCodexSource({ sessionsDir: join(root, 'missing') }).read(ctx);
+  expect(result.events).toEqual([]);
+  expect(result.limits?.windows).toEqual([]);
+  expect(codexDefaults({ homeDir: root, env: {} })).toEqual({ sessionsDir: join(root, '.codex/sessions') });
+  expect(codexDefaults({ homeDir: root, env: { CODEX_HOME: join(root, 'custom') } })).toEqual({
+    sessionsDir: join(root, 'custom/sessions'),
+  });
+});
+
+it('deltas raw counters before splitting cached input and detects raw resets', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  const count = (input_tokens: number, cached_input_tokens: number, output_tokens: number) =>
+    JSON.stringify({
+      timestamp: since.toISOString(),
+      payload: {
+        type: 'token_count',
+        info: { total_token_usage: { input_tokens, cached_input_tokens, output_tokens } },
+      },
+    });
+  await writeFile(
+    join(root, 'rollout-raw.jsonl'),
+    [count(100, 20, 10), count(110, 40, 15), count(110, 40, 15), count(100, 20, 20)].join('\n'),
+  );
+  const result = await createCodexSource({ sessionsDir: root }).read(ctx);
+  expect(result.events.map((event) => event.tokens)).toEqual([
+    { input: 80, cachedInput: 20, cacheWrite: 0, output: 10 },
+    { input: 0, cachedInput: 20, cacheWrite: 0, output: 5 },
+    { input: 80, cachedInput: 20, cacheWrite: 0, output: 20 },
+  ]);
+});
+
+it('accepts null optional fields and clamps percentages without losing token records', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  await writeFile(
+    join(root, 'rollout-null.jsonl'),
+    JSON.stringify({
+      timestamp: since.toISOString(),
+      type: null,
+      payload: {
+        type: 'token_count',
+        model: null,
+        info: {
+          total_token_usage: {
+            input_tokens: 10,
+            cached_input_tokens: null,
+            cache_write_input_tokens: null,
+            output_tokens: null,
+          },
+        },
+        rate_limits: {
+          primary: { used_percent: 120, window_minutes: null, resets_at: null },
+          secondary: { used_percent: -5, window_minutes: 60, resets_at: null },
+          rate_limit_reached_type: null,
+        },
+      },
+    }),
+  );
+  const result = await createCodexSource({ sessionsDir: root }).read(ctx);
+  expect(result.events[0]?.tokens).toEqual({ input: 10, cachedInput: 0, cacheWrite: 0, output: 0 });
+  expect(result.limits?.windows).toEqual([
+    { name: 'window', usedPercent: 100, resetsAt: null },
+    { name: '1h', usedPercent: 0, resetsAt: null },
+  ]);
+  await writeFile(
+    join(root, 'rollout-null.jsonl'),
+    JSON.stringify({
+      timestamp: since.toISOString(),
+      payload: {
+        type: 'token_count',
+        info: { total_token_usage: null },
+        rate_limits: { primary: { used_percent: null, window_minutes: null, resets_at: null }, secondary: null },
+      },
+    }),
+  );
+  expect((await createCodexSource({ sessionsDir: root }).read(ctx)).limits?.windows).toEqual([
+    { name: 'window', usedPercent: null, resetsAt: null },
+  ]);
+});
+
+it.each(['\u001b[31mweekly', 'x'.repeat(41), 'private\ntext', '', 123, 'weekly!'])(
+  'omits an invalid limit label without dropping the record (%s)',
+  async (rate_limit_reached_type) => {
+    const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+    roots.push(root);
+    await writeFile(
+      join(root, 'rollout-label.jsonl'),
+      JSON.stringify({
+        timestamp: since.toISOString(),
+        payload: {
+          type: 'token_count',
+          info: { total_token_usage: { input_tokens: 10 } },
+          rate_limits: { primary: { used_percent: 50 }, rate_limit_reached_type },
+        },
+      }),
+    );
+    const result = await createCodexSource({ sessionsDir: root }).read(ctx);
+    expect(result.events).toHaveLength(1);
+    expect(result.limits?.windows[0]?.usedPercent).toBe(50);
+    expect(result.limits?.notes).toEqual([]);
+  },
+);
