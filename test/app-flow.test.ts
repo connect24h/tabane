@@ -256,6 +256,55 @@ describe('app flow', () => {
     expect((await watchOnce(notified, ctx)).sent[0]).toContain('72%（注意、');
   });
 
+  it.each([
+    ['en', 'tabane: machine-b has not collected for 31 h (last 12/4 09:00)'],
+    ['ja', 'tabane: machine-b が31時間 collect していません（最終 12/4 09:00）'],
+  ] as const)('notifies once per stopped-machine episode in %s in ledger mode', async (lang, message) => {
+    const calls = newCalls();
+    const ctx = context(calls, new Date('2026-12-05T07:00:00Z'));
+    const config = await setUp(ctx);
+    const webhookUrlFile = join(home, 'webhook');
+    await writeFile(webhookUrlFile, 'https://hooks.example.invalid/synthetic', { mode: 0o600 });
+    const notified: Config = {
+      ...config,
+      encryption: { enabled: false },
+      dashboard: { ...config.dashboard, lang },
+      notify: { desktop: false, webhookUrlFile },
+    };
+    const dir = join(config.storage.path, 'data', 'machine-b');
+    await mkdir(dir, { recursive: true });
+    const collectAt = (lastCollectedAt: string) =>
+      writeFile(
+        join(dir, '2026-12.json'),
+        JSON.stringify({
+          version: 1,
+          env: 'machine-b',
+          month: '2026-12',
+          lastCollectedAt,
+          updatedAt: '2026-12-04T00:00:00Z',
+          days: {},
+          limits: {},
+        }),
+      );
+    await collectAt('2026-12-04T00:00:00Z');
+    expect((await watchOnce(notified, ctx)).sent).toEqual([]);
+    expect((await watchOnce(notified, ctx, { ledger: true })).sent).toEqual([message]);
+    expect((await watchOnce(notified, ctx, { ledger: true })).sent).toEqual([]);
+    expect(calls.fetches[0]?.body).toBe(JSON.stringify({ text: message, content: message }));
+    expect(await readFile(join(home, 'state', 'tabane', 'watch-state.json'), 'utf8')).toContain(
+      'webhook|stopped|machine-b|2026-12-04T00:00:00Z',
+    );
+
+    await collectAt('2026-12-05T06:00:00Z');
+    expect((await watchOnce(notified, ctx, { ledger: true })).sent).toEqual([]);
+    const later = context(calls, new Date('2026-12-08T07:00:00Z'));
+    expect((await watchOnce(notified, later, { ledger: true })).sent).toHaveLength(1);
+    expect((await watchOnce(notified, later, { ledger: true })).sent).toEqual([]);
+    expect(calls.fetches).toHaveLength(2);
+    const state = await readFile(join(home, 'state', 'tabane', 'watch-state.json'), 'utf8');
+    expect(state).toContain('webhook|stopped|machine-b|2026-12-05T06:00:00Z');
+  });
+
   it.each(['file', 'env'])('sends a Slack bot notification using a token from %s', async (credential) => {
     const token = 'synthetic-token';
     const fetch: Fetch = (url, init) => {

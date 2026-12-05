@@ -1,11 +1,23 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openStore } from './store.ts';
 import type { StoreDeps } from './store.ts';
 
 describe('git command failures', () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'tabane-git-command-'));
+    await mkdir(join(root, '.git'));
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
   it('syncs all environments with the same pull as a machine sync', async () => {
     const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: 'synthetic-branch' });
-    const store = openStore({ type: 'git', path: '/synthetic/storage' }, { run });
+    const store = openStore({ type: 'git', path: root }, { run });
     await store.syncAll();
     expect(run.mock.calls[0]?.[1]).toContain('user.name=tabane-dashboard');
     expect(run.mock.calls.map((call) => call[1].slice(14))).toEqual([
@@ -21,7 +33,7 @@ describe('git command failures', () => {
       }
       return Promise.resolve({ stdout: 'synthetic-branch' });
     });
-    const store = openStore({ type: 'git', path: '/synthetic/storage' }, { run });
+    const store = openStore({ type: 'git', path: root }, { run });
     await expect(store.sync('machine-a')).rejects.toMatchObject({
       code: 'STORAGE_FAILED',
       message: 'Cannot sync git storage',
@@ -31,6 +43,7 @@ describe('git command failures', () => {
       ['pull', '--rebase', '--autostash', '--quiet', 'origin', 'main'],
       ['rebase', '--abort'],
     ]);
+    await expect(readFile(join(root, '.git', 'tabane.lock'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('scrubs ambient identity variables while preserving the injected command environment', async () => {
@@ -43,8 +56,8 @@ describe('git command failures', () => {
       EMAIL: 'synthetic-ambient-email',
     };
     const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
-    await openStore({ type: 'git', path: '/synthetic/storage' }, { run, env }).sync('machine-a');
-    expect(run.mock.calls[0]?.[2]).toEqual({ cwd: '/synthetic/storage', env: { PATH: '/synthetic/bin' } });
+    await openStore({ type: 'git', path: root }, { run, env }).sync('machine-a');
+    expect(run.mock.calls[0]?.[2]).toEqual({ cwd: root, env: { PATH: '/synthetic/bin' } });
     expect(env.GIT_AUTHOR_NAME).toBe('synthetic-ambient-author');
   });
 });

@@ -179,4 +179,30 @@ describe('redesigned dashboard', () => {
     expect(html).toContain('Monthly budget');
     expect(html).toContain('#d97757');
   });
+  it.each([
+    [81, 90, ''],
+    [80, 90, 'warn'],
+    [75, 80, 'crit'],
+  ])(
+    'colours account and budget tiles with caution at %i and critical at %i',
+    (cautionPercent, warnPercent, severity) => {
+      const html = renderDashboard({
+        ...populated(),
+        cautionPercent,
+        warnPercent,
+        budgets: [
+          {
+            source: 'openrouter',
+            level: 'ok',
+            spentUsd: 8,
+            budgetUsd: 10,
+            usedPercent: 80,
+            elapsed: 0.5,
+            projectedPercent: 160,
+          },
+        ],
+      });
+      expect(html.split(`class="fill ${severity}" style="width:80%"`)).toHaveLength(3);
+    },
+  );
 });

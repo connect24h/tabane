@@ -1,5 +1,6 @@
 import { createFolderStore } from './folder.ts';
 import { createGitStore } from './git.ts';
+import type { GitLockDeps } from './git-lock.ts';
 import { createRcloneStore } from './rclone.ts';
 
 /** A local data root with optional synchronization to user-owned storage. */
@@ -20,6 +21,7 @@ export type StorageConfig =
 
 /** Command execution is injected so backends never read the process environment. */
 export interface StoreDeps {
+  readonly gitLock?: Partial<GitLockDeps>;
   /** Both command backends receive this environment (empty when omitted); git removes identity overrides. */
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly run: (

@@ -5,7 +5,9 @@ import type { Config } from '../config/schema.ts';
 import { stateDir } from '../config/paths.ts';
 import { errorMessage, TabaneError } from '../core/errors.ts';
 import { ACCOUNT_STALE_MS, RESET_TOLERANCE_MS, type AccountWindow } from '../core/goals/accounts.ts';
+import type { CollectionHealth } from '../core/goals/collection.ts';
 import { dayIn } from '../core/time.ts';
+import { label, messages } from '../dashboard/i18n.ts';
 import type { AppContext } from './context.ts';
 import { writePrivateFile } from '../io/files.ts';
 import { readSecretFile } from '../io/secrets.ts';
@@ -16,13 +18,27 @@ type AlertLevel = 'caution' | 'critical';
 type SlackConfig = NonNullable<Config['notify']['slack']>;
 type AlertWindow = AccountWindow & { readonly usedPercent: number };
 
+interface AlertSettings {
+  readonly now: Date;
+  readonly config: Config;
+}
+
+interface Alert {
+  readonly target: string;
+  readonly level: AlertLevel | 'stopped';
+  readonly message: string;
+  readonly reset?: number | undefined;
+}
+
 interface NotificationChannel {
   readonly name: 'desktop' | 'webhook' | 'slack';
   send(message: string): Promise<readonly string[]>;
 }
 
+const stoppedKey = /^(desktop|webhook|slack)\|stopped\|/;
 const stateSchema = z.object({
-  notified: z.array(z.string().max(200)),
+  // Ledger timestamps can have an arbitrary number of fractional-second digits.
+  notified: z.array(z.union([z.string().max(200), z.string().regex(stoppedKey)])),
   resetTimes: z.record(z.string().max(200), z.number().int()).default({}),
 });
 const webhookUrlSchema = z.url().refine((url) => /^https:\/\/\S+$/.test(url));
@@ -82,7 +98,20 @@ function remainingTime(ms: number, ja: boolean): string {
   return ja ? `${minutes}分` : `${minutes} min`;
 }
 
-function alertMessage(window: AlertWindow, level: AlertLevel, settings: { now: Date; config: Config }): string {
+function clockTime(instant: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(instant);
+}
+
+function shortDay(day: string): string {
+  return `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`;
+}
+
+function alertMessage(window: AlertWindow, level: AlertLevel, settings: AlertSettings): string {
   const { now, config } = settings;
   const ja = config.dashboard.lang === 'ja';
   const percent = Math.round(window.usedPercent);
@@ -94,18 +123,25 @@ function alertMessage(window: AlertWindow, level: AlertLevel, settings: { now: D
   if (window.resetsAt !== null) {
     const instant = new Date(window.resetsAt);
     const day = dayIn(instant, config.timeZone);
-    const time = new Intl.DateTimeFormat('en-GB', {
-      timeZone: config.timeZone,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).format(instant);
+    const time = clockTime(instant, config.timeZone);
     const remaining = remainingTime(instant.getTime() - now.getTime(), ja);
-    reset = ja
-      ? `、リセット ${Number(day.slice(5, 7))}/${Number(day.slice(8))} ${time}、あと${remaining}`
-      : `, resets ${day} ${time}, in ${remaining}`;
+    reset = ja ? `、リセット ${shortDay(day)} ${time}、あと${remaining}` : `, resets ${day} ${time}, in ${remaining}`;
   }
   return `tabane: ${title}${ja ? `（${severity}${reset}）` : ` (${severity}${reset})`}`;
+}
+
+function stoppedAlert(health: CollectionHealth, { now, config }: AlertSettings): Alert {
+  const env = Array.from(health.env.replace(/[\p{Cc}\p{Cf}]/gu, ''))
+    .slice(0, 64)
+    .join('');
+  const instant = new Date(health.lastCollectedAt);
+  const hours = Math.floor((now.getTime() - instant.getTime()) / 3_600_000);
+  const at = `${shortDay(dayIn(instant, config.timeZone))} ${clockTime(instant, config.timeZone)}`;
+  return {
+    target: `${health.env}|${health.lastCollectedAt}`,
+    level: 'stopped',
+    message: label(messages(config.dashboard.lang).collectionNotification, { env, hours, at }),
+  };
 }
 
 async function readState(path: string, now: Date, timeZone: string): Promise<z.output<typeof stateSchema>> {
@@ -115,6 +151,7 @@ async function readState(path: string, now: Date, timeZone: string): Promise<z.o
     const parsed = stateSchema.safeParse(JSON.parse(await readFile(path, 'utf-8')));
     if (!parsed.success) return { notified: [], resetTimes: {} };
     const notified = parsed.data.notified.filter((key) => {
+      if (stoppedKey.test(key)) return true;
       // Legacy entries have no level. Retain live cycles even when there are many ledger accounts.
       if (!/^(desktop|webhook|slack)\|(caution|critical)\|/.test(key)) return false;
       const cycle = key.slice(key.lastIndexOf('|') + 1);
@@ -216,25 +253,46 @@ function notificationChannels(config: Config, ctx: AppContext): readonly Notific
 }
 
 async function deliverAlert(
-  alert: { account: string; level: AlertLevel; message: string },
+  alert: Alert,
   channels: readonly NotificationChannel[],
   notified: Set<string>,
 ): Promise<{ delivered: boolean; errors: readonly string[] }> {
-  const { account, level, message } = alert;
+  const { target, level, message } = alert;
   const errors: string[] = [];
   let delivered = false;
   for (const channel of channels) {
-    const key = `${channel.name}|${level}|${account}`;
+    const key = `${channel.name}|${level}|${target}`;
     if (notified.has(key)) continue;
     const failed = await channel.send(message);
     errors.push(...failed);
     if (failed.length > 0) continue;
 
     notified.add(key);
-    if (level === 'critical') notified.add(`${channel.name}|caution|${account}`);
+    if (level === 'critical') notified.add(`${channel.name}|caution|${target}`);
     delivered = true;
   }
   return { delivered, errors };
+}
+
+function windowAlerts(
+  warnings: readonly AlertWindow[],
+  windows: readonly AccountWindow[],
+  settings: AlertSettings & { readonly resetTimes: Readonly<Record<string, number>> },
+): readonly Alert[] {
+  const { config, resetTimes } = settings;
+  const active = new Map(
+    windows.flatMap((window) =>
+      window.resetsAt !== null && window.level !== 'reset'
+        ? [[accountKey(window, config.timeZone), Date.parse(window.resetsAt)] as const]
+        : [],
+    ),
+  );
+  return warnings.map((window) => {
+    const level = window.usedPercent >= config.goals.warnPercent ? 'critical' : 'caution';
+    const key = accountKey(window, config.timeZone);
+    const target = previousCycleKey(key, active, resetTimes);
+    return { target, level, message: alertMessage(window, level, settings), reset: active.get(key) };
+  });
 }
 
 /** Account windows above a threshold, messages delivered this run and per-channel failures. */
@@ -267,28 +325,21 @@ export async function watchOnce(
   const statePath = join(stateDir(ctx.environment), 'watch-state.json');
   const state = await readState(statePath, now, config.timeZone);
   const notified = new Set(state.notified);
-  const active = new Map(
-    status.windows.flatMap((window) =>
-      window.resetsAt !== null && window.level !== 'reset'
-        ? [[accountKey(window, config.timeZone), Date.parse(window.resetsAt)] as const]
-        : [],
-    ),
-  );
   const channels = notificationChannels(config, ctx);
+  const settings = { now, config, resetTimes: state.resetTimes };
+  const alerts = [
+    ...windowAlerts(warnings, status.windows, settings),
+    ...(ledger?.collection.filter((health) => health.stale).map((health) => stoppedAlert(health, settings)) ?? []),
+  ];
 
   const sent: string[] = [];
   const errors: string[] = [...status.failures];
-  for (const window of warnings) {
-    const level = window.usedPercent >= config.goals.warnPercent ? 'critical' : 'caution';
-    const currentKey = accountKey(window, config.timeZone);
-    const account = previousCycleKey(currentKey, active, state.resetTimes);
-    const message = alertMessage(window, level, { now, config });
-    const result = await deliverAlert({ account, level, message }, channels, notified);
+  for (const alert of alerts) {
+    const result = await deliverAlert(alert, channels, notified);
     errors.push(...result.errors);
     if (result.delivered) {
-      const reset = active.get(currentKey);
-      if (reset !== undefined) state.resetTimes[account] ??= reset;
-      sent.push(message);
+      if (alert.reset !== undefined) state.resetTimes[alert.target] ??= alert.reset;
+      sent.push(alert.message);
     }
   }
   if (sent.length > 0) {
