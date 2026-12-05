@@ -3,6 +3,7 @@ import { TabaneError } from '../core/errors.ts';
 import { idSchema } from '../core/usage.ts';
 import { DASHBOARD_IDENTITY, gitBranchSchema } from '../core/rules.ts';
 import type { StorageConfig, Store, StoreDeps } from './store.ts';
+import { withGitLock } from './git-lock.ts';
 
 const outputSchema = z.object({ stdout: z.string() });
 const countSchema = z.string().regex(/^\d+$/);
@@ -110,11 +111,13 @@ class GitStore implements Store {
   }
 
   async sync(env: string): Promise<void> {
-    try {
-      await this.pull(env);
-    } catch {
-      throw new TabaneError('STORAGE_FAILED', 'Cannot sync git storage');
-    }
+    await withGitLock(this.root, this.deps.gitLock, async () => {
+      try {
+        await this.pull(env);
+      } catch {
+        throw new TabaneError('STORAGE_FAILED', 'Cannot sync git storage');
+      }
+    });
   }
 
   async syncAll(): Promise<void> {
@@ -123,11 +126,13 @@ class GitStore implements Store {
 
   // add -A records format changes, so git does not need the written filenames.
   async publish(...[env, message]: Parameters<Store['publish']>): Promise<boolean> {
-    try {
-      return await this.publishChanges(env, message);
-    } catch {
-      throw new TabaneError('STORAGE_FAILED', 'Cannot publish git storage');
-    }
+    return withGitLock(this.root, this.deps.gitLock, async () => {
+      try {
+        return await this.publishChanges(env, message);
+      } catch {
+        throw new TabaneError('STORAGE_FAILED', 'Cannot publish git storage');
+      }
+    });
   }
 }
 

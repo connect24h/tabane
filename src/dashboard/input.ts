@@ -11,7 +11,9 @@ export interface DashboardInput {
   readonly timeZone: string;
   /** UI language; independent of the ledger's calendar zone. */
   readonly lang: 'en' | 'ja';
-  /** Warning threshold in percent, e.g. 90 */
+  /** Caution threshold in percent, e.g. 70 */
+  readonly cautionPercent: number;
+  /** Critical threshold in percent, e.g. 90 */
   readonly warnPercent: number;
   /** All machines, all months */
   readonly months: readonly LedgerMonth[];

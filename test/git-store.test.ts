@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openStore } from '../src/storage/store.ts';
 import type { StoreDeps } from '../src/storage/store.ts';
 
@@ -12,6 +12,169 @@ const run: StoreDeps['run'] = async (cmd, args, options) => {
   const { stdout } = await exec(cmd, [...args], { ...options, timeout: 10_000 });
   return { stdout };
 };
+
+function deferred() {
+  let signal: (() => void) | undefined;
+  const promise = new Promise<void>((resolve) => {
+    signal = resolve;
+  });
+  return { promise, resolve: () => signal?.() };
+}
+
+describe('git storage lock', () => {
+  const start = Date.parse('2026-12-05T00:00:00Z');
+  const minute = 60_000;
+  const owner = 12345;
+  let root: string;
+  let lock: string;
+  let now: number;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'tabane-git-lock-'));
+    await mkdir(join(root, '.git'));
+    lock = join(root, '.git', 'tabane.lock');
+    now = start;
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  function sleep(ms: number): Promise<void> {
+    now += ms;
+    return Promise.resolve();
+  }
+
+  it('serializes two concurrent syncs on one clone', async () => {
+    const firstStarted = deferred();
+    const releaseFirst = deferred();
+    const secondWaiting = deferred();
+    const wakeSecond = deferred();
+    const first = openStore(
+      { type: 'git', path: root },
+      {
+        run: async () => {
+          firstStarted.resolve();
+          await releaseFirst.promise;
+          return { stdout: '' };
+        },
+      },
+    );
+    const runSecond = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+    const second = openStore(
+      { type: 'git', path: root },
+      {
+        run: runSecond,
+        gitLock: {
+          sleep: () => {
+            secondWaiting.resolve();
+            return wakeSecond.promise;
+          },
+        },
+      },
+    );
+    const firstSync = first.sync('machine-a');
+    await firstStarted.promise;
+    const secondSync = second.syncAll();
+    await Promise.race([secondWaiting.promise, secondSync]);
+    const overlapped = runSecond.mock.calls.length > 0;
+    releaseFirst.resolve();
+    await firstSync;
+    wakeSecond.resolve();
+    await secondSync;
+    expect(overlapped).toBe(false);
+    expect(runSecond).toHaveBeenCalledOnce();
+    await expect(readFile(lock)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('takes over a stale lock whose owner is dead', async () => {
+    await writeFile(lock, JSON.stringify({ pid: owner, startedAt: start - 31 * minute }));
+    const run = vi.fn<StoreDeps['run']>().mockImplementation(async () => {
+      expect(await readFile(lock, 'utf8')).toBe(JSON.stringify({ pid: process.pid, startedAt: start }) + '\n');
+      return { stdout: '' };
+    });
+    const isPidAlive = vi.fn(() => false);
+    const store = openStore({ type: 'git', path: root }, { run, gitLock: { now: () => now, sleep, isPidAlive } });
+    await store.syncAll();
+    expect(isPidAlive).toHaveBeenCalledWith(owner);
+    expect(run).toHaveBeenCalledOnce();
+    await expect(readFile(lock)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('keeps a replacement lock when several syncs try to take over the same stale lock', async () => {
+    await writeFile(lock, JSON.stringify({ pid: owner, startedAt: start - 31 * minute }));
+    const runStarted = deferred();
+    const allStarted = deferred();
+    const release = deferred();
+    const waiting = deferred();
+    let runs = 0;
+    let active = 0;
+    let maxActive = 0;
+    const run: StoreDeps['run'] = async () => {
+      runs++;
+      active++;
+      maxActive = Math.max(maxActive, active);
+      runStarted.resolve();
+      if (runs === 3) allStarted.resolve();
+      await release.promise;
+      active--;
+      return { stdout: '' };
+    };
+    const deps = {
+      run,
+      gitLock: {
+        now: () => now,
+        isPidAlive: (pid: number) => pid !== owner,
+        sleep: () => {
+          waiting.resolve();
+          return release.promise;
+        },
+      },
+    };
+    const syncs = ['machine-a', 'machine-b', 'machine-c'].map((env) =>
+      openStore({ type: 'git', path: root }, deps).sync(env),
+    );
+    try {
+      await Promise.all([runStarted.promise, Promise.race([waiting.promise, allStarted.promise])]);
+    } finally {
+      release.resolve();
+      await Promise.all(syncs);
+    }
+    expect(runs).toBe(3);
+    expect(maxActive).toBe(1);
+    expect(await readdir(join(root, '.git'))).toEqual([]);
+  });
+
+  it('waits for an old lock whose owner is alive', async () => {
+    await writeFile(lock, JSON.stringify({ pid: owner, startedAt: start - 31 * minute }));
+    const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+    const isPidAlive = vi.fn(() => true);
+    const wait = vi.fn(async () => {
+      expect(run).not.toHaveBeenCalled();
+      await unlink(lock);
+    });
+    const store = openStore({ type: 'git', path: root }, { run, gitLock: { now: () => now, sleep: wait, isPidAlive } });
+    await store.sync('machine-a');
+    expect(isPidAlive).toHaveBeenCalledWith(owner);
+    expect(wait).toHaveBeenCalledOnce();
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it('times out after ten minutes without replacing a live lock', async () => {
+    const contents = JSON.stringify({ pid: owner, startedAt: start - 31 * minute });
+    await writeFile(lock, contents);
+    const run = vi.fn<StoreDeps['run']>();
+    const store = openStore(
+      { type: 'git', path: root },
+      { run, gitLock: { now: () => now, sleep, isPidAlive: () => true } },
+    );
+    await expect(store.publish('machine-a', 'synthetic', [])).rejects.toMatchObject({
+      code: 'STORAGE_FAILED',
+      message: 'Timed out after 10 minutes waiting for git storage lock',
+    });
+    expect(now).toBe(start + 10 * minute);
+    expect(run).not.toHaveBeenCalled();
+    expect(await readFile(lock, 'utf8')).toBe(contents);
+  });
+});
 
 describe('git storage with a local bare remote', () => {
   let temporary: string;

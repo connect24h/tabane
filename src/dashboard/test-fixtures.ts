@@ -35,6 +35,7 @@ export function dashboardInput(overrides: Partial<DashboardInput> = {}): Dashboa
     generatedAt,
     timeZone: 'Asia/Tokyo',
     lang: 'en',
+    cautionPercent: 70,
     warnPercent: 90,
     months,
     collection: collectionHealth(months, new Date(generatedAt), 26),

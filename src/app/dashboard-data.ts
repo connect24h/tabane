@@ -69,12 +69,13 @@ export async function loadDashboardInput(
     }
   }
 
-  const { warnPercent, monthlyBudgetUsd } = config.goals;
+  const { cautionPercent, warnPercent, monthlyBudgetUsd } = config.goals;
   const spend = monthlySpend(months, monthOf(dayIn(now, config.timeZone)));
   return {
     generatedAt: now.toISOString(),
     timeZone: config.timeZone,
     lang: config.dashboard.lang,
+    cautionPercent,
     warnPercent,
     months,
     collection: collectionHealth(months, now, config.dashboard.staleCollectHours),

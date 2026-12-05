@@ -18,7 +18,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-it('passes the configured language and shared-account observations to the dashboard', async () => {
+it('passes the configured language, caution threshold and shared-account observations to the dashboard', async () => {
   const now = new Date('2026-12-04T12:00:00Z');
   for (const [env, observedAt, resetsAt, usedPercent] of [
     ['laptop', '2026-12-04T11:00:00Z', '2026-12-07T00:00:00Z', 30],
@@ -40,6 +40,7 @@ it('passes the configured language and shared-account observations to the dashbo
       storage: { type: 'folder', path: root },
       encryption: { enabled: false },
       dashboard: { lang: 'ja', staleCollectHours: 2 },
+      goals: { cautionPercent: 55 },
     },
     { platform: process.platform, homeDir: root, localTimeZone: 'UTC' },
   );
@@ -52,6 +53,7 @@ it('passes the configured language and shared-account observations to the dashbo
   };
   const input = await loadDashboardInput(config, ctx);
   expect(input.lang).toBe('ja');
+  expect(input.cautionPercent).toBe(55);
   expect(input.collection).toEqual([
     { env: 'desktop', lastCollectedAt: now.toISOString(), stale: false, source: 'updatedAt' },
     { env: 'laptop', lastCollectedAt: '2026-12-04T09:00:00Z', stale: true, source: 'updatedAt' },
