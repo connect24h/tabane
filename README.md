@@ -153,17 +153,19 @@ the target channel.
 | `notify.slack.botTokenEnv`          | unset   | Environment variable name holding a Slack bot token (`chat:write` scope) for `chat.postMessage`.                                                                                                                                    |
 | `notify.slack.channel`              | unset   | Target channel, up to 80 characters. Use an ID beginning with `C`, `G`, or `D` followed by at least six uppercase ASCII letters or digits, or `#` followed by one or more lowercase ASCII letters, digits, underscores, or hyphens. |
 
-### Claude Code rate limits
+### Status lines
 
-Claude Code passes rate limits to your status line command. Let tabane keep the numbers:
+Run `tabane hook install all` to set up Claude Code, Antigravity CLI (agy), and Codex.
+Pass `claude`, `agy`, or `codex` to configure one client.
+Use `--dry-run` to preview the settings changes and `--command <bin>` to specify a tabane executable other than `tabane`.
 
-```json
-{ "statusLine": { "type": "command", "command": "tabane hook claude-statusline --print" } }
-```
+For Claude Code and agy, `--rich` shows context, usage, and session statistics on two lines.
+Set `NO_COLOR` to disable ANSI colors.
+`--print` shows only rate-limit percentages.
+With neither flag, the hook saves the snapshot silently.
 
-Only the percentages and reset times are saved; the rest of the status line input (working directory,
-session id) is discarded. Without `--print` the hook prints nothing, so you can chain it in an existing
-status line script.
+The hook supplies only rate-limit percentages and reset times to the ledger.
+Rich display history stays in private local state files with mode `0600`.
 
 ## Add your own sources
 
@@ -227,7 +229,8 @@ OpenRouter is opt-in. This configuration enables it in `credits` mode.
 | `tabane serve [--port <n>]`                                                                                                                                    | Dashboard on 127.0.0.1                                                                                                                                                                                                       |
 | `tabane build [-o, --output <file>]`                                                                                                                           | Dashboard as one HTML file                                                                                                                                                                                                   |
 | `tabane source test <definition.json> [--days <n>]`                                                                                                            | Try a declarative source definition                                                                                                                                                                                          |
-| `tabane hook claude-statusline [--print]`                                                                                                                      | Save Claude Code rate limits from the status line                                                                                                                                                                            |
+| `tabane hook <claude-statusline\|agy-statusline> [--print\|--rich]`                                                                                            | Save Claude Code or agy rate limits and optionally show them in the terminal                                                                                                                                                 |
+| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--command <bin>]`                                                                                  | Configure status lines for the selected clients                                                                                                                                                                              |
 | `tabane doctor`                                                                                                                                                | Check config, keys, storage and sources                                                                                                                                                                                      |
 
 ## Privacy and security

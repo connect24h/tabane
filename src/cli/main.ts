@@ -32,7 +32,7 @@ Commands:
   serve        Serve the local dashboard
   build        Write a self-contained HTML report
   source test  Test a declarative source definition
-  hook         Save a Claude status-line snapshot
+  hook         Save, render or install status lines
   doctor       Check configuration, keys, storage and sources
 
 Options:

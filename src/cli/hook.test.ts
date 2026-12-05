@@ -1,0 +1,298 @@
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { Readable } from 'node:stream';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { AppContext } from '../app/context.ts';
+import { main } from './main.ts';
+
+let home: string;
+let stateHome: string;
+let now: number;
+
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), 'tabane-hook-'));
+  stateHome = join(home, 'state');
+  now = Date.parse('2026-12-03T12:00:00Z');
+});
+
+afterEach(async () => {
+  await rm(home, { recursive: true, force: true });
+});
+
+async function invoke(args: readonly string[], stdin = '', variables: AppContext['environment']['variables'] = {}) {
+  let stdout = '';
+  let stderr = '';
+  const code = await main(['hook', ...args], {
+    context: {
+      environment: {
+        platform: process.platform,
+        homeDir: home,
+        variables: { XDG_STATE_HOME: stateHome, LOCALAPPDATA: stateHome, ...variables },
+      },
+      localTimeZone: 'UTC',
+      now: () => new Date(now),
+      fetch: () => Promise.reject(new Error('Unexpected network request')),
+      run: () => Promise.reject(new Error('Unexpected command')),
+    },
+    stdin: Readable.from([stdin]),
+    stdout: { write: (text) => (stdout += text) },
+    stderr: { write: (text) => (stderr += text) },
+  });
+  return { code, stdout, stderr };
+}
+
+const model = { display_name: 'Test Model' };
+const contextWindow = {
+  context_window_size: 200_000,
+  used_percentage: 40,
+  total_input_tokens: 120_000,
+  total_output_tokens: 2_000,
+  current_usage: {
+    input_tokens: 10_000,
+    cache_creation_input_tokens: 20_000,
+    cache_read_input_tokens: 50_000,
+    output_tokens: 2_000,
+  },
+};
+const claudeStatus = {
+  model,
+  session_id: 'synthetic-session-id',
+  cwd: '/home/user/synthetic',
+  context_window: contextWindow,
+  cost: { total_cost_usd: 1.25, total_lines_added: 12, total_lines_removed: 3 },
+  rate_limits: {
+    five_hour: { used_percentage: 80, resets_at: '2026-12-03T15:00:00Z' },
+    seven_day: { used_percentage: 60 },
+  },
+};
+
+async function rich(target: 'claude' | 'agy', input: unknown) {
+  const result = await invoke(
+    [target === 'agy' ? 'agy-statusline' : 'claude-statusline', '--rich'],
+    JSON.stringify(input),
+    { NO_COLOR: '' },
+  );
+  expect(result).toMatchObject({ code: 0, stderr: '' });
+  return result.stdout;
+}
+
+describe('rich status lines', () => {
+  it('renders Claude metrics and only saves limits in the source snapshot', async () => {
+    expect(await rich('claude', claudeStatus)).toBe(
+      'Test Model 80.0k/200.0k [####--------] 40% [OK]Good | In:120.0k Out:2.0k | Rem:120.0k ETA:-- | 5h:80% 7d:60%\n' +
+        'T:0m | Burn:--/min | Cost:$1.25 | +12/-3lines\n',
+    );
+    const source = join(stateHome, 'tabane', 'claude-status.json');
+    expect(JSON.parse(await readFile(source, 'utf-8'))).toEqual({
+      observedAt: '2026-12-03T12:00:00.000Z',
+      rate_limits: {
+        five_hour: { used_percentage: 80, resets_at: '2026-12-03T15:00:00.000Z' },
+        seven_day: { used_percentage: 60, resets_at: null },
+      },
+    });
+    const local = join(stateHome, 'tabane', 'statusline-claude.json');
+    if (process.platform !== 'win32') expect((await stat(local)).mode & 0o777).toBe(0o600);
+    const localContent = await readFile(local, 'utf-8');
+    expect(localContent).not.toContain(claudeStatus.cwd);
+    expect(localContent).not.toContain(claudeStatus.session_id);
+  });
+
+  it('tracks elapsed time and only counts drops greater than 30% within a session', async () => {
+    const status = (used: number, session = claudeStatus.session_id) => ({
+      ...claudeStatus,
+      session_id: session,
+      context_window: { ...contextWindow, used_percentage: used / 2_000, current_usage: { input_tokens: used } },
+    });
+    await rich('claude', status(100_000));
+    now += 120_000;
+    const equal = await rich('claude', status(70_000));
+    expect(equal).not.toContain('compact:');
+    expect(equal).toContain('Rem:130.0k ETA:2m');
+    expect(equal).toContain('T:2m | Burn:60.0k/min');
+    now += 60_000;
+    expect(await rich('claude', status(48_900))).toContain('| compact:1 |');
+    now += 60_000;
+    expect(await rich('claude', status(20_000))).toContain('| compact:2 |');
+    const next = await rich('claude', status(5_000, 'synthetic-other-session'));
+    expect(next).not.toContain('compact:');
+    expect(next).toContain('T:0m | Burn:--/min');
+  });
+
+  it('renders agy details, uses conversation identity, and saves quota separately', async () => {
+    const status = {
+      model,
+      conversation_id: 'synthetic-conversation-id',
+      context_window: { ...contextWindow, current_usage: undefined },
+      quota: {
+        '3p-5h': { remaining_fraction: 0.1, reset_time: '2026-12-03T15:00:00Z' },
+        '3p-weekly': { remaining_fraction: 0.5 },
+      },
+      cost: { total_usd: 0 },
+      agent_state: 'tool_use',
+      cycle_mode: 'review',
+      subagents: [{ status: 'running' }, { status: 'done' }, { status: 'running' }],
+      task_count: 3,
+      artifact_count: 4,
+    };
+    expect(await rich('agy', status)).toBe(
+      'Test Model 80.0k/200.0k [####--------] 40% [OK]Good | In:120.0k Out:2.0k | Rem:120.0k ETA:-- | 5h:90% 7d:50%\n' +
+        'T:0m | Burn:--/min | Cost:$0.00 | State:tool (review) | sub:2 task:3 art:4\n',
+    );
+    now += 120_000;
+    const partial = await rich('agy', { ...status, cost: { total_usd: '1.25' }, task_count: 0, artifact_count: 0 });
+    expect(partial.split('\n')[1]).toBe('T:2m | Burn:60.0k/min | State:tool (review) | sub:2');
+    const source = join(stateHome, 'tabane', 'agy-status.json');
+    expect(JSON.parse(await readFile(source, 'utf-8'))).toEqual({
+      observedAt: '2026-12-03T12:02:00.000Z',
+      quota: {
+        'gemini-5h': { remaining_fraction: 0.1, reset_time: '2026-12-03T15:00:00.000Z' },
+        'gemini-weekly': { remaining_fraction: 0.5, reset_time: null },
+      },
+    });
+    const local = await stat(join(stateHome, 'tabane', 'statusline-agy.json'));
+    if (process.platform !== 'win32') expect(local.mode & 0o777).toBe(0o600);
+  });
+
+  it.each([
+    [49, '[OK]Good', 32],
+    [50, '[!!]Caution', 33],
+    [70, '[!!]Warning', 33],
+    [90, '[XX]Critical', 31],
+    [120, '[XX]Critical', 31],
+  ])('colors the zone at %i percent and keeps the bar 12 characters wide', async (pct, zone, color) => {
+    const result = await invoke(
+      ['claude-statusline', '--rich'],
+      JSON.stringify({ ...claudeStatus, context_window: { ...contextWindow, used_percentage: pct } }),
+    );
+    expect(result).toMatchObject({ code: 0, stderr: '' });
+    expect(result.stdout).toContain(`\u001b[${color}m${zone}\u001b[0m`);
+    expect(result.stdout).toMatch(/\[[#-]{12}\]/);
+    expect(result.stdout).toContain('5h:\u001b[31m80%');
+    expect(result.stdout).toContain('7d:\u001b[33m60%');
+  });
+
+  it('renders when writing either snapshot or local state fails', async () => {
+    await writeFile(stateHome, 'blocked');
+    expect(await rich('claude', claudeStatus)).toContain('Test Model');
+    expect(await rich('agy', { model })).toContain('State:idle');
+  });
+
+  it('handles malformed input and strips terminal control characters from partial status', async () => {
+    for (const target of ['claude-statusline', 'agy-statusline']) {
+      expect(await invoke([target, '--rich'], 'not JSON')).toEqual({ code: 0, stdout: '', stderr: '' });
+    }
+    const partial = await rich('agy', {
+      model: { display_name: 'Test\nModel' },
+      agent_state: 'working',
+      cycle_mode: '\u001b[2J',
+      context_window: { context_window_size: 'invalid' },
+      quota: { 'gemini-5h': { remaining_fraction: 0.25 } },
+    });
+    expect(partial.trimEnd().split('\n')).toHaveLength(2);
+    expect(partial).toContain('5h:75%');
+    expect(partial).not.toContain('\u001b');
+  });
+});
+
+const codexDefinition = [
+  'status_line = [',
+  '  "model-with-reasoning",',
+  '  "context-used",',
+  '  "context-remaining",',
+  '  "used-tokens",',
+  '  "five-hour-limit",',
+  '  "weekly-limit",',
+  '  "estimated-thread-cost",',
+  '  "run-state",',
+  '  "git-branch",',
+  ']',
+].join('\n');
+
+async function put(relativePath: string, content: string) {
+  const path = join(home, relativePath);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, content);
+  return path;
+}
+
+describe('hook install', () => {
+  it('installs all three settings, keeps unrelated settings, and can be rerun', async () => {
+    const claude = await put('.claude/settings.json', '{"enabledPlugins":{"example":true}}');
+    const agy = await put(
+      '.gemini/antigravity-cli/settings.json',
+      '{"theme":"dark","statusLine":{"type":"command","command":"old"}}',
+    );
+    const codex = await put(
+      '.codex/config.toml',
+      '# retain\n[tui]\nanimations = false\n[other]\nstatus_line = ["keep"]\n',
+    );
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await invoke(['install', 'all']);
+      expect(result).toMatchObject({ code: 0, stderr: '' });
+      for (const path of [claude, agy, codex]) expect(result.stdout).toContain(path);
+    }
+    expect(JSON.parse(await readFile(claude, 'utf-8'))).toEqual({
+      enabledPlugins: { example: true },
+      statusLine: { type: 'command', command: 'tabane hook claude-statusline --rich' },
+    });
+    expect(JSON.parse(await readFile(agy, 'utf-8'))).toEqual({
+      theme: 'dark',
+      statusLine: { type: 'command', command: 'tabane hook agy-statusline --rich' },
+    });
+    const content = await readFile(codex, 'utf-8');
+    expect(content).toContain(codexDefinition);
+    expect(content.split('model-with-reasoning')).toHaveLength(2);
+    expect(content.replace(`${codexDefinition}\n`, '')).toBe(
+      '# retain\n[tui]\nanimations = false\n[other]\nstatus_line = ["keep"]\n',
+    );
+  });
+
+  it('replaces only the old Codex definition, including a multiline array with quoted brackets', async () => {
+    const before = 'text = """\n[tui]\nstatus_line = ["leave this"]\n"""\n["tui"] # heading\n';
+    const original = '  "status_line" = [\n  "old ]", # ]\n  "old #",\n  ] # keep this\n';
+    const after = 'animations = false\n[[other]]\nstatus_line = ["keep"]\n';
+    const path = await put('.codex/config.toml', before + original + after);
+    expect(await invoke(['install', 'codex'])).toMatchObject({ code: 0, stderr: '' });
+    expect(await readFile(path, 'utf-8')).toBe(
+      before + codexDefinition.replace('status_line = ', '  "status_line" = ') + ' # keep this\n' + after,
+    );
+  });
+
+  it('appends a Codex tui section and preserves line endings', async () => {
+    const path = await put('.codex/config.toml', '# heading\r\n[other]\r\nstatus_line = ["keep"]');
+    expect(await invoke(['install', 'codex'])).toMatchObject({ code: 0, stderr: '' });
+    expect(await readFile(path, 'utf-8')).toBe(
+      ('# heading\n[other]\nstatus_line = ["keep"]\n\n[tui]\n' + codexDefinition + '\n').replaceAll('\n', '\r\n'),
+    );
+  });
+
+  it('shows the dry-run changes without modifying or creating any files', async () => {
+    const original = '{"theme":"light"}';
+    const path = await put('.claude/settings.json', original);
+    const result = await invoke(['install', 'all', '--dry-run', '--command', "bin with 'space"]);
+    expect(result).toMatchObject({ code: 0, stderr: '' });
+    expect(result.stdout).toContain(path);
+    expect(result.stdout).toContain(join(home, '.gemini', 'antigravity-cli', 'settings.json'));
+    expect(result.stdout).toContain(join(home, '.codex', 'config.toml'));
+    expect(result.stdout).toContain('hook claude-statusline --rich');
+    expect(result.stdout).toContain('hook agy-statusline --rich');
+    expect(result.stdout).toContain(codexDefinition);
+    expect(await readFile(path, 'utf-8')).toBe(original);
+    expect(await readdir(home)).toEqual(['.claude']);
+    expect(await invoke(['install', 'agy', '--command', "bin with 'space"])).toMatchObject({ code: 0, stderr: '' });
+    expect(JSON.parse(await readFile(join(home, '.gemini', 'antigravity-cli', 'settings.json'), 'utf-8'))).toEqual({
+      statusLine: { type: 'command', command: "'bin with '\\''space' hook agy-statusline --rich" },
+    });
+  });
+
+  it('rejects invalid JSON without overwriting it or printing its contents', async () => {
+    const original = '{"private setting":';
+    const path = await put('.claude/settings.json', original);
+    const result = await invoke(['install', 'claude']);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain(path);
+    expect(result.stderr).not.toContain(original);
+    expect(await readFile(path, 'utf-8')).toBe(original);
+  });
+});

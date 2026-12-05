@@ -148,17 +148,20 @@ Slack Bot には `chat:write` スコープを付け、投稿先のチャンネ�
 | `notify.slack.botTokenEnv`  | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を入れる環境変数名。                                                                   |
 | `notify.slack.channel`      | 未設定  | 投稿先。80文字以内で、`C`、`G`、`D` のいずれかに6文字以上の英大文字または数字が続く ID、または `#` に1文字以上の英小文字、数字、`_`、`-` が続く名前。 |
 
-### Claude Code の上限
+### ステータスライン
 
-Claude Code は、ステータスラインのコマンドに上限の値を渡している。
-tabane にその値を残させるには、次のように設定する。
+`tabane hook install all` で Claude Code、Antigravity CLI（agy）、Codex のステータスラインを設定する。
+個別に設定するには `claude`、`agy`、`codex` のいずれかを指定する。
+`--dry-run` で設定の変更内容を確認できる。
+tabane の実行ファイル名やパスを指定するには `--command <bin>` を使う。既定値は `tabane`。
 
-```json
-{ "statusLine": { "type": "command", "command": "tabane hook claude-statusline --print" } }
-```
+Claude Code と agy で `--rich` を付けると、コンテキスト、使用量、セッションの統計を2行で表示する。
+`NO_COLOR` を設定すると ANSI カラーを無効にできる。
+`--print` では枠の使用率だけを表示する。
+どちらのオプションも指定しなければ、何も表示せずに残量を保存する。
 
-残すのは使用率とリセット時刻だけで、ステータスラインの入力のほかの部分（作業フォルダ、セッション ID）は捨てる。
-`--print` を付けなければ何も表示しないので、既存のステータスラインのスクリプトにつなげて使える。
+ステータスラインから台帳に入るのは、枠の使用率とリセット時刻だけ。
+表示用の履歴は権限 `0600` のローカルファイルに保存する。
 
 ## 読み取り対象を足す
 
@@ -222,7 +225,8 @@ OpenRouter は設定で有効にする。
 | `tabane serve [--port <n>]`                                                                                                                                    | 127.0.0.1 でダッシュボードを表示する                                                                                                                                                                                            |
 | `tabane build [-o, --output <file>]`                                                                                                                           | ダッシュボードを1ファイルの HTML にする                                                                                                                                                                                         |
 | `tabane source test <definition.json> [--days <n>]`                                                                                                            | 宣言型の定義を試す                                                                                                                                                                                                              |
-| `tabane hook claude-statusline [--print]`                                                                                                                      | ステータスラインから Claude Code の上限を残す                                                                                                                                                                                   |
+| `tabane hook <claude-statusline\|agy-statusline> [--print\|--rich]`                                                                                            | Claude Code または agy の残量を保存し、オプションに応じて表示する                                                                                                                                                               |
+| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--command <bin>]`                                                                                  | 指定した CLI のステータスラインを設定する                                                                                                                                                                                       |
 | `tabane doctor`                                                                                                                                                | 設定、鍵、保存先、読み取り対象を点検する                                                                                                                                                                                        |
 
 ## プライバシーとセキュリティ

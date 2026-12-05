@@ -5,6 +5,7 @@ import type { CliIO } from '../io.ts';
 
 /** Status-line input is a few kilobytes; anything far larger is not it. */
 const MAX_STDIN_BYTES = 1024 * 1024;
+const INSTALL_USAGE = 'Usage: tabane hook install <claude|agy|codex|all> [--dry-run] [--command <bin>]';
 
 async function readStdin(io: CliIO): Promise<string> {
   const chunks: Uint8Array[] = [];
@@ -18,12 +19,39 @@ async function readStdin(io: CliIO): Promise<string> {
   return Buffer.concat(chunks).toString('utf-8');
 }
 
-/** Saves status-line limit input, keeping all failures silent so the status line keeps working. */
+async function installCommand(args: readonly string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseOptions(
+    args,
+    { 'dry-run': { type: 'boolean' }, command: { type: 'string' } },
+    true,
+  );
+  if (values.help) {
+    io.stdout.write(INSTALL_USAGE + '\n');
+    return 0;
+  }
+  const target = positionals.length === 1 ? positionals[0] : undefined;
+  if (target !== 'claude' && target !== 'agy' && target !== 'codex' && target !== 'all') {
+    throw new TabaneError('CONFIG_INVALID', INSTALL_USAGE);
+  }
+  const bin = typeof values.command === 'string' ? values.command : 'tabane';
+  if (bin.trim() === '' || bin.includes('\0'))
+    throw new TabaneError('CONFIG_INVALID', 'Expected an executable name or path');
+  const { installHook } = await import('../../app/hook-install.ts');
+  const results = await installHook({ target, bin, dryRun: values['dry-run'] === true }, io.context);
+  for (const result of results) io.stdout.write(result);
+  return 0;
+}
+
+/** Saves status-line limits, keeping failures silent so the host program can keep rendering. */
 export async function hookCommand(args: readonly string[], io: CliIO): Promise<number> {
-  const { values, positionals } = parseOptions(args, { print: { type: 'boolean' } }, true);
+  if (args[0] === 'install') return installCommand(args.slice(1), io);
+  const { values, positionals } = parseOptions(args, { print: { type: 'boolean' }, rich: { type: 'boolean' } }, true);
   if (values.help) {
     io.stdout.write(
-      'Usage: tabane hook <claude-statusline|agy-statusline> [--print]\nRead status or usage JSON from stdin; --print shows window percentages. Failures stay silent.\n',
+      'Usage: tabane hook <claude-statusline|agy-statusline> [--print|--rich]\n' +
+        'Read status or usage JSON from stdin. --print shows window percentages and --rich adds session metrics.\n' +
+        INSTALL_USAGE +
+        '\n',
     );
     return 0;
   }
@@ -32,10 +60,17 @@ export async function hookCommand(args: readonly string[], io: CliIO): Promise<n
     throw new TabaneError('CONFIG_INVALID', 'Expected hook claude-statusline or agy-statusline');
   try {
     const input = await readStdin(io);
-    const saved =
-      target === 'agy-statusline' ? await saveAgyStatus(input, io.context) : await saveClaudeStatus(input, io.context);
+    const provider = target === 'agy-statusline' ? 'agy' : 'claude';
+    const save = provider === 'agy' ? saveAgyStatus : saveClaudeStatus;
+    const saved = await save(input, io.context).catch(() => false);
+    if (values.rich) {
+      const { richStatusline } = await import('../../app/statusline.ts');
+      const text = await richStatusline(input, provider, io.context);
+      if (text !== '') io.stdout.write(text + '\n');
+      return 0;
+    }
     if (!saved || !values.print) return 0;
-    const text = target === 'agy-statusline' ? agyStatusText(input) : claudeStatusText(input);
+    const text = provider === 'agy' ? agyStatusText(input) : claudeStatusText(input);
     if (text !== '') io.stdout.write(`${text}\n`);
   } catch {
     // A failed snapshot must never break another program's status-line command.
