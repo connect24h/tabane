@@ -1,0 +1,223 @@
+/** Supported dashboard languages. */
+export type Lang = 'en' | 'ja';
+
+const EN = {
+  generated: 'Generated {at} · {zone}',
+  range: 'Date range',
+  group: 'Group by',
+  theme: 'Switch light and dark themes',
+  range7: '7d',
+  range30: '30d',
+  range90: '90d',
+  range365: '1y',
+  env: 'Environment',
+  source: 'CLI',
+  model: 'Model',
+  accountsTitle: 'Account limits',
+  accountsNote: 'Locations sharing an account share its quota. The newest observation is shown.',
+  account: 'account {n}/{total}',
+  budgets: 'Monthly budget',
+  unknown: 'Unknown',
+  noData: 'No data',
+  notReported: 'The CLI has not reported a value',
+  stale: 'Stale',
+  reset: 'Reset',
+  warning: 'Warning',
+  critical: 'Critical',
+  ok: 'OK',
+  elapsed: 'Marker: elapsed share of this window',
+  observed: 'Observed in {env} · {ago}',
+  sharedLocations: 'Used at',
+  projected: 'Projected {n}%',
+  unused: 'On pace to leave {n}% unused',
+  ahead: 'At this pace, the limit is reached before reset',
+  locations: 'Work locations',
+  total: 'Total',
+  lastUsed: 'Last day used',
+  observation: 'Limit observation',
+  tokens: 'Tokens',
+  costUsd: 'API-equivalent cost',
+  activeEnvs: 'Active environments',
+  cacheRatio: 'Cache ratio',
+  previous: 'vs. previous {range}: {delta}',
+  noComparison: 'No previous-period comparison',
+  cacheNote: 'Cached reads / all input tokens',
+  activeNote: 'Locations used during this period',
+  dailyTokens: 'Daily tokens',
+  weeklyTokens: 'Weekly tokens',
+  weeklyHistory: 'Weekly-window history (maximum per cycle)',
+  modelShare: 'Model share',
+  calendar: 'Days used (1 year)',
+  daysUsed: 'Days used',
+  currentStreak: 'Current streak',
+  longestStreak: 'Longest streak',
+  daysUnit: 'd',
+  currentCycle: 'In progress',
+  completedCycle: 'Completed',
+  maximum: 'Maximum',
+  other: 'Other',
+  problems: 'Problems',
+  footerApi: 'API-equivalent cost is an estimate from public prices; actual subscription charges may differ.',
+  footerNetwork: 'This page loads nothing from the network.',
+  minutesAgo: '{n} min ago',
+  hoursAgo: '{h} h {m} min ago',
+  daysAgo: '{n} d ago',
+  inDays: 'in {d} d {h} h',
+  inHours: 'in {h} h {m} min',
+  inMinutes: 'in {n} min',
+  today: 'Today',
+  yesterday: 'Yesterday',
+  weekdayMon: 'Mon',
+  weekdayWed: 'Wed',
+  weekdayFri: 'Fri',
+  claude: 'Claude',
+  codex: 'Codex',
+  agy: 'Gemini (agy)',
+  grok: 'Grok',
+  openrouter: 'OpenRouter',
+};
+const JA: Record<keyof typeof EN, string> = {
+  generated: '{at} 生成 · {zone}',
+  range: '期間',
+  group: '集計軸',
+  theme: 'ライトとダークを切り替え',
+  range7: '7日',
+  range30: '30日',
+  range90: '90日',
+  range365: '1年',
+  env: '環境',
+  source: 'CLI',
+  model: 'モデル',
+  accountsTitle: 'アカウントの残量',
+  accountsNote: '同じアカウントの枠は、どの作業場所から見ても同じ値です。いちばん新しい観測を出しています。',
+  account: 'アカウント{n}/{total}',
+  budgets: '月の予算',
+  unknown: '不明',
+  noData: '記録なし',
+  notReported: 'CLI が値を渡していません',
+  stale: '古い',
+  reset: 'リセット済み',
+  warning: '注意',
+  critical: '上限に近い',
+  ok: '正常',
+  elapsed: '目盛りは枠の時間が経った割合',
+  observed: '{env} で{ago}に観測',
+  sharedLocations: '使っている作業場所',
+  projected: '見込み {n}%',
+  unused: 'このペースでは {n}% 未使用の見込み',
+  ahead: 'このペースだとリセット前に上限',
+  locations: '作業場所',
+  total: '計',
+  lastUsed: '最後に使った日',
+  observation: '残量の観測',
+  tokens: 'トークン',
+  costUsd: 'API 換算額',
+  activeEnvs: '使った環境',
+  cacheRatio: 'キャッシュの比率',
+  previous: '前の{range}より {delta}',
+  noComparison: '前の期間との比較なし',
+  cacheNote: '入力のうちキャッシュから読んだ割合',
+  activeNote: '期間中に記録があった環境',
+  dailyTokens: '日別のトークン',
+  weeklyTokens: '週別のトークン',
+  weeklyHistory: '週の枠の推移（各週の最大）',
+  modelShare: 'モデルの割合',
+  calendar: '使った日（1年）',
+  daysUsed: '使った日',
+  currentStreak: '連続',
+  longestStreak: '最長',
+  daysUnit: '日',
+  currentCycle: '途中',
+  completedCycle: '終了',
+  maximum: '最大',
+  other: 'その他',
+  problems: '問題',
+  footerApi: 'API 換算額は公開価格からの見積もりで、サブスクリプションの実際の請求とは異なります。',
+  footerNetwork: 'このページはネットワークから何も読み込みません。',
+  minutesAgo: '{n}分前',
+  hoursAgo: '{h}時間{m}分前',
+  daysAgo: '{n}日前',
+  inDays: 'あと{d}日{h}時間',
+  inHours: 'あと{h}時間{m}分',
+  inMinutes: 'あと{n}分',
+  today: '今日',
+  yesterday: '昨日',
+  weekdayMon: '月',
+  weekdayWed: '水',
+  weekdayFri: '金',
+  claude: 'Claude',
+  codex: 'Codex',
+  agy: 'Gemini (agy)',
+  grok: 'Grok',
+  openrouter: 'OpenRouter',
+};
+
+/** One complete label table for the selected language. */
+export function messages(lang: Lang): Readonly<Record<keyof typeof EN, string>> {
+  return lang === 'ja' ? JA : EN;
+}
+/** Substitutes preformatted values into a translated label. */
+export function label(template: string, values: Readonly<Record<string, string | number>>): string {
+  return template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? ''));
+}
+/** Relative observation age, based only on the supplied generated timestamp. */
+export function ageLabel(at: string | null, now: string, lang: Lang): string {
+  const t = messages(lang);
+  if (at === null) return t.unknown;
+  const minutes = Math.max(0, Math.round((Date.parse(now) - Date.parse(at)) / 60000));
+  if (minutes < 60) return label(t.minutesAgo, { n: minutes });
+  if (minutes >= 1440) return label(t.daysAgo, { n: Math.floor(minutes / 1440) });
+  return label(t.hoursAgo, { h: Math.floor(minutes / 60), m: minutes % 60 });
+}
+/** Relative reset time without consulting the clock. */
+export function resetLabel(at: string | null, now: string, lang: Lang): string {
+  const t = messages(lang);
+  if (at === null) return t.unknown;
+  const minutes = Math.max(0, Math.round((Date.parse(at) - Date.parse(now)) / 60000));
+  if (minutes >= 1440) return label(t.inDays, { d: Math.floor(minutes / 1440), h: Math.floor((minutes % 1440) / 60) });
+  if (minutes >= 60) return label(t.inHours, { h: Math.floor(minutes / 60), m: minutes % 60 });
+  return label(t.inMinutes, { n: minutes });
+}
+/** A relative calendar-day label; ISO day arithmetic is independent of DST. */
+export function dayLabel(day: string | null, today: string, lang: Lang): string {
+  const t = messages(lang);
+  if (day === null) return t.unknown;
+  const days = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86400000);
+  return days === 0 ? t.today : days === 1 ? t.yesterday : label(t.daysAgo, { n: days });
+}
+/** Formats an instant in the configured calendar zone and language. */
+export function dateLabel(at: string | null, timeZone: string, lang: Lang): string {
+  return at === null
+    ? messages(lang).unknown
+    : new Intl.DateTimeFormat(lang === 'ja' ? 'ja-JP' : 'en-GB', {
+        timeZone,
+        month: 'numeric',
+        day: 'numeric',
+        weekday: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).format(new Date(at));
+}
+/** Displays a known source name or the untrusted source id as plain text. */
+export function sourceLabel(source: string, lang: Lang): string {
+  const t = messages(lang);
+  switch (source) {
+    case 'claude':
+      return t.claude;
+    case 'codex':
+      return t.codex;
+    case 'agy':
+      return t.agy;
+    case 'grok':
+      return t.grok;
+    case 'openrouter':
+      return t.openrouter;
+    default:
+      return source;
+  }
+}
+/** Displays a window in the vocabulary of the selected language. */
+export function windowLabel(window: string, lang: Lang): string {
+  return lang === 'ja' ? (window === '7d' ? '週' : window === '5h' ? '5時間' : window) : window;
+}

@@ -18,6 +18,51 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+it('passes the configured language and shared-account observations to the dashboard', async () => {
+  const now = new Date('2026-12-04T12:00:00Z');
+  for (const [env, observedAt, resetsAt, usedPercent] of [
+    ['laptop', '2026-12-04T11:00:00Z', '2026-12-07T00:00:00Z', 30],
+    ['desktop', '2026-12-04T11:30:00Z', '2026-12-07T00:00:01Z', 40],
+  ] as const) {
+    const month: LedgerMonth = {
+      version: 1,
+      env,
+      month: '2026-12',
+      updatedAt: now.toISOString(),
+      days: {},
+      limits: { '2026-12-04': { claude: [{ name: '週', usedPercent, resetsAt, observedAt }] } },
+    };
+    await writeMonths(root, env, { months: { '2026-12': month }, changed: ['2026-12'], recipients: null });
+  }
+  const config = parseConfig(
+    {
+      env: 'laptop',
+      storage: { type: 'folder', path: root },
+      encryption: { enabled: false },
+      dashboard: { lang: 'ja' },
+    },
+    { platform: process.platform, homeDir: root, localTimeZone: 'UTC' },
+  );
+  const ctx: AppContext = {
+    environment: { platform: process.platform, homeDir: root, variables: {} },
+    localTimeZone: 'UTC',
+    now: () => now,
+    fetch: () => Promise.reject(new Error('Unexpected network access')),
+    run: () => Promise.reject(new Error('Unexpected command execution')),
+  };
+  const input = await loadDashboardInput(config, ctx);
+  expect(input.lang).toBe('ja');
+  expect(input.windows).toHaveLength(1);
+  expect(input.windows[0]).toMatchObject({
+    window: '7d',
+    usedPercent: 40,
+    observingEnv: 'desktop',
+    envs: ['desktop', 'laptop'],
+    account: 1,
+    accounts: 1,
+  });
+});
+
 it('reports ignored duplicate plaintext without reading or revealing its contents', async () => {
   const pair = await generateKeyPair();
   const identityFile = join(root, 'dashboard.key');

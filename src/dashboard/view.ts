@@ -1,175 +1,290 @@
 import type { ModelDay } from '../core/ledger/schema.ts';
-import { addDays, dayIn, monthOf } from '../core/time.ts';
+import { ACCOUNT_STALE_MS } from '../core/goals/accounts.ts';
+import { addDays, dayIn } from '../core/time.ts';
 import { totalTokens } from '../core/usage.ts';
+import { compareSources } from './colors.ts';
 import type { DashboardInput } from './input.ts';
-
-/** Token, event and known-cost totals for one period; null cost means no price is known. */
-export interface UsageTotals {
-  readonly tokens: number;
-  readonly events: number;
-  readonly costUsd: number | null;
-}
-
-/** A calendar period with zero-filled token totals for every environment. */
-export interface ChartPeriod {
-  readonly period: string;
-  readonly envs: readonly { readonly env: string; readonly tokens: number }[];
-}
-
-/** Comparable current-month and rolling-period usage for one environment and source. */
-export interface UsageRow {
-  readonly env: string;
-  readonly source: string;
-  readonly thisMonth: UsageTotals;
-  readonly last30Days: UsageTotals;
-}
-
-/** The latest ledger write time for an environment, across all its months. */
-export interface EnvFreshness {
-  readonly env: string;
-  readonly updatedAt: string;
-  readonly stale: boolean;
-}
-
-/** Pure presentation data, with all periods ending on local today. */
-export interface DashboardView {
-  readonly today: string;
-  readonly daily: readonly ChartPeriod[];
-  readonly monthly: readonly ChartPeriod[];
-  readonly rows: readonly UsageRow[];
-  readonly freshness: readonly EnvFreshness[];
-  readonly topModels: readonly { readonly model: string; readonly tokens: number }[];
-  readonly claudeCostUsd: number | null;
-}
+import type {
+  BarChart,
+  Bucket,
+  CalendarView,
+  DashboardView,
+  Group,
+  Metric,
+  ModelShare,
+  RangeDays,
+  RangeView,
+  Series,
+  WorkLocation,
+} from './types.ts';
 
 interface Entry {
   readonly env: string;
-  readonly day: string;
   readonly source: string;
   readonly model: string;
+  readonly day: string;
   readonly usage: ModelDay;
 }
+interface Summary {
+  readonly tokens: number;
+  readonly costUsd: number | null;
+  readonly activeEnvs: number;
+  readonly cacheRatio: number | null;
+}
+interface Context {
+  readonly today: string;
+  readonly entries: readonly Entry[];
+  readonly envs: readonly string[];
+  readonly sources: readonly string[];
+  readonly observations: ReadonlyMap<string, string>;
+  readonly now: number;
+  readonly daily: ReadonlyMap<string, Summary>;
+}
 
-const EMPTY: UsageTotals = { tokens: 0, events: 0, costUsd: null };
-const TWO_DAYS_MS = 2 * 24 * 60 * 60 * 1000;
+const active = (entry: Entry): boolean =>
+  totalTokens(entry.usage) > 0 || entry.usage.events > 0 || (entry.usage.costUsd ?? 0) > 0;
 
-function entriesOf(input: DashboardInput): readonly Entry[] {
+function entriesOf(input: DashboardInput, today: string): readonly Entry[] {
   return input.months.flatMap((month) =>
-    Object.entries(month.days).flatMap(([day, sources]) =>
-      Object.entries(sources).flatMap(([source, models]) =>
-        Object.entries(models).map(([model, usage]) => ({ env: month.env, day, source, model, usage })),
+    Object.entries(month.days)
+      .filter(([day]) => day <= today)
+      .flatMap(([day, sources]) =>
+        Object.entries(sources).flatMap(([source, models]) =>
+          Object.entries(models).map(([model, usage]) => ({ env: month.env, source, model, day, usage })),
+        ),
       ),
-    ),
   );
 }
 
-function sumUsage(total: UsageTotals, usage: ModelDay): UsageTotals {
+function summarize(entries: readonly Entry[]): Summary {
+  let tokens = 0,
+    input = 0,
+    cached = 0;
+  let costUsd: number | null = null;
+  const envs = new Set<string>();
+  for (const entry of entries) {
+    tokens += totalTokens(entry.usage);
+    input += entry.usage.input;
+    cached += entry.usage.cachedInput;
+    if (entry.usage.costUsd !== null) costUsd = (costUsd ?? 0) + entry.usage.costUsd;
+    if (active(entry)) envs.add(entry.env);
+  }
+  return { tokens, costUsd, activeEnvs: envs.size, cacheRatio: input + cached > 0 ? cached / (input + cached) : null };
+}
+
+function contextOf(input: DashboardInput): Context {
+  const today = dayIn(new Date(input.generatedAt), input.timeZone);
+  const now = Date.parse(input.generatedAt);
+  const entries = entriesOf(input, today);
+  const observations = new Map<string, string>();
+  const sources = new Set(entries.map((entry) => entry.source));
+  for (const month of input.months)
+    for (const bySource of Object.values(month.limits)) {
+      for (const [source, limits] of Object.entries(bySource)) {
+        sources.add(source);
+        for (const limit of limits) {
+          const previous = observations.get(month.env);
+          if (
+            Date.parse(limit.observedAt) <= now &&
+            (previous === undefined || Date.parse(limit.observedAt) > Date.parse(previous))
+          )
+            observations.set(month.env, limit.observedAt);
+        }
+      }
+    }
+  const byDay = new Map<string, Entry[]>();
+  for (const entry of entries) byDay.set(entry.day, [...(byDay.get(entry.day) ?? []), entry]);
   return {
-    tokens: total.tokens + totalTokens(usage),
-    events: total.events + usage.events,
-    costUsd: total.costUsd === null && usage.costUsd === null ? null : (total.costUsd ?? 0) + (usage.costUsd ?? 0),
+    today,
+    entries,
+    now,
+    observations,
+    envs: [...new Set(input.months.map((month) => month.env))].sort(),
+    sources: [...sources].sort(compareSources),
+    daily: new Map([...byDay].map(([day, rows]) => [day, summarize(rows)])),
   };
 }
 
-function freshnessOf(input: DashboardInput): readonly EnvFreshness[] {
-  const latest = new Map<string, string>();
-  for (const month of input.months) {
-    const previous = latest.get(month.env);
-    if (previous === undefined || Date.parse(month.updatedAt) > Date.parse(previous)) {
-      latest.set(month.env, month.updatedAt);
-    }
-  }
-  return [...latest]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([env, updatedAt]) => ({
-      env,
-      updatedAt,
-      stale: Date.parse(input.generatedAt) - Date.parse(updatedAt) > TWO_DAYS_MS,
-    }));
+function metric(key: keyof Summary, current: Summary, previous: Summary, series: readonly Summary[]): Metric {
+  const value = current[key],
+    old = previous[key];
+  return {
+    value,
+    previous: old,
+    deltaPercent: value === null || old === null || old === 0 ? null : ((value - old) / old) * 100,
+    series: series.map((day) => day[key]),
+  };
 }
 
-function monthBefore(today: string, offset: number): string {
-  const date = new Date(`${monthOf(today)}-01T00:00:00Z`);
-  date.setUTCMonth(date.getUTCMonth() - offset);
-  return date.toISOString().slice(0, 7);
-}
-
-function chartPeriods(
-  periods: readonly string[],
-  envs: readonly string[],
-  entries: readonly Entry[],
-): readonly ChartPeriod[] {
-  const totals = new Map<string, Map<string, number>>();
-  for (const entry of entries) {
-    const period = entry.day.slice(0, periods[0]?.length ?? 10);
-    const byEnv = totals.get(period) ?? new Map<string, number>();
-    byEnv.set(entry.env, (byEnv.get(entry.env) ?? 0) + totalTokens(entry.usage));
-    totals.set(period, byEnv);
-  }
-  return periods.map((period) => ({
-    period,
-    envs: envs.map((env) => ({ env, tokens: totals.get(period)?.get(env) ?? 0 })),
+function bucketsFor(today: string, days: RangeDays): readonly Bucket[] {
+  const start = addDays(today, 1 - days);
+  const count = days === 365 ? 52 : days;
+  // The oldest yearly bucket contains eight days so all 365 days fit in 52 buckets.
+  return Array.from({ length: count }, (_, i) => ({
+    start: days === 365 ? (i === 0 ? start : addDays(today, -(count - 1 - i) * 7 - 6)) : addDays(start, i),
+    end: days === 365 ? addDays(today, -(count - 1 - i) * 7) : addDays(start, i),
+    total: 0,
   }));
 }
 
-function usageRows(entries: readonly Entry[], today: string): readonly UsageRow[] {
-  const rows = new Map<string, Map<string, UsageRow>>();
-  const firstDay = addDays(today, -29);
+function chart(entries: readonly Entry[], today: string, days: RangeDays, group: Group): BarChart {
+  const buckets = bucketsFor(today, days);
+  const dayIndex = new Map<string, number>();
+  buckets.forEach((bucket, index) => {
+    for (let day = bucket.start; day <= bucket.end; day = addDays(day, 1)) dayIndex.set(day, index);
+  });
+  const totals = buckets.map(() => 0);
+  const series = new Map<string, number[]>();
   for (const entry of entries) {
-    const sources = rows.get(entry.env) ?? new Map<string, UsageRow>();
-    const row = sources.get(entry.source) ?? {
-      env: entry.env,
-      source: entry.source,
-      thisMonth: EMPTY,
-      last30Days: EMPTY,
+    const index = dayIndex.get(entry.day);
+    if (index === undefined) continue;
+    const values = series.get(entry[group]) ?? buckets.map(() => 0);
+    const tokens = totalTokens(entry.usage);
+    values[index] = (values[index] ?? 0) + tokens;
+    totals[index] = (totals[index] ?? 0) + tokens;
+    series.set(entry[group], values);
+  }
+  const all: Series[] = [...series].map(([name, values]) => ({
+    name,
+    values,
+    other: false,
+    tokens: values.reduce((a, b) => a + b, 0),
+  }));
+  const ordered = all.sort((a, b) =>
+    group === 'model'
+      ? b.tokens - a.tokens || a.name.localeCompare(b.name)
+      : group === 'source'
+        ? compareSources(a.name, b.name)
+        : a.name.localeCompare(b.name),
+  );
+  const visible =
+    group === 'model' && ordered.length > 6
+      ? [
+          ...ordered.slice(0, 6),
+          {
+            name: 'other',
+            other: true,
+            tokens: ordered.slice(6).reduce((sum, item) => sum + item.tokens, 0),
+            values: buckets.map((_, i) => ordered.slice(6).reduce((sum, item) => sum + (item.values[i] ?? 0), 0)),
+          },
+        ]
+      : ordered;
+  return { buckets: buckets.map((bucket, i) => ({ ...bucket, total: totals[i] ?? 0 })), series: visible };
+}
+
+function modelShare(entries: readonly Entry[]): readonly ModelShare[] {
+  const totals = new Map<string, number>();
+  for (const entry of entries) totals.set(entry.model, (totals.get(entry.model) ?? 0) + totalTokens(entry.usage));
+  const all = [...totals]
+    .map(([model, tokens]) => ({ model, tokens, other: false }))
+    .filter((item) => item.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens || a.model.localeCompare(b.model));
+  const total = all.reduce((sum, item) => sum + item.tokens, 0);
+  const visible =
+    all.length > 8
+      ? [
+          ...all.slice(0, 8),
+          { model: 'other', other: true, tokens: all.slice(8).reduce((sum, item) => sum + item.tokens, 0) },
+        ]
+      : all;
+  return visible.map((item) => ({ ...item, percent: (item.tokens / total) * 100 }));
+}
+
+function locations(ctx: Context, entries: readonly Entry[]): readonly WorkLocation[] {
+  return ctx.envs.map((env) => {
+    const rows = entries.filter((entry) => entry.env === env);
+    const last =
+      ctx.entries
+        .filter((entry) => entry.env === env && active(entry))
+        .map((entry) => entry.day)
+        .sort()
+        .at(-1) ?? null;
+    const observedAt = ctx.observations.get(env) ?? null;
+    return {
+      env,
+      tokens: rows.reduce((sum, entry) => sum + totalTokens(entry.usage), 0),
+      sources: ctx.sources.map((source) => ({
+        source,
+        tokens: rows
+          .filter((entry) => entry.source === source)
+          .reduce((sum, entry) => sum + totalTokens(entry.usage), 0),
+      })),
+      lastUsedDay: last,
+      observedAt,
+      stale: observedAt === null || ctx.now - Date.parse(observedAt) > ACCOUNT_STALE_MS,
     };
-    sources.set(entry.source, {
-      ...row,
-      thisMonth: monthOf(entry.day) === monthOf(today) ? sumUsage(row.thisMonth, entry.usage) : row.thisMonth,
-      last30Days: entry.day >= firstDay ? sumUsage(row.last30Days, entry.usage) : row.last30Days,
-    });
-    rows.set(entry.env, sources);
-  }
-  return [...rows.values()]
-    .flatMap((sources) => [...sources.values()])
-    .sort((a, b) => a.env.localeCompare(b.env) || a.source.localeCompare(b.source));
+  });
 }
 
-function topModels(entries: readonly Entry[], limit: number): DashboardView['topModels'] {
-  const models = new Map<string, number>();
-  for (const entry of entries) {
-    models.set(entry.model, (models.get(entry.model) ?? 0) + totalTokens(entry.usage));
-  }
-  return [...models]
-    .map(([model, tokens]) => ({ model, tokens }))
-    .sort((a, b) => b.tokens - a.tokens || a.model.localeCompare(b.model))
-    .slice(0, limit);
-}
-
-/** Aggregates ledger data without mutating input or consulting the clock. */
-export function buildDashboardView(input: DashboardInput): DashboardView {
-  const today = dayIn(new Date(input.generatedAt), input.timeZone);
-  const entries = entriesOf(input).filter((entry) => entry.day <= today);
-  const current = entries.filter((entry) => monthOf(entry.day) === monthOf(today));
-  const freshness = freshnessOf(input);
-  const envs = freshness.map(({ env }) => env);
+function rangeView(ctx: Context, days: RangeDays): RangeView {
+  const start = addDays(ctx.today, 1 - days),
+    previousStart = addDays(start, -days);
+  const current = ctx.entries.filter((entry) => entry.day >= start);
+  const previous = ctx.entries.filter((entry) => entry.day >= previousStart && entry.day < start);
+  const currentSummary = summarize(current),
+    previousSummary = summarize(previous);
+  const series = Array.from(
+    { length: Math.min(days, 30) },
+    (_, i) => ctx.daily.get(addDays(ctx.today, i + 1 - Math.min(days, 30))) ?? summarize([]),
+  );
   return {
-    today,
-    daily: chartPeriods(
-      Array.from({ length: 90 }, (_, i) => addDays(today, i - 89)),
-      envs,
-      entries,
-    ),
-    monthly: chartPeriods(
-      Array.from({ length: 12 }, (_, i) => monthBefore(today, 11 - i)),
-      envs,
-      entries,
-    ),
-    rows: usageRows(entries, today),
-    freshness,
-    topModels: topModels(current, 10),
-    claudeCostUsd: current
-      .filter((entry) => entry.source === 'claude')
-      .reduce((total, entry) => sumUsage(total, entry.usage), EMPTY).costUsd,
+    days,
+    start,
+    end: ctx.today,
+    totalEnvs: ctx.envs.length,
+    kpis: {
+      tokens: metric('tokens', currentSummary, previousSummary, series),
+      costUsd: metric('costUsd', currentSummary, previousSummary, series),
+      activeEnvs: metric('activeEnvs', currentSummary, previousSummary, series),
+      cacheRatio: metric('cacheRatio', currentSummary, previousSummary, series),
+    },
+    charts: {
+      env: chart(current, ctx.today, days, 'env'),
+      source: chart(current, ctx.today, days, 'source'),
+      model: chart(current, ctx.today, days, 'model'),
+    },
+    locations: locations(ctx, current),
+    sources: ctx.sources,
+    modelShare: modelShare(current),
+  };
+}
+
+function calendar(ctx: Context): CalendarView {
+  const weekday = new Date(`${ctx.today}T00:00:00Z`).getUTCDay();
+  const start = addDays(ctx.today, -(52 * 7 + weekday));
+  const days = Array.from({ length: 52 * 7 + weekday + 1 }, (_, i) => {
+    const day = addDays(start, i);
+    return { day, tokens: ctx.daily.get(day)?.tokens ?? 0 };
+  });
+  const positive = days
+    .map((day) => day.tokens)
+    .filter((value) => value > 0)
+    .sort((a, b) => a - b);
+  const cuts = [0.25, 0.5, 0.75].map((q) => positive[Math.floor(q * (positive.length - 1))] ?? 0);
+  let run = 0,
+    longestStreak = 0;
+  for (const day of days) {
+    run = day.tokens > 0 ? run + 1 : 0;
+    longestStreak = Math.max(run, longestStreak);
+  }
+  return {
+    start,
+    days: days.map((day) => ({
+      ...day,
+      level: day.tokens === 0 ? 0 : 1 + cuts.filter((cut) => day.tokens > cut).length,
+    })),
+    daysUsed: positive.length,
+    currentStreak: run,
+    longestStreak,
+  };
+}
+
+/** Computes all range selections and the calendar without consulting or mutating external state. */
+export function buildDashboardView(input: DashboardInput): DashboardView {
+  const ctx = contextOf(input);
+  return {
+    today: ctx.today,
+    ranges: { 7: rangeView(ctx, 7), 30: rangeView(ctx, 30), 90: rangeView(ctx, 90), 365: rangeView(ctx, 365) },
+    calendar: calendar(ctx),
   };
 }

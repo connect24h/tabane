@@ -1,6 +1,6 @@
 import type { Config } from '../config/schema.ts';
 import { evaluateBudget, monthlySpend } from '../core/goals/budgets.ts';
-import { evaluateWindow, latestObservations } from '../core/goals/windows.ts';
+import { accountWindows } from '../core/goals/accounts.ts';
 import type { LedgerMonth } from '../core/ledger/schema.ts';
 import { errorMessage } from '../core/errors.ts';
 import { dayIn, monthOf } from '../core/time.ts';
@@ -73,9 +73,10 @@ export async function loadDashboardInput(
   return {
     generatedAt: now.toISOString(),
     timeZone: config.timeZone,
+    lang: config.dashboard.lang,
     warnPercent,
     months,
-    windows: latestObservations(months).map((observation) => evaluateWindow(observation, now, warnPercent)),
+    windows: accountWindows(months, now, warnPercent),
     budgets: Object.entries(monthlyBudgetUsd).map(([source, budget]) =>
       evaluateBudget(source, spend.get(source) ?? 0, budget, now, config.timeZone, warnPercent),
     ),

@@ -79,6 +79,22 @@ tabane serve                 # prints http://127.0.0.1:7420/?token=... (open tha
 tabane build -o report.html  # one self-contained HTML file
 ```
 
+The dashboard starts with 30 days grouped by work location. Choose 7, 30, 90 days or one year,
+and group the stacked bars by location, CLI or model. It also shows account limits, monthly budgets,
+usage comparisons, weekly limit history, model share and a one-year activity calendar. Light/dark
+mode follows the system until you switch it manually; selections are not saved.
+
+| Dashboard config field   | Default | Description                                                                    |
+| ------------------------ | ------- | ------------------------------------------------------------------------------ |
+| `dashboard.lang`         | `"en"`  | Interface language: `"en"` or `"ja"`. Dates still use the ledger's `timeZone`. |
+| `dashboard.identityFile` | unset   | Private dashboard key used to decrypt every location's months.                 |
+
+For example, add `"dashboard": { "lang": "ja", "identityFile": "~/.config/tabane/dashboard.key" }`
+to the dashboard machine's config. Limits are grouped by CLI, window and reset times within five
+minutes; this infers shared accounts without storing account identifiers. Readings older than six
+hours are marked stale. The initial view, limits, budgets, weekly history and calendar also work
+without JavaScript. The page loads no network resources.
+
 ## Run it every day
 
 **Linux (systemd user units)** — `~/.config/systemd/user/tabane-collect.service`:

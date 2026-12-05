@@ -36,6 +36,10 @@ function messageOf(fn: () => unknown): string {
 }
 
 describe('parseConfig', () => {
+  it('accepts dashboard languages and refuses unsupported language codes', () => {
+    expect(parseConfig({ ...minimal, dashboard: { lang: 'ja' } }, deps).dashboard.lang).toBe('ja');
+    expect(() => parseConfig({ ...minimal, dashboard: { lang: 'fr' } }, deps)).toThrow();
+  });
   it('fills defaults and expands paths', () => {
     const config = parseConfig(minimal, deps);
     expect(config.timeZone).toBe('Europe/Berlin');
@@ -52,7 +56,7 @@ describe('parseConfig', () => {
     expect(config.plugins).toEqual([]);
     expect(config.goals).toEqual({ warnPercent: 90, monthlyBudgetUsd: {} });
     expect(config.notify).toEqual({ desktop: false });
-    expect(config.dashboard).toEqual({});
+    expect(config.dashboard).toEqual({ lang: 'en' });
   });
 
   it('falls back to UTC when the injected local zone is invalid', () => {

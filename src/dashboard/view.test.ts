@@ -1,136 +1,153 @@
 import { describe, expect, it } from 'vitest';
-import { dashboardInput, ledger, usage } from './test-fixtures.ts';
 import { buildDashboardView } from './view.ts';
+import { dashboardInput, ledger, usage } from './test-fixtures.ts';
 
-describe('buildDashboardView', () => {
-  it('shows only the ten highest-token models by default', () => {
-    const models = Object.fromEntries(
-      Array.from({ length: 12 }, (_, i) => [`model-${i}`, { ...usage, input: i * 1000 }]),
-    );
-    const view = buildDashboardView(
-      dashboardInput({ months: [ledger({ days: { '2026-12-03': { claude: models } } })] }),
-    );
-    expect(view.topModels).toHaveLength(10);
-    expect(view.topModels[0]?.model).toBe('model-11');
-    expect(view.topModels.at(-1)?.model).toBe('model-2');
+function oneDay(day: string, env = 'laptop', extra = {}) {
+  return ledger({ env, month: day.slice(0, 7), days: { [day]: { claude: { model: { ...usage, ...extra } } } } });
+}
+
+describe('dashboard range view', () => {
+  it('creates all ranges, zero-filled bars and null costs/cache ratios for no data', () => {
+    const view = buildDashboardView(dashboardInput());
+    for (const days of [7, 30, 90, 365] as const) {
+      const range = view.ranges[days];
+      expect(range.kpis.tokens.value).toBe(0);
+      expect(range.kpis.costUsd.value).toBeNull();
+      expect(range.kpis.cacheRatio.value).toBeNull();
+      expect(range.kpis.tokens.deltaPercent).toBeNull();
+      expect(range.charts.env.buckets).toHaveLength(days === 365 ? 52 : days);
+      expect(range.locations).toEqual([]);
+      expect(range.modelShare).toEqual([]);
+    }
+    expect(view.calendar.daysUsed).toBe(0);
+    expect(view.calendar.currentStreak).toBe(0);
+    expect(view.calendar.longestStreak).toBe(0);
   });
 
-  it('uses local today, includes all token categories and zero-fills 90 days per env', () => {
+  it('uses local today and ignores future days across a year boundary without mutating input', () => {
     const input = dashboardInput({
       generatedAt: '2027-01-01T01:00:00Z',
       timeZone: 'America/Los_Angeles',
-      months: [
-        ledger({
-          month: '2026-10',
-          days: { '2026-10-02': { claude: { old: usage } }, '2026-10-03': { claude: { first: usage } } },
-        }),
-        ledger({ days: { '2026-12-31': { claude: { one: usage }, codex: { two: usage } } } }),
-        ledger({ env: 'desktop', days: { '2026-12-31': { claude: { one: usage } } } }),
-        ledger({ month: '2027-01', days: { '2027-01-01': { claude: { future: usage } } } }),
-      ],
+      months: [oneDay('2026-12-31'), oneDay('2027-01-01'), oneDay('2026-12-01')],
     });
     const before = JSON.stringify(input);
     const view = buildDashboardView(input);
     expect(view.today).toBe('2026-12-31');
-    expect(view.daily).toHaveLength(90);
-    expect(view.daily[0]).toEqual({
-      period: '2026-10-03',
-      envs: [
-        { env: 'desktop', tokens: 0 },
-        { env: 'laptop', tokens: 100 },
-      ],
-    });
-    expect(view.daily.at(-1)).toEqual({
-      period: '2026-12-31',
-      envs: [
-        { env: 'desktop', tokens: 100 },
-        { env: 'laptop', tokens: 200 },
-      ],
-    });
+    expect(view.ranges[30].start).toBe('2026-12-02');
+    expect(view.ranges[30].kpis.tokens.value).toBe(100);
+    expect(view.ranges[30].kpis.tokens.previous).toBe(100);
+    expect(view.ranges[30].kpis.tokens.deltaPercent).toBe(0);
+    expect(view.ranges[30].charts.source.buckets.at(-1)?.total).toBe(100);
+    expect(view.calendar.days.at(-1)?.day).toBe('2026-12-31');
     expect(JSON.stringify(input)).toBe(before);
   });
 
-  it('rolls up 12 months across a year boundary and ignores future days', () => {
-    const view = buildDashboardView(
-      dashboardInput({
-        generatedAt: '2027-01-02T00:00:00Z',
-        months: [
-          ledger({ month: '2026-01', days: { '2026-01-31': { claude: { old: usage } } } }),
-          ledger({ month: '2026-02', days: { '2026-02-01': { claude: { first: usage } } } }),
-          ledger({
-            month: '2027-01',
-            days: { '2027-01-01': { claude: { current: usage } }, '2027-01-03': { claude: { future: usage } } },
-          }),
-        ],
-      }),
-    );
-    expect(view.monthly).toHaveLength(12);
-    expect(view.monthly[0]).toEqual({ period: '2026-02', envs: [{ env: 'laptop', tokens: 100 }] });
-    expect(view.monthly.at(-1)).toEqual({ period: '2027-01', envs: [{ env: 'laptop', tokens: 100 }] });
+  it('computes all four KPIs with previous periods, active env totals and daily series', () => {
+    const input = dashboardInput({
+      months: [
+        oneDay('2026-12-03'),
+        oneDay('2026-11-26', 'desktop', { input: 20, cachedInput: 0, cacheWrite: 0, output: 30, costUsd: 3 }),
+        ledger({ env: 'unused' }),
+      ],
+    });
+    const range = buildDashboardView(input).ranges[7];
+    expect(range.kpis.tokens).toMatchObject({ value: 100, previous: 50, deltaPercent: 100 });
+    expect(range.kpis.costUsd).toMatchObject({ value: 1.5, previous: 3, deltaPercent: -50 });
+    expect(range.kpis.activeEnvs).toMatchObject({ value: 1, previous: 1 });
+    expect(range.totalEnvs).toBe(3);
+    expect(range.kpis.cacheRatio.value).toBeCloseTo(2 / 3);
+    expect(range.kpis.cacheRatio.deltaPercent).toBeNull();
+    expect(range.kpis.tokens.series).toEqual([0, 0, 0, 0, 0, 0, 100]);
+    expect(buildDashboardView(input).ranges[365].kpis.tokens.series).toHaveLength(30);
   });
 
-  it('sums this month and the inclusive last 30 days independently, preserving unknown costs', () => {
+  it('keeps unknown costs null, counts known zero costs and handles zero input cache ratios', () => {
+    const unknown = buildDashboardView(
+      dashboardInput({ months: [oneDay('2026-12-03', 'laptop', { input: 0, cachedInput: 0, costUsd: null })] }),
+    ).ranges[30];
+    expect(unknown.kpis.cacheRatio.value).toBeNull();
+    expect(unknown.kpis.costUsd.value).toBeNull();
+    const known = buildDashboardView(dashboardInput({ months: [oneDay('2026-12-03', 'laptop', { costUsd: 0 })] }))
+      .ranges[30];
+    expect(known.kpis.costUsd.value).toBe(0);
+  });
+
+  it('builds a work-location matrix and uses limit observation freshness instead of ledger write time', () => {
+    const month = oneDay('2026-12-03');
     const view = buildDashboardView(
       dashboardInput({
         months: [
-          ledger({
-            month: '2026-11',
-            days: {
-              '2026-11-03': { claude: { excluded: usage } },
-              '2026-11-04': { claude: { included: usage } },
-            },
-          }),
-          ledger({
-            days: {
+          {
+            ...month,
+            limits: {
               '2026-12-03': {
-                claude: { shared: usage, unknown: { ...usage, costUsd: null } },
-                codex: { shared: { ...usage, costUsd: null } },
+                claude: [{ name: '7d', usedPercent: 10, resetsAt: null, observedAt: '2026-12-03T05:59:59Z' }],
               },
             },
-          }),
-          ledger({ env: 'desktop', days: { '2026-12-01': { claude: { shared: usage } } } }),
+          },
+          oneDay('2026-11-01', 'old'),
+          ledger({ env: 'empty' }),
         ],
       }),
     );
-    expect(view.rows.find((row) => row.env === 'laptop' && row.source === 'claude')).toEqual({
-      env: 'laptop',
-      source: 'claude',
-      thisMonth: { tokens: 200, events: 4, costUsd: 1.5 },
-      last30Days: { tokens: 300, events: 6, costUsd: 3 },
+    expect(view.ranges[7].locations.find((row) => row.env === 'laptop')).toMatchObject({
+      tokens: 100,
+      lastUsedDay: '2026-12-03',
+      observedAt: '2026-12-03T05:59:59Z',
+      stale: true,
+      sources: [{ source: 'claude', tokens: 100 }],
     });
-    expect(view.rows.find((row) => row.source === 'codex')?.thisMonth.costUsd).toBeNull();
-    expect(view.claudeCostUsd).toBe(3);
-    expect(view.topModels).toEqual([
-      { model: 'shared', tokens: 300 },
-      { model: 'unknown', tokens: 100 },
-    ]);
+    expect(view.ranges[7].locations.find((row) => row.env === 'old')).toMatchObject({
+      tokens: 0,
+      lastUsedDay: '2026-11-01',
+    });
+    expect(view.ranges[7].locations.find((row) => row.env === 'empty')).toMatchObject({
+      lastUsedDay: null,
+      observedAt: null,
+      stale: true,
+    });
   });
 
-  it('uses each env latest instant and marks stale only after more than two days', () => {
-    const view = buildDashboardView(
-      dashboardInput({
-        months: [
-          ledger({ month: '2026-11', updatedAt: '2026-12-02T22:00:00+09:00' }),
-          ledger({ updatedAt: '2026-12-02T12:00:00Z' }),
-          ledger({ env: 'boundary', updatedAt: '2026-12-01T12:00:00Z' }),
-          ledger({ env: 'stale', updatedAt: '2026-12-01T11:59:59Z' }),
-        ],
-      }),
+  it('keeps every day of a 365-day range in 52 weekly buckets and separates all grouping axes', () => {
+    const input = dashboardInput({ months: [oneDay('2025-12-04'), oneDay('2026-12-03', 'desktop')] });
+    const range = buildDashboardView(input).ranges[365];
+    expect(range.charts.env.buckets).toHaveLength(52);
+    for (const group of ['env', 'source', 'model'] as const) {
+      expect(range.charts[group].buckets.reduce((sum, bucket) => sum + bucket.total, 0)).toBe(200);
+      expect(range.charts[group].series.reduce((sum, series) => sum + series.tokens, 0)).toBe(200);
+    }
+    expect(range.charts.env.series.map((series) => series.name)).toEqual(['desktop', 'laptop']);
+    expect(range.charts.source.series[0]?.name).toBe('claude');
+  });
+
+  it('uses top six models for bars and top eight for share, with a distinct other bucket', () => {
+    const models = Object.fromEntries(
+      Array.from({ length: 10 }, (_, i) => [i === 0 ? 'other' : `model-${i}`, { ...usage, input: i * 1000 }]),
     );
-    expect(view.freshness).toEqual([
-      { env: 'boundary', updatedAt: '2026-12-01T12:00:00Z', stale: false },
-      { env: 'laptop', updatedAt: '2026-12-02T22:00:00+09:00', stale: false },
-      { env: 'stale', updatedAt: '2026-12-01T11:59:59Z', stale: true },
-    ]);
+    const range = buildDashboardView(
+      dashboardInput({ months: [ledger({ days: { '2026-12-03': { claude: models } } })] }),
+    ).ranges[30];
+    expect(range.charts.model.series).toHaveLength(7);
+    expect(range.charts.model.series.at(-1)?.other).toBe(true);
+    expect(range.modelShare).toHaveLength(9);
+    expect(range.modelShare.at(-1)?.other).toBe(true);
+    expect(range.modelShare.reduce((sum, model) => sum + model.percent, 0)).toBeCloseTo(100);
   });
 
-  it('returns empty totals and continuous empty chart periods without data', () => {
-    const view = buildDashboardView(dashboardInput());
-    expect(view.rows).toEqual([]);
-    expect(view.freshness).toEqual([]);
-    expect(view.topModels).toEqual([]);
-    expect(view.claudeCostUsd).toBeNull();
-    expect(view.daily).toHaveLength(90);
-    expect(view.monthly).toHaveLength(12);
+  it('calculates calendar quartiles and streaks within the visible 53 weeks', () => {
+    const months = [
+      oneDay('2026-12-01'),
+      oneDay('2026-12-02'),
+      oneDay('2026-12-03'),
+      oneDay('2026-11-01', 'laptop', { input: 500 }),
+      oneDay('2025-01-01'),
+    ];
+    const calendar = buildDashboardView(dashboardInput({ months })).calendar;
+    expect(calendar.daysUsed).toBe(4);
+    expect(calendar.currentStreak).toBe(3);
+    expect(calendar.longestStreak).toBe(3);
+    expect(calendar.days.filter((day) => day.level > 0)).toHaveLength(4);
+    expect(calendar.days.find((day) => day.day === '2026-11-01')?.level).toBe(4);
+    expect(new Date(`${calendar.start}T00:00:00Z`).getUTCDay()).toBe(0);
   });
 });

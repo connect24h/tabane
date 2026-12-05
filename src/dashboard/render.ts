@@ -1,118 +1,275 @@
+import type { AccountWindow } from '../core/goals/accounts.ts';
 import type { BudgetStatus } from '../core/goals/budgets.ts';
-import type { WindowStatus } from '../core/goals/windows.ts';
-import { renderChart } from './charts.ts';
-import { escapeHtml, formatDate, formatNumber, formatUsd } from './format.ts';
+import { calendarChart, historyChart } from './charts.ts';
+import { CLIENT_SCRIPT } from './client.ts';
+import { compareSources, seriesColor } from './colors.ts';
+import { formatNumber, formatUsd } from './format.ts';
+import { ageLabel, dateLabel, label, messages, resetLabel, sourceLabel, windowLabel } from './i18n.ts';
 import type { DashboardInput } from './input.ts';
-import { CONTENT_SECURITY_POLICY } from './policy.ts';
+import { h, renderNode, serializeData } from './nodes.ts';
+import type { ViewNode } from './nodes.ts';
+import { META_CONTENT_SECURITY_POLICY } from './policy.ts';
+import { prepareDashboard } from './presentation.ts';
 import { DASHBOARD_STYLES } from './styles.ts';
-import { TOGGLE_SCRIPT } from './toggle.ts';
 import { buildDashboardView } from './view.ts';
-import type { DashboardView, UsageTotals } from './view.ts';
+import { RANGE_DAYS } from './types.ts';
 
-/** Display text for each status; colour alone never carries the meaning. */
-const LEVEL_LABELS: Readonly<Record<'ok' | 'warning' | 'reset' | 'stale', string>> = {
-  ok: 'OK',
-  warning: 'Warning',
-  reset: 'Reset',
-  stale: 'Stale',
-};
+const clamp = (value: number): number => Math.min(100, Math.max(0, value));
 
-function percent(value: number | null): string {
-  return value === null ? 'Unknown' : `${formatNumber(value)}%`;
+function header(input: DashboardInput): ViewNode {
+  const t = messages(input.lang);
+  const ranges = RANGE_DAYS.map((days) =>
+    h('button', { type: 'button', 'data-range': days, 'aria-pressed': String(days === 30) }, t[`range${days}`]),
+  );
+  const groups = (['env', 'source', 'model'] as const).map((group) =>
+    h('button', { type: 'button', 'data-group': group, 'aria-pressed': String(group === 'env') }, t[group]),
+  );
+  const themeIcon = h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, 'aria-hidden': 'true' }, [
+    h('circle', { cx: 8, cy: 8, r: 6.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5 }),
+    h('path', { d: 'M8 1.5a6.5 6.5 0 0 1 0 13z', fill: 'currentColor' }),
+  ]);
+  return h('header', {}, [
+    h('div', { class: 'bar-in' }, [
+      h('div', { class: 'brand' }, [
+        h('h1', {}, 'tabane'),
+        h(
+          'span',
+          {},
+          label(t.generated, { at: dateLabel(input.generatedAt, input.timeZone, input.lang), zone: input.timeZone }),
+        ),
+      ]),
+      h('div', { class: 'seg', role: 'group', 'aria-label': t.range }, ranges),
+      h('div', { class: 'seg', role: 'group', 'aria-label': t.group }, groups),
+      h('button', { type: 'button', class: 'icon-btn', id: 'theme', 'aria-label': t.theme }, [themeIcon]),
+    ]),
+  ]);
 }
 
-function windowCard(window: WindowStatus, timeZone: string): string {
-  const unused =
-    window.unusedPercent !== null && window.unusedPercent > 0
-      ? `<p>on pace to leave ${percent(window.unusedPercent)} unused</p>`
-      : '';
-  return `<article class="card ${window.level}"><h3>${escapeHtml(window.source)} · ${escapeHtml(window.window)}</h3>
-    <p class="metric">${percent(window.usedPercent)} used</p><p class="status">${LEVEL_LABELS[window.level]}</p>
-    <p>Projected at reset: ${percent(window.projectedPercent)}</p>${unused}
-    <dl><dt>Reset time</dt><dd>${escapeHtml(formatDate(window.resetsAt, timeZone))}</dd>
-    <dt>Observed time</dt><dd>${escapeHtml(formatDate(window.observedAt, timeZone))}</dd></dl></article>`;
+function limitCard(account: AccountWindow, input: DashboardInput): ViewNode {
+  const t = messages(input.lang),
+    known = account.usedPercent !== null;
+  const severity =
+    account.usedPercent === null
+      ? ''
+      : account.usedPercent >= input.warnPercent
+        ? 'crit'
+        : account.usedPercent >= 70
+          ? 'warn'
+          : '';
+  const state =
+    account.level === 'reset'
+      ? t.reset
+      : account.stale
+        ? t.stale
+        : severity === 'crit'
+          ? t.critical
+          : severity === 'warn'
+            ? t.warning
+            : t.ok;
+  const accountName =
+    account.accounts > 1 ? ` · ${label(t.account, { n: account.account, total: account.accounts })}` : '';
+  const title = `${sourceLabel(account.source, input.lang)} · ${windowLabel(account.window, input.lang)}${accountName}`;
+  const track = known
+    ? [
+        h('div', { class: `fill ${severity}`, style: `width:${clamp(account.usedPercent)}%` }),
+        ...(account.elapsed === null
+          ? []
+          : [h('div', { class: 'pace', style: `left:calc(${clamp(account.elapsed * 100)}% - 1px)` })]),
+      ]
+    : [];
+  const projected =
+    account.projectedPercent === null
+      ? ''
+      : account.projectedPercent > 100
+        ? t.ahead
+        : label(t.projected, { n: Math.round(account.projectedPercent) });
+  const meta = known
+    ? `${resetLabel(account.resetsAt, input.generatedAt, input.lang)} (${dateLabel(account.resetsAt, input.timeZone, input.lang)})`
+    : t.notReported;
+  const envs = account.envs.map((env) =>
+    h('span', {}, [
+      h('i', {
+        class: 'env-dot',
+        style: `background:${seriesColor(
+          env,
+          input.months.map((month) => month.env),
+        )}`,
+        'aria-hidden': 'true',
+      }),
+      h('span', {}, env),
+    ]),
+  );
+  return h('article', { class: 'card lim-card' }, [
+    h('div', { class: `lim ${known ? '' : 'unknown'}` }, [
+      h('div', { class: 'lim-label' }, [
+        h('i', {
+          class: 'cli-chip',
+          style: `background:${seriesColor(
+            account.source,
+            input.windows.map((item) => item.source),
+            true,
+          )}`,
+          'aria-hidden': 'true',
+        }),
+        h('span', {}, title),
+      ]),
+      h(
+        'div',
+        { class: 'lim-pct num' },
+        known
+          ? [
+              h('span', {}, formatNumber(account.usedPercent)),
+              h('small', {}, '%'),
+              h('span', { class: account.level === 'reset' ? 'badge' : 'sr-only' }, state),
+            ]
+          : t.unknown,
+      ),
+      h('div', { class: 'track', title: t.elapsed }, track),
+      h('div', { class: 'lim-meta' }, [
+        h('span', {}, meta),
+        h(
+          'span',
+          { class: account.projectedPercent !== null && account.projectedPercent > 100 ? 'ahead' : '' },
+          projected,
+        ),
+      ]),
+      ...(account.unusedPercent !== null && account.unusedPercent > 0
+        ? [h('div', { class: 'lim-meta' }, label(t.unused, { n: Math.round(account.unusedPercent) }))]
+        : []),
+    ]),
+    h('div', { class: 'lim-src' }, [
+      ...(account.stale ? [h('span', { class: 'badge stale' }, t.stale)] : []),
+      h(
+        'span',
+        {},
+        label(t.observed, {
+          env: account.observingEnv,
+          ago: ageLabel(account.observedAt, input.generatedAt, input.lang),
+        }),
+      ),
+      h('span', {}, t.sharedLocations),
+      h('span', { class: 'envs' }, envs),
+    ]),
+  ]);
 }
 
-function budgetCard(budget: BudgetStatus): string {
-  return `<article class="card ${budget.level}"><h3>${escapeHtml(budget.source)} · Monthly budget</h3>
-    <p class="metric">${percent(budget.usedPercent)} used</p><p class="status">${LEVEL_LABELS[budget.level]}</p>
-    <p>${formatUsd(budget.spentUsd)} of ${formatUsd(budget.budgetUsd)}</p>
-    <p>Projected at month end: ${percent(budget.projectedPercent)}</p></article>`;
+function budgetCard(budget: BudgetStatus, input: DashboardInput): ViewNode {
+  const t = messages(input.lang);
+  const severity = budget.usedPercent >= input.warnPercent ? 'crit' : budget.usedPercent >= 70 ? 'warn' : '';
+  const projected =
+    budget.projectedPercent === null ? t.unknown : label(t.projected, { n: Math.round(budget.projectedPercent) });
+  return h('article', { class: 'card lim-card' }, [
+    h('div', { class: 'lim' }, [
+      h('div', { class: 'lim-label' }, `${sourceLabel(budget.source, input.lang)} · ${t.budgets}`),
+      h('div', { class: 'lim-pct num' }, `${formatNumber(budget.usedPercent)}%`),
+      h('div', { class: 'track' }, [
+        h('div', { class: `fill ${severity}`, style: `width:${clamp(budget.usedPercent)}%` }),
+        h('div', { class: 'pace', style: `left:calc(${clamp(budget.elapsed * 100)}% - 1px)` }),
+      ]),
+      h('div', { class: 'lim-meta' }, [
+        h('span', {}, `${formatUsd(budget.spentUsd)} / ${formatUsd(budget.budgetUsd)}`),
+        h('span', {}, projected),
+      ]),
+    ]),
+  ]);
 }
 
-function totalsCells(totals: UsageTotals): string {
-  return `<td>${formatNumber(totals.tokens)}</td><td>${formatNumber(totals.events)}</td><td>${formatUsd(totals.costUsd)}</td>`;
-}
-
-function usageTable(view: DashboardView): string {
-  const rows = view.rows
-    .map(
-      (row) => `<tr><th scope="row">${escapeHtml(row.env)}</th><td>${escapeHtml(row.source)}</td>
-    ${totalsCells(row.thisMonth)}${totalsCells(row.last30Days)}</tr>`,
-    )
-    .join('');
-  return `<section aria-labelledby="usage-heading"><h2 id="usage-heading">Usage by environment and source</h2>
-    <div class="panel table-scroll" role="region" aria-label="Usage table" tabindex="0"><table class="usage-table">
-    <caption>Known costs only; unpriced records are excluded. Periods include today.</caption>
-    <thead><tr><th scope="col" rowspan="2">Environment</th><th scope="col" rowspan="2">Source</th>
-    <th scope="colgroup" colspan="3">This month</th><th scope="colgroup" colspan="3">Last 30 days</th></tr>
-    <tr><th scope="col">Tokens</th><th scope="col">Events</th><th scope="col">Cost (USD)</th>
-    <th scope="col">Tokens</th><th scope="col">Events</th><th scope="col">Cost (USD)</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="8">No usage data</td></tr>'}</tbody></table></div></section>`;
-}
-
-function freshnessList(view: DashboardView, timeZone: string): string {
-  const items = view.freshness
-    .map(
-      (env) => `<li class="${env.stale ? 'stale' : ''}"><strong>${escapeHtml(env.env)}</strong>
-    — Last updated ${escapeHtml(formatDate(env.updatedAt, timeZone))} · ${env.stale ? 'stale (over 2 days)' : 'fresh'}</li>`,
-    )
-    .join('');
-  return `<section aria-labelledby="freshness-heading"><h2 id="freshness-heading">Environment freshness</h2>
-    <ul class="freshness">${items || '<li>No environments yet</li>'}</ul></section>`;
-}
-
-function modelsTable(view: DashboardView): string {
-  const rows = view.topModels
-    .map(({ model, tokens }) => `<tr><th scope="row">${escapeHtml(model)}</th><td>${formatNumber(tokens)}</td></tr>`)
-    .join('');
-  return `<section aria-labelledby="models-heading"><h2 id="models-heading">Top models this month</h2>
-    <div class="panel table-scroll" role="region" aria-label="Model usage table" tabindex="0"><table>
-    <thead><tr><th scope="col">Model</th><th scope="col">Tokens</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="2">No model usage this month</td></tr>'}</tbody></table></div></section>`;
-}
-
-function chartSection(view: DashboardView): string {
-  return `<section aria-labelledby="chart-heading"><h2 id="chart-heading">Token history</h2><div class="panel">
-    <div class="toggle" role="group" aria-label="Chart period">
-    <button type="button" data-chart="daily" aria-pressed="true" aria-controls="daily-chart">90 days</button>
-    <button type="button" data-chart="monthly" aria-pressed="false" aria-controls="monthly-chart">12 months</button></div>
-    <p class="muted">All token categories combined. Each coloured segment is labelled with its environment and token count.</p>
-    <div id="daily-chart">${renderChart(view.daily, 'Daily tokens by environment, last 90 days')}</div>
-    <div id="monthly-chart" hidden>${renderChart(view.monthly, 'Monthly tokens by environment, last 12 months')}</div>
-    </div></section>`;
-}
-
-/** Renders one offline HTML document; ledger strings never enter executable script or CSS. */
+/** Renders a self-contained, bilingual dashboard with a static default view and safe selection data. */
 export function renderDashboard(input: DashboardInput): string {
-  const view = buildDashboardView(input);
-  const warning =
-    input.windows.some((window) => window.level === 'warning') ||
-    input.budgets.some((budget) => budget.level === 'warning');
-  const cards = [
-    ...input.windows.map((window) => windowCard(window, input.timeZone)),
-    ...input.budgets.map(budgetCard),
-  ].join('');
-  const problems = input.problems.map((problem) => `<li>${escapeHtml(problem)}</li>`).join('');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="Content-Security-Policy" content="${CONTENT_SECURITY_POLICY}"><title>tabane · AI usage dashboard</title>
-    <style>${DASHBOARD_STYLES}</style></head><body><main>
-    <header><p class="muted">tabane / AI usage</p><h1>Your usage, together.</h1><p class="muted">Generated ${escapeHtml(formatDate(input.generatedAt, input.timeZone))} · ${escapeHtml(input.timeZone)}</p></header>
-    ${warning ? `<div class="banner" role="alert">Usage warning: a window or budget has reached the ${percent(input.warnPercent)} warning threshold.</div>` : ''}
-    <section aria-labelledby="goals-heading"><h2 id="goals-heading">Goals and limits</h2><div class="cards">${cards || '<p class="muted">No goal observations or budgets available.</p>'}
-    <article class="card"><h3>Claude API-equivalent cost this month</h3><p class="metric">${formatUsd(view.claudeCostUsd)}</p><p class="muted">Known API-price estimates; actual subscription charges may differ.</p></article></div></section>
-    ${chartSection(view)}${usageTable(view)}${modelsTable(view)}${freshnessList(view, input.timeZone)}
-    <section aria-labelledby="problems-heading"><h2 id="problems-heading">Problems</h2>${problems ? `<ul class="problems">${problems}</ul>` : '<p class="muted">No problems reported.</p>'}</section>
-    <footer>All dates use ${escapeHtml(input.timeZone)}. This page loads nothing from the network.</footer>
-    </main><script>${TOGGLE_SCRIPT}</script></body></html>`;
+  const t = messages(input.lang),
+    view = buildDashboardView(input),
+    data = prepareDashboard(input, view),
+    selected = data.ranges[30];
+  const limits = [
+    ...input.windows.map((account) => limitCard(account, input)),
+    ...input.budgets.map((budget) => budgetCard(budget, input)),
+  ];
+  const sections = [
+    h('section', {}, [
+      h('div', { class: 'chart-head' }, [h('h2', {}, t.accountsTitle), h('span', { class: 'note' }, t.accountsNote)]),
+      h('div', { class: 'grid', id: 'limits' }, limits.length > 0 ? limits : [h('p', { class: 'note' }, t.noData)]),
+    ]),
+    h('section', { class: 'card' }, [
+      h('h2', {}, t.locations),
+      h('div', { class: 'scroll-x', id: 'matrix', tabindex: 0, role: 'region', 'aria-label': t.locations }, [
+        selected.matrix,
+      ]),
+    ]),
+    h('section', { id: 'kpis', 'aria-label': t.tokens }, [selected.kpis]),
+    h('section', { class: 'card' }, [
+      h('div', { class: 'chart-head' }, [
+        h('h2', { id: 'bars-title' }, selected.title),
+        h('div', { id: 'bars-legend' }, [selected.charts.env.legend]),
+      ]),
+      h('div', { class: 'scroll-x', id: 'bars', tabindex: 0 }, [selected.charts.env.bars]),
+    ]),
+    h('section', { class: 'two' }, [
+      h('div', { class: 'card' }, [
+        h('div', { class: 'chart-head' }, [
+          h('h2', {}, t.weeklyHistory),
+          h(
+            'ul',
+            { class: 'legend' },
+            input.windows
+              .filter((account) => account.history.length > 0)
+              .sort((a, b) => compareSources(a.source, b.source))
+              .map((account) =>
+                h('li', {}, [
+                  h('i', {
+                    style: `background:${seriesColor(
+                      account.source,
+                      input.windows.map((item) => item.source),
+                      true,
+                    )}`,
+                    'aria-hidden': 'true',
+                  }),
+                  h(
+                    'span',
+                    {},
+                    `${sourceLabel(account.source, input.lang)}${account.accounts > 1 ? ` · ${label(t.account, { n: account.account, total: account.accounts })}` : ''}`,
+                  ),
+                ]),
+              ),
+          ),
+        ]),
+        h('div', { id: 'cycles' }, [historyChart(input.windows, input.lang, input.timeZone)]),
+      ]),
+      h('div', { class: 'card' }, [h('h2', {}, t.modelShare), h('div', { id: 'share' }, [selected.share])]),
+    ]),
+    h('section', { class: 'card' }, [
+      h('h2', {}, t.calendar),
+      h('div', { class: 'scroll-x', id: 'cal', tabindex: 0 }, [calendarChart(view.calendar, input.lang)]),
+      h(
+        'div',
+        { class: 'cal-meta' },
+        (
+          [
+            ['daysUsed', view.calendar.daysUsed],
+            ['currentStreak', view.calendar.currentStreak],
+            ['longestStreak', view.calendar.longestStreak],
+          ] as const
+        ).map(([key, value]) =>
+          h('span', {}, [
+            h('span', {}, `${t[key]} `),
+            h('b', { class: 'num' }, String(value)),
+            h('span', {}, ` ${t.daysUnit}`),
+          ]),
+        ),
+      ),
+    ]),
+    ...(input.problems.length > 0
+      ? [
+          h('section', { class: 'card', id: 'problems' }, [
+            h('h2', {}, t.problems),
+            h(
+              'ul',
+              {},
+              input.problems.map((problem) => h('li', {}, problem)),
+            ),
+          ]),
+        ]
+      : []),
+    h('footer', {}, [h('p', {}, t.footerApi), h('p', {}, t.footerNetwork)]),
+  ];
+  return `<!doctype html><html lang="${input.lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${META_CONTENT_SECURITY_POLICY}"><title>tabane</title><style>${DASHBOARD_STYLES}</style></head><body>${renderNode(header(input))}${renderNode(h('main', {}, sections))}<script type="application/json" id="tabane-data">${serializeData(data)}</script><script>${CLIENT_SCRIPT}</script></body></html>`;
 }

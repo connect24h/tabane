@@ -170,6 +170,7 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
         .readonly(),
       dashboard: z
         .strictObject({
+          lang: z.enum(['en', 'ja']).default('en'),
           /** The dashboard's age identity file (mode 600), used by `tabane serve` and `build` */
           identityFile: pathSchema.optional(),
         })

@@ -165,6 +165,29 @@ Step 5 is pure; steps 1–4, 6 and 7 are the shell.
 - A stolen machine key exposes that machine's own usage and nothing else. A stolen storage
   account exposes only env names, months and file sizes.
 
+## Dashboard
+
+`core/goals/accounts.ts` first selects each environment's latest observation per source/window,
+then infers shared accounts from non-expired reset times within five minutes. It retains the newest
+observation, its location and the participating locations; no account identifiers are stored. Null
+usage is displayed only when no environment has a value. Six-hour freshness and up to twelve weekly
+cycle maxima are evaluated using an explicitly supplied time. The existing status/watch window
+selection is unchanged.
+
+`dashboard/view.ts` computes local-day ranges of 7, 30, 90 and 365 days, their previous periods,
+KPI sparklines, chart breakdowns, work locations, model shares and a 53-week activity calendar. Yearly
+charts use 52 buckets; the oldest bucket includes eight days so no day of the 365-day range is lost.
+All aggregation happens in TypeScript. `dashboard.lang` selects the English or Japanese label table,
+independently of the ledger's calendar time zone.
+
+The renderer emits a complete default view (30 days, grouped by environment), including static
+account and budget tiles, weekly history, calendar and problem diagnostics. It also embeds precomputed
+numbers and display trees in an `application/json` block, escaping HTML delimiters and Unicode line
+separators. One fixed, hash-authorized script switches selections with element creation and text
+nodes; it performs no ledger aggregation, network requests or persistence. The CSP meta tag omits
+`frame-ancestors`, which remains enforced by the local server's HTTP policy. Theme tokens follow the
+system colour scheme with an optional, non-persistent `data-theme` override.
+
 ## Decisions
 
 Larger decisions are recorded as ADRs in `docs/adr/`.

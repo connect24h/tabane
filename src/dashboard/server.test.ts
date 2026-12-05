@@ -100,7 +100,7 @@ describe('startServer', () => {
       const response = await get(server.url);
       const meta = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(response.body)?.[1];
       expect(meta).toBeDefined();
-      expect(response.headers['content-security-policy']).toBe(meta);
+      expect(response.headers['content-security-policy']).toBe(`${meta ?? ''}; frame-ancestors 'none'`);
       expect(meta).not.toContain("script-src 'unsafe-inline'");
     } finally {
       await server.close();
