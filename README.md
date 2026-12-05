@@ -16,7 +16,7 @@ Dropbox, Syncthing, a NAS) or an rclone remote, and renders one dashboard from a
 - **Use your plan fully.** See each rate-limit window's pace and whether you are on track to leave quota
   unused, with a warning at 90%.
 - **Minimal data.** Dates, model names, token counts, costs and rate-limit percentages. Never prompts,
-  file paths, project names, host names or account ids. `tabane preview` shows exactly what is stored.
+  file paths, project names, host names or account ids. `tabane preview` displays planned ledger changes as JSON.
 
 Supported sources: Claude Code, Codex CLI, Antigravity CLI (agy), Grok Build CLI, OpenRouter, and anything
 you describe with a [declarative source definition](#add-your-own-sources) or a local plugin.
@@ -29,7 +29,7 @@ workstation ─ tabane collect ─┼─► data/<machine>/<YYYY-MM>.json.age �
 server      ─ tabane collect ─┘   (git · synced folder · rclone)        (decrypts with the dashboard key)
 ```
 
-Each machine writes only its own folder, so machines never conflict. Details are in
+Give each machine a distinct environment name so it writes to its own folder. Details are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/threat-model.md](docs/threat-model.md).
 
 ## Install
@@ -44,38 +44,43 @@ npm install -g tabane
 
 ### 1. The dashboard machine
 
-Pick the machine where you will look at the dashboard. Create the storage first: a private git repository
-cloned locally, a folder inside your Google Drive / OneDrive / Dropbox, or a local folder that other
-machines reach with rclone.
+Pick the machine where you will look at the dashboard. For this example, prepare a shared folder
+that syncs to all participating machines.
 
 ```sh
-tabane init --env laptop --storage folder --path ~/GoogleDrive/tabane
+tabane init --env laptop --storage folder --path ~/synced-folder/tabane --time-zone UTC
 ```
 
-This creates this machine's key, the **dashboard key**, and `~/.config/tabane/config.json`. It prints the
+This creates this machine's key, the **dashboard key**, and the config file (`~/.config/tabane/config.json` by default on Linux and macOS). It prints the
 dashboard's public key (`age1...`); the other machines need it.
 
 Use a pseudonym for `--env` ("laptop", "work-1"), not a host name: env names are visible in storage.
 
 ### 2. Every other machine
 
+Point each machine at its local copy of the same shared folder and supply the dashboard public key.
+Set the same time zone on all machines to align day boundaries.
+
 ```sh
-tabane init --env server --storage git --path ~/tabane-ledger --dashboard-key age1...
+tabane init --env workstation --storage folder --path ~/synced-folder/tabane --dashboard-key age1... --time-zone UTC
 ```
 
 ### 3. Collect
 
 ```sh
-tabane preview     # what would be stored, as plain JSON (nothing is written)
-tabane collect     # read logs, write encrypted month files, push / copy
+tabane preview     # print planned ledger changes as JSON
+tabane collect     # read logs and write encrypted month files
 ```
 
-The first run reads everything your CLIs still keep. Later runs recount the last 14 days.
+The first run reads everything your CLIs still keep. After usage history exists, later runs recount the last 14 days. `--backfill` reads all retained logs again.
+
+`tabane preview` skips storage sync and ledger writes. If OpenRouter `credits` mode is enabled,
+reading that source still updates its local credits state.
 
 ### 4. Look
 
 ```sh
-tabane serve                 # prints http://127.0.0.1:7420/?token=... (open that URL)
+tabane serve                 # open the localhost URL printed by the command
 tabane build -o report.html  # one self-contained HTML file
 ```
 
@@ -84,11 +89,11 @@ and group the stacked bars by location, CLI or model. It also shows account limi
 usage comparisons, weekly limit history, model share and a one-year activity calendar. Light/dark
 mode follows the system until you switch it manually; selections are not saved.
 
-| Dashboard config field        | Default | Description                                                                                 |
-| ----------------------------- | ------- | ------------------------------------------------------------------------------------------- |
-| `dashboard.lang`              | `"en"`  | Interface language: `"en"` or `"ja"`. Dates still use the ledger's `timeZone`.              |
-| `dashboard.identityFile`      | unset   | Private dashboard key used to decrypt every location's months.                              |
-| `dashboard.staleCollectHours` | `26`    | Hours without a collection before the dashboard marks a machine stopped under **Problems**. |
+| Dashboard config field        | Default | Description                                                                                                                                               |
+| ----------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dashboard.lang`              | `"en"`  | Dashboard and notification language, `"en"` or `"ja"`. Dates use the dashboard machine's configured `timeZone`.                                           |
+| `dashboard.identityFile`      | unset   | Private dashboard key used to decrypt every location's months.                                                                                            |
+| `dashboard.staleCollectHours` | `26`    | After more than this many hours without a collection, show a `stopped` badge in **Last collection** and an entry under **Problems**. Range 1–2,160 hours. |
 
 For example, add `"dashboard": { "lang": "ja", "identityFile": "~/.config/tabane/dashboard.key" }`
 to the dashboard machine's config. Limits are grouped by CLI, window and reset times within five
@@ -96,55 +101,17 @@ minutes; this infers shared accounts without storing account identifiers. Readin
 hours are marked stale. The initial view, limits, budgets, weekly history and calendar also work
 without JavaScript. The page loads no network resources.
 
-## Run it every day
+## Schedule regular runs
 
-**Linux (systemd user units)** — `~/.config/systemd/user/tabane-collect.service`:
-
-```ini
-[Unit]
-Description=Collect AI CLI token usage with tabane
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/env tabane collect
-```
-
-`~/.config/systemd/user/tabane-collect.timer`:
-
-```ini
-[Timer]
-OnCalendar=*-*-* 23:50:00
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
-
-```sh
-systemctl --user daemon-reload
-systemctl --user enable --now tabane-collect.timer
-loginctl enable-linger "$USER"   # keep running while logged out
-```
-
-**macOS (launchd)** — a LaunchAgent with `ProgramArguments` = `tabane collect` and a
-`StartCalendarInterval` of 23:50. Missed runs happen after wake.
-
-**Windows (Task Scheduler)**:
-
-```powershell
-$action = New-ScheduledTaskAction -Execute "tabane.cmd" -Argument "collect"
-$trigger = New-ScheduledTaskTrigger -Daily -At 23:50
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
-Register-ScheduledTask -TaskName "tabane-collect" -Action $action -Trigger $trigger -Settings $settings
-```
-
-If you use the AI CLIs inside WSL, install and schedule tabane inside WSL.
+Run `tabane collect` hourly on every machine. On the dashboard machine, run `tabane build` to refresh
+the HTML and `tabane watch --once --ledger` to send notifications, both every 15 minutes. If you use
+the AI CLIs inside WSL, install and schedule tabane inside WSL. See the [operations guide](docs/OPERATIONS.md) for scheduler templates.
 
 ## Storage
 
 | Storage                                                         | Config                                                                                 | Notes                                                                                                                                                                              |
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Synced folder (Google Drive, OneDrive, Dropbox, Syncthing, NAS) | `{"type": "folder", "path": "~/GoogleDrive/tabane"}`                                   | tabane only writes files; the desktop client syncs them. tabane never holds cloud credentials.                                                                                     |
+| Synced folder (Google Drive, OneDrive, Dropbox, Syncthing, NAS) | `{"type": "folder", "path": "~/synced-folder/tabane"}`                                 | tabane only writes files; the desktop client syncs them. tabane never holds cloud credentials.                                                                                     |
 | Git (GitHub, GitLab, self-hosted)                               | `{"type": "git", "path": "~/tabane-ledger", "branch": "main"}`                         | Use a private repository and a deploy key per machine. Commits are made as `tabane-<env>@users.noreply.invalid`.                                                                   |
 | rclone                                                          | `{"type": "rclone", "path": "~/.local/state/tabane/staging", "remote": "dash:tabane"}` | For servers without a sync client. We recommend an sftp remote to the dashboard machine over a private network such as Tailscale, with a key restricted to sftp and to one folder. |
 
@@ -158,30 +125,33 @@ The aim is to use what you pay for, without hitting the wall.
 - **Subscription windows** (Claude 5h / 7d, Codex windows): used %, the pace within the window, the usage
   projected at reset, and how much would go unused at the current pace.
 - **Pay-as-you-go** (OpenRouter, ...): spend against a monthly budget you set.
-- **Warning at 90%** (configurable with `goals.warnPercent`):
-  - `tabane status` prints the current windows and exits with code 2 at or above the threshold, so a
-    status line or script can react.
-  - `tabane watch` checks every 15 minutes (or `tabane watch --once` from a timer) and sends one desktop
-    notification and/or webhook message (Slack- and Discord-compatible) per window cycle.
+- `tabane status` prints local windows by account and exits with code 2 when an active window
+  with a fresh reading reaches the warning threshold.
+- `tabane watch` checks every 15 minutes by default. Use `--once` for a single check from a timer.
+  Each notification channel sends caution and critical alerts at most once per account window
+  per reset cycle. If both thresholds are first reached in the same check, it sends only critical.
+  With `--ledger`, it checks all machines in shared storage and also alerts when a machine stops collecting.
 
 ```json
 {
-  "goals": { "warnPercent": 90, "monthlyBudgetUsd": { "openrouter": 30 } },
+  "goals": { "cautionPercent": 70, "warnPercent": 90, "monthlyBudgetUsd": { "openrouter": 30 } },
   "notify": { "desktop": true, "webhookUrlFile": "~/.config/tabane/webhook" }
 }
 ```
 
-The webhook URL is a secret: keep it in a file with mode 600, never in the config.
+Set `goals.cautionPercent` below `goals.warnPercent`. Keep the webhook URL in a mode-600 file and
+put its path in the config. The Slack bot needs the `chat:write` scope and must be a member of
+the target channel.
 
-| Goals and notification config field | Default | Description                                                                                      |
-| ----------------------------------- | ------- | ------------------------------------------------------------------------------------------------ |
-| `goals.cautionPercent`              | `70`    | Rate-limit usage percentage for `"caution"` notifications.                                       |
-| `goals.warnPercent`                 | `90`    | Rate-limit usage percentage for `"critical"` notifications and `tabane status` exit code 2.      |
-| `notify.desktop`                    | `false` | Send local desktop notifications (`osascript` on macOS, `notify-send` on Linux).                 |
-| `notify.webhookUrlFile`             | unset   | Mode-600 file holding an HTTPS incoming webhook URL (Slack- or Discord-compatible).              |
-| `notify.slack.botTokenFile`         | unset   | Mode-600 file holding a Slack bot token (`chat:write` scope) for `chat.postMessage`.             |
-| `notify.slack.botTokenEnv`          | unset   | Environment variable name holding a Slack bot token (`chat:write` scope) for `chat.postMessage`. |
-| `notify.slack.channel`              | unset   | Target Slack channel ID or name for `chat.postMessage` (the bot must be invited to the channel). |
+| Goals and notification config field | Default | Description                                                                                                                                                                                                                         |
+| ----------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `goals.cautionPercent`              | `70`    | Rate-limit usage percentage for `"caution"` notifications.                                                                                                                                                                          |
+| `goals.warnPercent`                 | `90`    | Rate-limit usage percentage for `"critical"` notifications and `tabane status` exit code 2.                                                                                                                                         |
+| `notify.desktop`                    | `false` | Send local desktop notifications (`osascript` on macOS, `notify-send` on Linux).                                                                                                                                                    |
+| `notify.webhookUrlFile`             | unset   | Mode-600 file holding an HTTPS incoming webhook URL (Slack- or Discord-compatible).                                                                                                                                                 |
+| `notify.slack.botTokenFile`         | unset   | Mode-600 file holding a Slack bot token (`chat:write` scope) for `chat.postMessage`.                                                                                                                                                |
+| `notify.slack.botTokenEnv`          | unset   | Environment variable name holding a Slack bot token (`chat:write` scope) for `chat.postMessage`.                                                                                                                                    |
+| `notify.slack.channel`              | unset   | Target channel, up to 80 characters. Use an ID beginning with `C`, `G`, or `D` followed by at least six uppercase ASCII letters or digits, or `#` followed by one or more lowercase ASCII letters, digits, underscores, or hyphens. |
 
 ### Claude Code rate limits
 
@@ -234,6 +204,8 @@ stored inside the shared storage folder.
 
 ### OpenRouter
 
+OpenRouter is opt-in. This configuration enables it in `credits` mode.
+
 ```json
 { "sources": { "openrouter": { "mode": "credits" } } }
 ```
@@ -245,22 +217,22 @@ stored inside the shared storage folder.
 
 ## Commands
 
-| Command                                                    |                                                                                              |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `tabane init`                                              | Create keys and config for this machine                                                      |
-| `tabane collect [--backfill] [--no-publish] [--reencrypt]` | Read logs, write and publish this machine's months (`--reencrypt` after changing recipients) |
-| `tabane preview`                                           | Show what `collect` would store, without writing                                             |
-| `tabane status [--json]`                                   | Current rate-limit windows; exit code 2 at the warning threshold                             |
-| `tabane watch [--once] [--interval <min>]`                 | Notify at the warning threshold                                                              |
-| `tabane serve [--port <n>]`                                | Dashboard on 127.0.0.1                                                                       |
-| `tabane build [-o <file>]`                                 | Dashboard as one HTML file                                                                   |
-| `tabane source test <file>`                                | Try a declarative source definition                                                          |
-| `tabane hook claude-statusline [--print]`                  | Save Claude Code rate limits from the status line                                            |
-| `tabane doctor`                                            | Check config, keys, storage and sources                                                      |
+| Command                                                                                                                                                        |                                                                                                                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tabane init --env <name> --storage <folder\|git\|rclone> --path <dir> [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>]` | Create keys and config for this machine                                                                                                                                                                                      |
+| `tabane collect [--backfill] [--no-publish] [--reencrypt]`                                                                                                     | Read logs, write and publish this machine's months (`--reencrypt` after changing recipients)                                                                                                                                 |
+| `tabane preview`                                                                                                                                               | Print planned ledger changes as JSON without writing month files                                                                                                                                                             |
+| `tabane status [--json]`                                                                                                                                       | Show local rate-limit windows by account. Text output numbers multiple accounts for the same CLI window as `account 1/2` and so on. JSON includes `account` and `accounts` fields. Exit with code 2 at the warning threshold |
+| `tabane watch [--once] [--ledger] [--interval <minutes>]`                                                                                                      | Notify at caution and critical thresholds. With `--ledger`, check all machines and alert on stopped collections                                                                                                              |
+| `tabane serve [--port <n>]`                                                                                                                                    | Dashboard on 127.0.0.1                                                                                                                                                                                                       |
+| `tabane build [-o, --output <file>]`                                                                                                                           | Dashboard as one HTML file                                                                                                                                                                                                   |
+| `tabane source test <definition.json> [--days <n>]`                                                                                                            | Try a declarative source definition                                                                                                                                                                                          |
+| `tabane hook claude-statusline [--print]`                                                                                                                      | Save Claude Code rate limits from the status line                                                                                                                                                                            |
+| `tabane doctor`                                                                                                                                                | Check config, keys, storage and sources                                                                                                                                                                                      |
 
 ## Privacy and security
 
-- Nothing is sent anywhere except to the storage and the APIs you configure. No telemetry.
+- tabane contacts configured storage, enabled source APIs, and configured notification destinations. It sends no telemetry.
 - Keys, config and output files are created with mode 600; key and webhook files that other users can
   read are refused.
 - The dashboard loads nothing external and escapes every value from storage. The local server only
@@ -290,7 +262,7 @@ encryption, durable history and rate-limit goals. Using them side by side is fin
 
 ```sh
 pnpm install
-pnpm check   # typecheck, lint, format, tests
+pnpm check   # typecheck, lint, format check, generated schema verification, tests
 pnpm build   # dist/tabane.mjs
 ```
 

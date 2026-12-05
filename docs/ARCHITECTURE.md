@@ -24,12 +24,11 @@ machine C ─ tabane collect ─┘   (git · sync folder · rclone)   └─  d
    passed in. Nothing in `core` or `app` reads globals, so tests need no mocks of Node itself.
 5. **Privacy by construction.** The ledger type has only allow-listed fields: dates, source ids,
    model names, token counts, costs and limit observations. Prompts, paths, project names, host
-   names and account ids have no field to go into. `tabane preview` prints exactly what would leave
-   the machine.
-6. **One machine writes one folder.** A machine writes only `data/<env>/`. No file is ever written
-   by two machines, so sync clients and git never see conflicts.
-7. **Least privilege for secrets.** Keys and webhook URLs come from environment variables or files
-   with mode 600. They never appear in the ledger, logs or error messages.
+   names and account ids have no field to go into. `tabane preview` shows planned month changes as plaintext without publishing to storage.
+6. **One machine writes one folder.** Assign a distinct `env` to each machine so they write to
+   separate folders under `data/`.
+7. **Least privilege for secrets.** age identities and webhook URLs come from private files.
+   Slack and OpenRouter credentials may also come from named environment variables.
 
 ## Layers
 
@@ -97,19 +96,19 @@ sources, so one broken CLI never stops the daily run or erases its own history.
 ## Data flow of `tabane collect`
 
 1. Load and parse the config.
-2. `store.sync(env)`: pull this machine's folder (git pull, rclone copy; nothing for a sync folder).
+2. When publication is enabled, call `store.sync(env)` to pull the git clone or copy this machine's folder with rclone. The folder backend relies on the external sync client.
 3. Read this machine's existing months and decrypt them with the machine's own key.
 4. Read all enabled sources since the start of the recount window (the last 14 days; on the first
    run, everything the logs still hold).
-5. `core`: aggregate events into days, merge into existing months, find the changed months.
-6. Encrypt the changed months to the dashboard key and the machine key; write them atomically.
-7. `store.publish(env)`: commit and push, or rclone copy.
+5. In `core`, aggregate events into days, merge them into existing months and add a collection timestamp to current-month writes. A writing run also plans an idle heartbeat if the current-month file is missing or its last collection is more than 12 hours old.
+6. Write the changed months atomically. With encryption enabled, encrypt to the configured recipients and the machine's own key.
+7. When publication is enabled, call `store.publish(env)` to commit and push with git or upload with rclone.
 
-Step 5 is pure; steps 1–4, 6 and 7 are the shell.
+Step 5 is pure. The other steps handle input, storage and encryption. Git storage operations acquire a lock file in the clone's `.git` directory. Contending runs wait up to 10 minutes and can take over a lock more than 30 minutes old when its process has exited.
 
 ## Ledger format
 
-`data/<env>/<YYYY-MM>.json.age` contains one JSON document:
+Each month file holds one JSON document. It is stored as `data/<env>/<YYYY-MM>.json.age` with encryption enabled or `data/<env>/<YYYY-MM>.json` with encryption disabled.
 
 ```json
 {
@@ -118,6 +117,7 @@ Step 5 is pure; steps 1–4, 6 and 7 are the shell.
   "month": "2026-12",
   "timeZone": "Europe/Berlin",
   "updatedAt": "2026-12-03T22:50:00.000Z",
+  "lastCollectedAt": "2026-12-03T22:50:00.000Z",
   "days": {
     "2026-12-03": {
       "claude": {
@@ -151,8 +151,8 @@ Step 5 is pure; steps 1–4, 6 and 7 are the shell.
   replaced when the recount reports that day; a day it no longer reports keeps its recorded value,
   because CLIs delete logs (sometimes within two weeks). Older days keep their values and only gain
   sources that had none, so history survives after a CLI deletes its logs.
-- `timeZone` is optional (files from earlier collectors lack it); `costUsd`, `usedPercent` and
-  `resetsAt` may be `null` when unknown.
+- `timeZone` and `lastCollectedAt` are optional for compatibility with earlier collectors.
+  `costUsd`, `usedPercent` and `resetsAt` can be `null` when unknown.
 - Keys are sorted on write, so identical content produces identical bytes.
 - Files read from storage are untrusted: size-limited, schema-parsed, and rejected when `env` or
   `month` does not match the path.
@@ -171,8 +171,9 @@ Step 5 is pure; steps 1–4, 6 and 7 are the shell.
 then infers shared accounts from non-expired reset times within five minutes. It retains the newest
 observation, its location and the participating locations; no account identifiers are stored. Null
 usage is displayed only when no environment has a value. Six-hour freshness and up to twelve weekly
-cycle maxima are evaluated using an explicitly supplied time. The existing status/watch window
-selection is unchanged.
+cycle maxima are evaluated using an explicitly supplied time. Local `status` and `watch` reuse the
+account inference for locally reported windows. `watch --ledger` uses the dashboard snapshot for
+both usage alerts and collection health.
 
 `dashboard/view.ts` computes local-day ranges of 7, 30, 90 and 365 days, their previous periods,
 KPI sparklines, chart breakdowns, work locations, model shares and a 53-week activity calendar. Yearly
@@ -187,7 +188,3 @@ separators. One fixed, hash-authorized script switches selections with element c
 nodes; it performs no ledger aggregation, network requests or persistence. The CSP meta tag omits
 `frame-ancestors`, which remains enforced by the local server's HTTP policy. Theme tokens follow the
 system colour scheme with an optional, non-persistent `data-theme` override.
-
-## Decisions
-
-Larger decisions are recorded as ADRs in `docs/adr/`.

@@ -6,11 +6,11 @@ This guide covers day-to-day operation of tabane across multiple machines: sched
 
 Run two different schedules depending on each machine's role:
 
-| Role              | Command                        | Interval         | Purpose                                                             |
-| ----------------- | ------------------------------ | ---------------- | ------------------------------------------------------------------- |
-| Every machine     | `tabane collect`               | Every 1 hour     | Read local CLI logs, update this machine's month files, and publish |
-| Dashboard machine | `tabane build -o <path>`       | Every 15 minutes | Sync all machines' files and render the static HTML dashboard       |
-| Dashboard machine | `tabane watch --once --ledger` | Every 15 minutes | Check rate-limit windows across all accounts and send alerts if due |
+| Role              | Command                        | Interval         | Purpose                                                                           |
+| ----------------- | ------------------------------ | ---------------- | --------------------------------------------------------------------------------- |
+| Every machine     | `tabane collect`               | Every 1 hour     | Read local CLI logs, update this machine's month files, and publish               |
+| Dashboard machine | `tabane build -o <path>`       | Every 15 minutes | Sync all machines' files and render the static HTML dashboard                     |
+| Dashboard machine | `tabane watch --once --ledger` | Every 15 minutes | Check account windows and send alerts for usage thresholds or stopped collections |
 
 Ready-to-edit scheduler templates are in [examples/systemd/tabane-collect.service](../examples/systemd/tabane-collect.service), [examples/cron/crontab.example](../examples/cron/crontab.example), [examples/launchd/tabane-collect.plist](../examples/launchd/tabane-collect.plist), and [examples/windows/register-tabane-collect.ps1](../examples/windows/register-tabane-collect.ps1).
 
@@ -19,15 +19,19 @@ Ready-to-edit scheduler templates are in [examples/systemd/tabane-collect.servic
 `tabane collect` and `tabane build` do different work:
 
 - `tabane collect` reads local AI CLI logs, merges the last 14 days into this machine's encrypted month files, and publishes changes (a git commit and push, or an rclone upload).
-- `tabane build` does not read local CLI logs and never writes to the ledger. It pulls the latest files from storage, decrypts every machine's months with the dashboard key, and renders one HTML file.
+- `tabane build` syncs the local storage copy, decrypts the month files with the dashboard key, and renders one HTML file. It reads usage from the ledger.
 
 Running `build` every 15 minutes lets the dashboard pick up pushes from other machines quickly without scanning local logs or creating unnecessary writes on the dashboard machine.
 
 ### Heartbeat on idle machines
 
-When a machine has no new token usage, `tabane collect` still records a `lastCollectedAt` timestamp in the machine's current month file at most once every 12 hours. This proves the collector is still alive without producing hourly empty commits.
+`tabane collect` records `lastCollectedAt` whenever it writes the current month. On idle runs, it writes a heartbeat if that month has no file yet or its last collection timestamp is more than 12 hours old. For older files without `lastCollectedAt`, the collector uses `updatedAt` to decide when a heartbeat is due.
 
-If a machine does not record a collection for `dashboard.staleCollectHours` (default `26` hours), the dashboard marks that machine as stopped and lists it under **Problems**.
+A machine is marked stopped when more than `dashboard.staleCollectHours` have elapsed since its latest heartbeat. The default is 26 hours and the accepted range is 1–2,160 hours. If none of a machine's files has a heartbeat, the dashboard uses the latest `updatedAt`. See [the dashboard guide](DASHBOARD.md#problems) for the exact display.
+
+### Overlapping runs with git storage
+
+Git storage operations acquire a lock file in the clone's `.git` directory. Overlapping runs using the same clone wait for the lock for up to 10 minutes. A run can take over an existing lock when its process has exited and the lock is more than 30 minutes old.
 
 ### How fast changes appear
 
@@ -95,32 +99,32 @@ Instead, build to a private path and copy the rendered HTML into the web server'
 
 ```sh
 tabane build -o /path/to/private/tabane-report.html
-install -m 640 -g www-data /path/to/private/tabane-report.html /var/www/tabane/index.html
+install -m 640 -g web-group /path/to/private/tabane-report.html /path/to/web-root/index.html
 ```
 
 - Keep `/path/to/private/tabane-report.html` mode `600`.
-- Replace `www-data` with your web server's group (for example `nginx`, `apache`, or `caddy`), and make sure the user running `tabane build` is a member of that group or owns `/var/www/tabane`. If you cannot set the group, restrict `/var/www/tabane` to the web server and use `-m 644`.
+- Replace `web-group` with your web server's group (for example `nginx`, `apache`, or `caddy`), and make sure the user running `tabane build` is a member of that group or owns `/path/to/web-root`. If you cannot set the group, restrict `/path/to/web-root` to the web server and use `-m 644`.
 - [examples/systemd/tabane-build.service](../examples/systemd/tabane-build.service) includes a commented `ExecStartPost` line for this `install` step.
 
 Always serve Basic Auth over HTTPS (or over an encrypted private network such as a VPN). Plain HTTP sends credentials on every request.
 
 ### Apache
 
-Create a password file outside the web root (for example `/etc/apache2/tabane.htpasswd` with `htpasswd -cB`):
+Use `htpasswd -cB` to create a password file outside the web root, such as `/path/to/private/apache.htpasswd`.
 
 ```apache
 <VirtualHost *:443>
     ServerName dashboard.example.invalid
-    DocumentRoot /var/www/tabane
+    DocumentRoot /path/to/web-root
 
     # Configure TLS certificates here (SSLEngine on, SSLCertificateFile, SSLCertificateKeyFile)
 
-    <Directory /var/www/tabane>
+    <Directory /path/to/web-root>
         Options -Indexes
         AllowOverride None
         AuthType Basic
         AuthName "tabane"
-        AuthUserFile /etc/apache2/tabane.htpasswd
+        AuthUserFile /path/to/private/apache.htpasswd
         Require valid-user
         Header always set Cache-Control "no-store"
     </Directory>
@@ -131,7 +135,7 @@ Enable `mod_headers` (`a2enmod headers`) if it is not already active.
 
 ### nginx
 
-Create a password file outside the web root (for example `/etc/nginx/tabane.htpasswd` with `htpasswd -cB`):
+Use `htpasswd -cB` to create a password file outside the web root, such as `/path/to/private/nginx.htpasswd`.
 
 ```nginx
 server {
@@ -140,12 +144,12 @@ server {
 
     # Configure ssl_certificate and ssl_certificate_key here
 
-    root /var/www/tabane;
+    root /path/to/web-root;
     index index.html;
 
     location / {
         auth_basic "tabane";
-        auth_basic_user_file /etc/nginx/tabane.htpasswd;
+        auth_basic_user_file /path/to/private/nginx.htpasswd;
         add_header Cache-Control "no-store" always;
         try_files $uri $uri/ =404;
     }
@@ -154,13 +158,13 @@ server {
 
 ### Caddy
 
-Generate a bcrypt hash with `caddy hash-password`:
+Generate a bcrypt hash with `caddy hash-password`. Replace `example-viewer` and `<bcrypt-hash>` with the account name and hash.
 
 ```caddyfile
 dashboard.example.invalid {
-    root * /var/www/tabane
+    root * /path/to/web-root
     basic_auth {
-        viewer $2a$14$REPLACE_WITH_BCRYPT_HASH
+        example-viewer <bcrypt-hash>
     }
     header Cache-Control "no-store"
     file_server
@@ -174,22 +178,26 @@ dashboard.example.invalid {
 - **Caution** (`goals.cautionPercent`, default `70`): early notice that a window is approaching its limit.
 - **Critical** (`goals.warnPercent`, default `90`): warning that the window is close to exhaustion.
 
-Each channel notifies at most once per alert level per reset cycle. Sent alert keys are stored in `watch-state.json` inside tabane's state directory (`~/.local/state/tabane` on Linux and macOS, `%LOCALAPPDATA%\tabane` on Windows, or `TABANE_STATE_DIR`). Notification message language follows `dashboard.lang` (`"en"` or `"ja"`).
+Set `goals.cautionPercent` below `goals.warnPercent`. Each notification channel sends each level at most once per account window per reset cycle. If both thresholds are first reached in the same check, the channel sends only critical. The watcher checks current windows with fresh numeric usage. For a window without a reset timestamp, it uses the observation date in the configured `timeZone` as the cycle key.
 
-### Ledger mode vs. local mode
+The watcher records successful deliveries in `watch-state.json` in tabane's state directory. The defaults are `~/.local/state/tabane` on Linux and macOS and `%LOCALAPPDATA%\tabane` on Windows. On Linux and macOS, an absolute `XDG_STATE_HOME` changes the base directory. `TABANE_STATE_DIR` overrides the entire path. Notification language follows `dashboard.lang` (`"en"` or `"ja"`).
 
-- **`tabane watch --ledger`** (recommended on the dashboard machine, typically `tabane watch --once --ledger` every 15 minutes): reads all machines' encrypted months using `dashboard.identityFile`, infers shared accounts across machines, and checks each account's windows once. Because it needs the dashboard key, run it only on the dashboard machine.
-- **`tabane watch`** (without `--ledger`): reads only this machine's local CLI sources and checks each account on this machine. Use this on a single-machine setup or if you want local desktop notifications on a workstation.
+### Ledger and local checks
+
+- **`tabane watch --ledger`** syncs shared storage and reads all machines' month files. It uses `dashboard.identityFile` for the encrypted ledger and checks shared rate limits per inferred account. It also alerts once per machine when the machine exceeds `dashboard.staleCollectHours` without collecting. After the machine collects again, a subsequent stoppage can trigger a new alert. Run this on the dashboard machine, typically with `tabane watch --once --ledger` every 15 minutes.
+- **`tabane watch`** checks the accounts reported by this machine's local CLI sources. Use it for a single-machine setup or workstation desktop notifications.
 
 ### Incoming webhook (Slack or Discord)
 
-1. Save the HTTPS webhook URL in a mode-600 file outside your config and storage directories:
+1. Save the HTTPS webhook URL in a separate mode-600 file outside shared storage:
 
    ```sh
    umask 077
-   printf '%s\n' 'https://hooks.example.invalid/services/REPLACE/WITH/TOKEN' > ~/.config/tabane/webhook
+   touch ~/.config/tabane/webhook
    chmod 600 ~/.config/tabane/webhook
    ```
+
+   Save the URL as the only line in the file using a local editor.
 
 2. Point `notify.webhookUrlFile` at that file in `~/.config/tabane/config.json`:
 
@@ -209,23 +217,25 @@ tabane posts JSON containing both `text` (Slack-compatible) and `content` (Disco
 Use a Slack bot token when you prefer app-scoped posting over incoming webhooks.
 
 1. In your Slack app settings, add the **`chat:write`** bot token scope and install the app to your workspace.
-2. Invite the bot user to the target channel (`/invite @your-bot`).
+2. Invite the bot to the target channel. Set `notify.slack.channel` to an ID beginning with `C`, `G`, or `D` followed by at least six uppercase ASCII letters or digits, or a name beginning with `#` followed by one or more lowercase ASCII letters, digits, underscores, or hyphens. Both forms have an 80-character limit.
 3. Provide the bot token either in a mode-600 file or in an environment variable:
 
    - **File (`notify.slack.botTokenFile`)**:
 
      ```sh
      umask 077
-     printf '%s\n' 'REPLACE_WITH_BOT_TOKEN' > ~/.config/tabane/slack-bot-token
+     touch ~/.config/tabane/slack-bot-token
      chmod 600 ~/.config/tabane/slack-bot-token
      ```
+
+     Save the bot token as the only line in the file using a local editor.
 
      ```json
      {
        "notify": {
          "slack": {
            "botTokenFile": "~/.config/tabane/slack-bot-token",
-           "channel": "C0123456789"
+           "channel": "CEXAMPLE01"
          }
        }
      }
@@ -238,13 +248,13 @@ Use a Slack bot token when you prefer app-scoped posting over incoming webhooks.
        "notify": {
          "slack": {
            "botTokenEnv": "TABANE_SLACK_BOT_TOKEN",
-           "channel": "C0123456789"
+           "channel": "CEXAMPLE01"
          }
        }
      }
      ```
 
-     Pass `TABANE_SLACK_BOT_TOKEN` through your service manager's private environment file (mode 600) rather than embedding it in unit files or `config.json`.
+     Pass the variable named in `botTokenEnv` through your service manager's private environment file (mode 600). Set exactly one of `botTokenEnv` and `botTokenFile`.
 
 ### Desktop notifications
 
@@ -310,22 +320,22 @@ tabane doctor
 1. **Config**: loads and validates `config.json` against the strict schema.
 2. **Keys**: checks that `encryption.identityFile` and `dashboard.identityFile` (when set) are regular files readable only by your user (`chmod 600` or `400` on POSIX).
 3. **Storage**: verifies `storage.path` exists, is a directory, and is writable.
-4. **Sources**: runs a local status read across enabled sources and reports per-source failures as warnings.
+4. **Sources**: runs a local status read across enabled sources other than OpenRouter and reports per-source failures as warnings.
 
 Exit code is `0` when config, keys, and storage pass (even if an optional source warns), and `1` on any `fail`.
 
 ### A machine is shown as stopped
 
-The dashboard marks a machine as stopped and lists it under **Problems** when its latest `lastCollectedAt` heartbeat is older than `dashboard.staleCollectHours` (default `26` hours).
+Look for the `stopped` badge in **Last collection** in the **Work locations** table and `{env}: no collection for {hours} h (last {at})` under **Problems**. Both appear once the latest collection is older than `dashboard.staleCollectHours` (26 hours by default).
 
-Check on the affected machine:
+Start with the affected machine's scheduler.
 
 1. **Scheduler state**:
    - Linux systemd: `systemctl --user list-timers tabane-collect.timer` and `journalctl --user -u tabane-collect.service -n 50`.
    - Linux headless servers: confirm `loginctl enable-linger "$USER"` is enabled so user timers run while logged out.
    - macOS launchd: `launchctl list | grep tabane`.
    - Windows: check Task Scheduler's Last Run Result for the `tabane-collect` task.
-2. **Power or network state**: if the machine was shut down or offline for more than 26 hours, the warning clears after the next successful `tabane collect` and dashboard rebuild.
+2. **Power or network state**: if the machine was shut down or offline, run `tabane collect` and rebuild the dashboard after the new collection timestamp reaches shared storage.
 3. **Manual run**: run `tabane collect` interactively to see storage push errors, SSH key issues, or missing `PATH` entries (common when Node.js is installed via a version manager that systemd or cron does not load).
 4. **Threshold tuning**: if a machine is intentionally powered on less often, raise `dashboard.staleCollectHours` in the dashboard machine's `config.json`.
 
@@ -351,4 +361,4 @@ Common causes and fixes:
    tabane collect --reencrypt
    ```
 
-4. **Mixed plaintext and encrypted files**: if both `<YYYY-MM>.json` and `<YYYY-MM>.json.age` exist for the same month, tabane prefers the encrypted file and reports the ignored plaintext duplicate under **Problems**. Running `tabane collect` on that machine cleans up the stray plaintext copy.
+4. **Mixed plaintext and encrypted files**: if both `<YYYY-MM>.json` and `<YYYY-MM>.json.age` exist for the same month, tabane prefers the encrypted file and reports the ignored plaintext duplicate under **Problems**. When `tabane collect` rewrites that month as encrypted, it removes the stray plaintext copy.

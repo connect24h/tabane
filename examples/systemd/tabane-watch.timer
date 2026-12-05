@@ -1,9 +1,9 @@
 # Copy to ~/.config/systemd/user/tabane-watch.timer on the dashboard machine.
-# Edit: adjust OnCalendar to change how often rate-limit windows are checked.
+# Edit: adjust OnCalendar to change how often the ledger is checked.
 # Enable with: systemctl --user daemon-reload && systemctl --user enable --now tabane-watch.timer
 
 [Unit]
-Description=Check tabane rate-limit windows every 15 minutes
+Description=Check tabane account windows and stopped collections every 15 minutes
 
 [Timer]
 OnCalendar=*:0/15

@@ -20,7 +20,7 @@ tabane（束ね）は、各機械の AI コーディング CLI からトーク�
 - **残すデータを最小にする。**
   日付、モデル名、トークン数、費用、上限の使用率だけを残す。
   プロンプト、ファイルのパス、プロジェクト名、ホスト名、アカウント ID は残さない。
-  `tabane preview` で、残す中身をそのまま確かめられる。
+  `tabane preview` で台帳に反映する予定の変更を JSON で確認できる。
 
 読み取れる対象は、Claude Code、Codex CLI、Antigravity CLI（agy）、Grok Build CLI、OpenRouter である。
 これ以外のツールも、[宣言型の定義](#読み取り対象を足す)かローカルのプラグインで足せる。
@@ -33,7 +33,7 @@ workstation ─ tabane collect ─┼─► data/<機械>/<YYYY-MM>.json.age ─
 server      ─ tabane collect ─┘   (git, 同期フォルダ, rclone)        (ダッシュボードの鍵で復号)
 ```
 
-各機械は自分のフォルダにだけ書くので、機械どうしで書き込みが衝突しない。
+各機械に異なる環境名を割り当てると、機械ごとに台帳の書き込み先が分かれる。
 詳しくは [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) と [docs/threat-model.md](docs/threat-model.md) にある。
 
 ## インストール
@@ -48,14 +48,14 @@ npm install -g tabane
 
 ### 1. ダッシュボードを見る機械
 
-最初に保存先を用意する。
-手元に clone した非公開の git リポジトリ、Google ドライブや OneDrive や Dropbox の中のフォルダ、ほかの機械が rclone で送り込むローカルのフォルダのいずれかを使う。
+この例では、参加する全機械に同期される共有フォルダを用意する。
 
 ```sh
-tabane init --env laptop --storage folder --path ~/GoogleDrive/tabane
+tabane init --env laptop --storage folder --path ~/synced-folder/tabane --time-zone UTC
 ```
 
-この機械の鍵、**ダッシュボードの鍵**、設定ファイル `~/.config/tabane/config.json` ができる。
+この機械の鍵、**ダッシュボードの鍵**、設定ファイルができる。
+Linux と macOS での既定の設定ファイルは `~/.config/tabane/config.json` である。
 ダッシュボードの公開鍵（`age1...`）が表示されるので、ほかの機械の設定に使う。
 
 `--env` には、ホスト名ではなく仮名（「laptop」「work-1」など）を付ける。
@@ -63,86 +63,52 @@ tabane init --env laptop --storage folder --path ~/GoogleDrive/tabane
 
 ### 2. ほかの機械
 
+同じ共有フォルダを指すローカルパスと、ダッシュボードの公開鍵を指定する。
+日付の区切りを揃えるため、全機械に同じタイムゾーンを設定する。
+
 ```sh
-tabane init --env server --storage git --path ~/tabane-ledger --dashboard-key age1...
+tabane init --env workstation --storage folder --path ~/synced-folder/tabane --dashboard-key age1... --time-zone UTC
 ```
 
 ### 3. 集める
 
 ```sh
-tabane preview     # 残す中身を平文の JSON で表示する（何も書かない）
-tabane collect     # ログを読み、暗号化した月ファイルを書き、push か転送をする
+tabane preview     # 台帳に反映する予定の変更を JSON で表示する
+tabane collect     # ログを読み、暗号化した月ファイルを保存する
 ```
 
 初回は、CLI が残しているログの全期間を読む。
-2回目からは、直近14日を数え直す。
+使用履歴を記録した後は、直近14日を数え直す。
+`--backfill` を付けると、保持されている全期間のログを読み直す。
+
+`tabane preview` は保存先の同期と月ファイルの書き込みを省く。
+OpenRouter の `credits` モードが有効なら、読み取り時に使用額のローカル状態を更新する。
 
 ### 4. 見る
 
 ```sh
-tabane serve                 # http://127.0.0.1:7420/?token=... を表示する（その URL を開く）
+tabane serve                 # 表示されたローカル URL を開く
 tabane build -o report.html  # 1ファイルの HTML
 ```
 
-| ダッシュボード設定項目        | 既定値 | 内容                                                                               |
-| ----------------------------- | ------ | ---------------------------------------------------------------------------------- |
-| `dashboard.lang`              | `"en"` | 画面と通知の表示言語（`"en"` または `"ja"`）。日付は台帳の `timeZone` を使う。     |
-| `dashboard.identityFile`      | 未設定 | 全機械の月ファイルを復号するダッシュボードの秘密鍵。                               |
-| `dashboard.staleCollectHours` | `26`   | 収集が途絶えてからダッシュボードで機械を「停止」とし「問題」欄へ載せるまでの時間。 |
+| ダッシュボード設定項目        | 既定値 | 内容                                                                                                                                 |
+| ----------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `dashboard.lang`              | `"en"` | 画面と通知の表示言語（`"en"` または `"ja"`）。日付はダッシュボード機械の設定の `timeZone` を使う。                                   |
+| `dashboard.identityFile`      | 未設定 | 全機械の月ファイルを復号するダッシュボードの秘密鍵。                                                                                 |
+| `dashboard.staleCollectHours` | `26`   | 最終収集からこの時間を超えると、作業場所表の「最終収集」列に「停止」バッジが付き、「問題」欄にも表示される。設定範囲は1〜2,160時間。 |
 
-## 毎日動かす
+## 定期実行
 
-**Linux（systemd のユーザー単位）**
-
-`~/.config/systemd/user/tabane-collect.service`:
-
-```ini
-[Unit]
-Description=Collect AI CLI token usage with tabane
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/env tabane collect
-```
-
-`~/.config/systemd/user/tabane-collect.timer`:
-
-```ini
-[Timer]
-OnCalendar=*-*-* 23:50:00
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-```
-
-```sh
-systemctl --user daemon-reload
-systemctl --user enable --now tabane-collect.timer
-loginctl enable-linger "$USER"   # ログインしていない間も動かす
-```
-
-**macOS（launchd）**
-
-`ProgramArguments` に `tabane collect`、`StartCalendarInterval` に 23:50 を指定した LaunchAgent を置く。
-スリープ中に逃した実行は、復帰したときに動く。
-
-**Windows（タスクスケジューラ）**
-
-```powershell
-$action = New-ScheduledTaskAction -Execute "tabane.cmd" -Argument "collect"
-$trigger = New-ScheduledTaskTrigger -Daily -At 23:50
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable
-Register-ScheduledTask -TaskName "tabane-collect" -Action $action -Trigger $trigger -Settings $settings
-```
-
-WSL の中で AI CLI を使っている場合は、tabane も WSL の中に入れて予約する。
+全機械で `tabane collect` を1時間ごとに実行する。
+ダッシュボード機械では、HTML を更新する `tabane build` と通知を送る `tabane watch --once --ledger` を15分ごとに実行する。
+WSL 内の AI CLI を対象にする場合は、tabane のインストールと定期実行の設定も WSL 内で行う。
+設定手順とひな型は [運用ガイド](docs/OPERATIONS.ja.md) にある。
 
 ## 保存先
 
 | 保存先                                                             | 設定                                                                                   | 補足                                                                                                                                                                           |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 同期フォルダ（Google ドライブ、OneDrive、Dropbox、Syncthing、NAS） | `{"type": "folder", "path": "~/GoogleDrive/tabane"}`                                   | tabane はファイルを書くだけで、転送はデスクトップの同期アプリが行う。tabane はクラウドの認証情報を持たない。                                                                   |
+| 同期フォルダ（Google ドライブ、OneDrive、Dropbox、Syncthing、NAS） | `{"type": "folder", "path": "~/synced-folder/tabane"}`                                 | tabane はファイルを書くだけで、転送はデスクトップの同期アプリが行う。tabane はクラウドの認証情報を持たない。                                                                   |
 | git（GitHub、GitLab、自前のサーバー）                              | `{"type": "git", "path": "~/tabane-ledger", "branch": "main"}`                         | 非公開のリポジトリと、機械ごとの deploy key を使う。コミットの作者は `tabane-<env>@users.noreply.invalid` になる。                                                             |
 | rclone                                                             | `{"type": "rclone", "path": "~/.local/state/tabane/staging", "remote": "dash:tabane"}` | 同期アプリの無いサーバー向け。Tailscale のような閉じたネットワーク越しに、ダッシュボードの機械へ sftp で送る形を勧める。受け側の鍵は、sftp だけ、1つのフォルダだけに制限する。 |
 
@@ -154,29 +120,33 @@ rclone を使う構成では、ダッシュボードの機械は、ほかの機�
 
 - **定額の枠**（Claude の5時間と週、Codex の枠）：使用率、枠の中でのペース、リセット時の見込み、今のペースで使い残す量を示す。
 - **従量課金**（OpenRouter など）：利用者が決めた月の予算に対する使用額を示す。
-- **90% で警告する**（`goals.warnPercent` で変えられる）。
-  - `tabane status` は今の枠を表示し、閾値以上なら終了コード 2 を返す。ステータスラインやスクリプトから反応できる。
-  - `tabane watch` は15分ごとに確かめ（タイマーから `tabane watch --once` でもよい）、枠の1周期につき1回、デスクトップ通知か Webhook（Slack と Discord の形式）で知らせる。
+- `tabane status` は手元の上限使用率をアカウントごとに表示する。
+  期限内の枠の新しい観測値が警告の閾値に達すると、終了コード 2 を返す。
+- `tabane watch` は既定で15分間隔で点検し、`--once` を付けると1回で終了する。
+  各アカウントの枠について、リセット周期ごとに通知先ごとに注意と警告をそれぞれ最大1回送る。
+  同じ実行で両方の閾値に初めて達した場合は、警告だけを送る。
+  `--ledger` を付けると、共有台帳にある全機械の枠に加え、収集が止まった機械も通知する。
 
 ```json
 {
-  "goals": { "warnPercent": 90, "monthlyBudgetUsd": { "openrouter": 30 } },
+  "goals": { "cautionPercent": 70, "warnPercent": 90, "monthlyBudgetUsd": { "openrouter": 30 } },
   "notify": { "desktop": true, "webhookUrlFile": "~/.config/tabane/webhook" }
 }
 ```
 
-Webhook の URL は秘密として扱う。
-設定ファイルには書かず、権限 600 のファイルに置く。
+`goals.cautionPercent` は `goals.warnPercent` より小さくする。
+Webhook の URL は権限 600 のファイルに保存し、設定にはファイルのパスを書く。
+Slack Bot には `chat:write` スコープを付け、投稿先のチャンネルへ招待する。
 
-| 目標と通知の設定項目        | 既定値  | 内容                                                                                         |
-| --------------------------- | ------- | -------------------------------------------------------------------------------------------- |
-| `goals.cautionPercent`      | `70`    | 「注意（caution）」通知を送る上限使用率（%）。                                               |
-| `goals.warnPercent`         | `90`    | 「警告（critical）」通知を送る上限使用率（%）。`tabane status` が終了コード 2 を返す閾値。   |
-| `notify.desktop`            | `false` | デスクトップ通知を送る（macOS は `osascript`、Linux は `notify-send`）。                     |
-| `notify.webhookUrlFile`     | 未設定  | HTTPS の Incoming Webhook URL（Slack と Discord 互換）を収めた権限 600 のファイル。          |
-| `notify.slack.botTokenFile` | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を収めた権限 600 のファイル。 |
-| `notify.slack.botTokenEnv`  | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を入れる環境変数名。          |
-| `notify.slack.channel`      | 未設定  | `chat.postMessage` の投稿先 Slack チャンネル（Bot をチャンネルへ招待しておく）。             |
+| 目標と通知の設定項目        | 既定値  | 内容                                                                                                                                                  |
+| --------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `goals.cautionPercent`      | `70`    | 「注意（caution）」通知を送る上限使用率（%）。                                                                                                        |
+| `goals.warnPercent`         | `90`    | 「警告（critical）」通知を送る上限使用率（%）。`tabane status` が終了コード 2 を返す閾値。                                                            |
+| `notify.desktop`            | `false` | デスクトップ通知を送る（macOS は `osascript`、Linux は `notify-send`）。                                                                              |
+| `notify.webhookUrlFile`     | 未設定  | HTTPS の Incoming Webhook URL（Slack と Discord 互換）を収めた権限 600 のファイル。                                                                   |
+| `notify.slack.botTokenFile` | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を収めた権限 600 のファイル。                                                          |
+| `notify.slack.botTokenEnv`  | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を入れる環境変数名。                                                                   |
+| `notify.slack.channel`      | 未設定  | 投稿先。80文字以内で、`C`、`G`、`D` のいずれかに6文字以上の英大文字または数字が続く ID、または `#` に1文字以上の英小文字、数字、`_`、`-` が続く名前。 |
 
 ### Claude Code の上限
 
@@ -230,6 +200,9 @@ tabane source test my-tool.json   # 手元のファイルに当てて確かめ�
 
 ### OpenRouter
 
+OpenRouter は設定で有効にする。
+次の設定では `credits` モードで有効になる。
+
 ```json
 { "sources": { "openrouter": { "mode": "credits" } } }
 ```
@@ -239,22 +212,23 @@ tabane source test my-tool.json   # 手元のファイルに当てて確かめ�
 
 ## コマンド
 
-| コマンド                                                   | 内容                                                                                                      |
-| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `tabane init`                                              | この機械の鍵と設定を作る                                                                                  |
-| `tabane collect [--backfill] [--no-publish] [--reencrypt]` | ログを読み、この機械の月ファイルを書いて送る（宛先の鍵を変えたあとは `--reencrypt` で全月を暗号化し直す） |
-| `tabane preview`                                           | `collect` が残す中身を、書き込まずに表示する                                                              |
-| `tabane status [--json]`                                   | 今の上限の枠を表示する。警告の閾値以上なら終了コード 2                                                    |
-| `tabane watch [--once] [--interval <分>]`                  | 警告の閾値で通知する                                                                                      |
-| `tabane serve [--port <番号>]`                             | 127.0.0.1 でダッシュボードを表示する                                                                      |
-| `tabane build [-o <ファイル>]`                             | ダッシュボードを1ファイルの HTML にする                                                                   |
-| `tabane source test <ファイル>`                            | 宣言型の定義を試す                                                                                        |
-| `tabane hook claude-statusline [--print]`                  | ステータスラインから Claude Code の上限を残す                                                             |
-| `tabane doctor`                                            | 設定、鍵、保存先、読み取り対象を点検する                                                                  |
+| コマンド                                                                                                                                                       | 内容                                                                                                                                                                                                                            |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tabane init --env <name> --storage <folder\|git\|rclone> --path <dir> [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>]` | この機械の鍵と設定を作る                                                                                                                                                                                                        |
+| `tabane collect [--backfill] [--no-publish] [--reencrypt]`                                                                                                     | ログを読み、この機械の月ファイルを書いて送る（宛先の鍵を変えたあとは `--reencrypt` で全月を暗号化し直す）                                                                                                                       |
+| `tabane preview`                                                                                                                                               | 台帳に反映する予定の変更を JSON で表示する                                                                                                                                                                                      |
+| `tabane status [--json]`                                                                                                                                       | 手元の上限の枠をアカウントごとに表示する。同じ CLI と枠に複数のアカウントがあるときは、テキスト出力で `account 1/2` のように番号を付ける。JSON には `account` と `accounts` が含まれる。警告の閾値に達すると終了コード 2 を返す |
+| `tabane watch [--once] [--ledger] [--interval <minutes>]`                                                                                                      | 注意と警告の閾値で通知する。`--ledger` では全機械の台帳を点検し、収集停止も通知する                                                                                                                                             |
+| `tabane serve [--port <n>]`                                                                                                                                    | 127.0.0.1 でダッシュボードを表示する                                                                                                                                                                                            |
+| `tabane build [-o, --output <file>]`                                                                                                                           | ダッシュボードを1ファイルの HTML にする                                                                                                                                                                                         |
+| `tabane source test <definition.json> [--days <n>]`                                                                                                            | 宣言型の定義を試す                                                                                                                                                                                                              |
+| `tabane hook claude-statusline [--print]`                                                                                                                      | ステータスラインから Claude Code の上限を残す                                                                                                                                                                                   |
+| `tabane doctor`                                                                                                                                                | 設定、鍵、保存先、読み取り対象を点検する                                                                                                                                                                                        |
 
 ## プライバシーとセキュリティ
 
-- 利用者が設定した保存先と API 以外には、何も送らない。利用統計も送らない。
+- 通信先は、設定した保存先、有効にした読み取り対象の API、設定した通知先である。
+  利用統計は送らない。
 - 鍵、設定、出力のファイルは権限 600 で作る。ほかの利用者が読める鍵ファイルと Webhook のファイルは、読み込みを拒否する。
 - ダッシュボードは外部のものを何も読み込まず、保存先から来た値はすべて無害化して表示する。
   ローカルのサーバーは、127.0.0.1 と localhost からの接続のうち、起動時に表示した乱数のトークンを含むものにだけ応える。
@@ -283,7 +257,7 @@ tabane は、利用者の保存先を通して複数の機械をまとめるこ�
 
 ```sh
 pnpm install
-pnpm check   # 型検査、lint、整形、テスト
+pnpm check   # 型検査、lint、整形検査、生成済みスキーマの検査、テスト
 pnpm build   # dist/tabane.mjs
 ```
 

@@ -8,8 +8,8 @@ PATH=/path/to/node/bin:/usr/local/bin:/usr/bin:/bin
 5 * * * * /path/to/tabane collect
 
 # Dashboard machine only: rebuild the static HTML dashboard every 15 minutes.
-# To publish for a web server, chain: && install -m 640 -g www-data "$HOME/.local/state/tabane/report.html" /var/www/tabane/index.html
+# To publish for a web server, chain: && install -m 640 -g web-group "$HOME/.local/state/tabane/report.html" /path/to/web-root/index.html
 */15 * * * * /path/to/tabane build -o "$HOME/.local/state/tabane/report.html"
 
-# Dashboard machine only: check rate-limit windows across all accounts every 15 minutes.
+# Dashboard machine only: check account windows and stopped collections every 15 minutes.
 */15 * * * * /path/to/tabane watch --once --ledger

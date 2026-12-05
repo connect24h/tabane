@@ -3,7 +3,7 @@
 # and point it at a mode-600 environment file that defines the variable named in botTokenEnv.
 
 [Unit]
-Description=Check tabane ledger rate-limit windows and send notifications
+Description=Check tabane account windows and stopped collections
 After=network-online.target
 
 [Service]

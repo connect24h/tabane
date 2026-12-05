@@ -1,7 +1,7 @@
 # Copy to ~/.config/systemd/user/tabane-build.service on the dashboard machine.
 # Edit: replace /path/to/tabane and %h/.local/state/tabane/report.html as needed.
 # Optional: uncomment ExecStartPost to copy the mode-600 report into a web server root
-# with group read access (replace www-data and /var/www/tabane/index.html).
+# with group read access (replace web-group and /path/to/web-root/index.html).
 
 [Unit]
 Description=Build the static tabane HTML dashboard
@@ -10,4 +10,4 @@ After=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/path/to/tabane build -o %h/.local/state/tabane/report.html
-# ExecStartPost=/usr/bin/install -m 640 -g www-data %h/.local/state/tabane/report.html /var/www/tabane/index.html
+# ExecStartPost=/usr/bin/install -m 640 -g web-group %h/.local/state/tabane/report.html /path/to/web-root/index.html
