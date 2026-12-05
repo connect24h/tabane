@@ -4,7 +4,7 @@
 import { basename } from 'node:path';
 import type { Config } from '../config/schema.ts';
 import { aggregateDays } from '../core/ledger/aggregate.ts';
-import { mergeLedger, recountStart } from '../core/ledger/merge.ts';
+import { mergeLedger, recountStart, withCollectionHeartbeat } from '../core/ledger/merge.ts';
 import type { LedgerMonth } from '../core/ledger/schema.ts';
 import { dayIn, startOfDay } from '../core/time.ts';
 import type { Id, LimitSnapshot, UsageEvent } from '../core/usage.ts';
@@ -36,7 +36,7 @@ export interface SourceFailure {
 
 /** Recounted usage, required rewrites and publication diagnostics. */
 export interface CollectResult {
-  /** Months whose content changed or whose storage format/recipients require rewriting */
+  /** Months to write for usage changes, a heartbeat or storage/recipient changes */
   readonly changed: readonly string[];
   /** The resulting months (for preview) */
   readonly months: Readonly<Record<string, LedgerMonth>>;
@@ -78,7 +78,10 @@ export async function collect(config: Config, ctx: AppContext, options: CollectO
   }
 
   const { months: existing, plainMonths } = await readOwnMonths(config, identities);
-  const firstRun = Object.keys(existing).length === 0;
+  // A heartbeat-only ledger still needs an initial backfill when logs become available.
+  const firstRun = Object.values(existing).every(
+    (month) => Object.keys(month.days).length === 0 && Object.keys(month.limits).length === 0,
+  );
   const since =
     firstRun || options.backfill === true
       ? new Date(0)
@@ -108,14 +111,19 @@ export async function collect(config: Config, ctx: AppContext, options: CollectO
     timeZone: config.timeZone,
   });
 
-  const changed = [
+  const rewrites = [
     ...new Set([
       ...merged.changed,
       ...(recipients === null ? [] : plainMonths),
       ...(options.reencrypt === true ? Object.keys(merged.months) : []),
     ]),
   ].sort();
-  const result = { changed, months: merged.months, failures, problems: built.problems };
+  const { months, changed } = withCollectionHeartbeat(
+    { months: merged.months, changed: rewrites },
+    { env: config.env, now, timeZone: config.timeZone },
+    write,
+  );
+  const result = { changed, months, failures, problems: built.problems };
   if (!write) return { ...result, written: [], published: false };
 
   const written =
@@ -124,9 +132,7 @@ export async function collect(config: Config, ctx: AppContext, options: CollectO
       : await writeMonths(
           config.storage.path,
           config.env,
-          recipients === null
-            ? { months: merged.months, changed, recipients: null }
-            : { months: merged.months, changed, recipients, encrypt },
+          recipients === null ? { months, changed, recipients: null } : { months, changed, recipients, encrypt },
         );
 
   const published = publish

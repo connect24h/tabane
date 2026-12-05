@@ -62,6 +62,37 @@ describe('redesigned dashboard', () => {
     expect(html).toContain(lang === 'ja' ? '30分前' : '30 min ago');
     expect(html).toContain(lang === 'ja' ? '週の枠の推移' : 'Weekly-window history');
   });
+  it.each([
+    ['en', 'Last collection', 'stopped', 'no collection for 31 h (last 2026-12-04 09:00)'],
+    ['ja', '最終収集', '停止', '31時間 collect されていません（最終 2026-12-04 09:00）'],
+  ] as const)('shows and safely escapes the %s collection outage', (lang, heading, badge, problem) => {
+    const env = '<lab&"test">';
+    const escapedEnv = '&lt;lab&amp;&quot;test&quot;&gt;';
+    const input = dashboardInput({
+      lang,
+      timeZone: 'Asia/Tokyo',
+      generatedAt: '2026-12-05T07:00:00Z',
+      months: [
+        ledger({ env, lastCollectedAt: '2026-12-04T00:00:00Z' }),
+        ledger({ env, month: '2026-11' }),
+        ledger({ env: 'idle', lastCollectedAt: '2026-12-05T06:00:00Z' }),
+      ],
+      problems: ['Storage warning'],
+    });
+    const html = renderDashboard(input);
+    const staticHtml = html.replace(/<script[\s\S]*?<\/script>/g, '');
+    const matrix = /<table class="matrix-table">[\s\S]*?<\/table>/.exec(staticHtml)?.[0];
+    expect(matrix).toContain(heading);
+    expect(matrix).toContain(escapedEnv);
+    expect(matrix).toContain('2026-12-04 09:00');
+    expect(matrix).toContain(`>${badge}</span>`);
+    expect(matrix?.split(`>${badge}</span>`)).toHaveLength(2);
+    expect(staticHtml).toContain(`<li>${escapedEnv}: ${problem}</li>`);
+    expect(staticHtml.split(problem)).toHaveLength(2);
+    expect(staticHtml).toContain('<li>Storage warning</li>');
+    expect(html).not.toContain(env);
+    expect(dataBlock(html)).not.toContain('<lab');
+  });
   it.each(['<img src=x onerror=alert(1)>', '"</script><script>alert(1)</script>', '<>&\u2028\u2029'])(
     'escapes ledger values in HTML and embedded JSON: %s',
     (attack) => {

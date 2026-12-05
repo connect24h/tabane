@@ -1,3 +1,5 @@
+import { dayIn } from '../core/time.ts';
+
 /** Escapes untrusted text for HTML text content and quoted attributes. */
 export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => {
@@ -50,4 +52,16 @@ export function formatDate(value: string | null, timeZone: string): string {
     minute: '2-digit',
     hourCycle: 'h23',
   }).format(new Date(value));
+}
+
+/** Formats a collection timestamp as a numeric local date and 24-hour time. */
+export function formatCollectionTime(value: string, timeZone: string): string {
+  const at = new Date(value);
+  const time = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(at);
+  return `${dayIn(at, timeZone)} ${time}`;
 }

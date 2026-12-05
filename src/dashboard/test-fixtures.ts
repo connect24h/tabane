@@ -1,6 +1,7 @@
 import type { LedgerMonth, LimitObservation, ModelDay } from '../core/ledger/schema.ts';
 import { accountWindows } from '../core/goals/accounts.ts';
 import { evaluateBudget } from '../core/goals/budgets.ts';
+import { collectionHealth } from '../core/goals/collection.ts';
 import { addDays, dayIn } from '../core/time.ts';
 import type { DashboardInput } from './input.ts';
 
@@ -29,12 +30,14 @@ export function ledger(overrides: Partial<LedgerMonth> = {}): LedgerMonth {
 
 /** Builds deterministic input without touching the clock or storage. */
 export function dashboardInput(overrides: Partial<DashboardInput> = {}): DashboardInput {
+  const { generatedAt = '2026-12-03T12:00:00Z', months = [] } = overrides;
   return {
-    generatedAt: '2026-12-03T12:00:00Z',
+    generatedAt,
     timeZone: 'Asia/Tokyo',
     lang: 'en',
     warnPercent: 90,
-    months: [],
+    months,
+    collection: collectionHealth(months, new Date(generatedAt), 26),
     windows: [],
     budgets: [],
     problems: [],

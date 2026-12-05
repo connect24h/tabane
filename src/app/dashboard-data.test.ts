@@ -28,7 +28,7 @@ it('passes the configured language and shared-account observations to the dashbo
       version: 1,
       env,
       month: '2026-12',
-      updatedAt: now.toISOString(),
+      updatedAt: env === 'laptop' ? '2026-12-04T09:00:00Z' : now.toISOString(),
       days: {},
       limits: { '2026-12-04': { claude: [{ name: '週', usedPercent, resetsAt, observedAt }] } },
     };
@@ -39,7 +39,7 @@ it('passes the configured language and shared-account observations to the dashbo
       env: 'laptop',
       storage: { type: 'folder', path: root },
       encryption: { enabled: false },
-      dashboard: { lang: 'ja' },
+      dashboard: { lang: 'ja', staleCollectHours: 2 },
     },
     { platform: process.platform, homeDir: root, localTimeZone: 'UTC' },
   );
@@ -52,6 +52,10 @@ it('passes the configured language and shared-account observations to the dashbo
   };
   const input = await loadDashboardInput(config, ctx);
   expect(input.lang).toBe('ja');
+  expect(input.collection).toEqual([
+    { env: 'desktop', lastCollectedAt: now.toISOString(), stale: false, source: 'updatedAt' },
+    { env: 'laptop', lastCollectedAt: '2026-12-04T09:00:00Z', stale: true, source: 'updatedAt' },
+  ]);
   expect(input.windows).toHaveLength(1);
   expect(input.windows[0]).toMatchObject({
     window: '7d',

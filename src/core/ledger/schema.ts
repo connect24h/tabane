@@ -64,6 +64,7 @@ export const ledgerMonthSchema = z
     month: monthSchema,
     timeZone: z.string().min(1).max(64).refine(isValidTimeZone, 'unknown time zone').optional(),
     updatedAt: isoTimestamp,
+    lastCollectedAt: isoTimestamp.optional(),
     days: z.record(daySchema, sourceDaysSchema).readonly(),
     limits: z.record(daySchema, sourceLimitsSchema).readonly(),
   })

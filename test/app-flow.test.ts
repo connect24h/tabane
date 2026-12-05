@@ -115,6 +115,7 @@ describe('app flow', () => {
     const dashboard = await loadDashboardInput({ ...config, encryption: { enabled: false } }, ctx);
     expect(dashboard.problems).toEqual([]);
     const month = dashboard.months.find((m) => m.env === 'laptop');
+    expect(month?.lastCollectedAt).toBe(NOW.toISOString());
     expect(month?.days['2026-12-02']?.claude?.['claude-opus-5-5']).toMatchObject({ input: 7, events: 1 });
     expect(month?.days['2026-12-03']?.claude?.['claude-opus-5-5']).toMatchObject({ input: 3, events: 1 });
   });

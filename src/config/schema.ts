@@ -171,6 +171,11 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
       dashboard: z
         .strictObject({
           lang: z.enum(['en', 'ja']).default('en'),
+          staleCollectHours: z
+            .number()
+            .min(1)
+            .max(24 * 90)
+            .default(26),
           /** The dashboard's age identity file (mode 600), used by `tabane serve` and `build` */
           identityFile: pathSchema.optional(),
         })
