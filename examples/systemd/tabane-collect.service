@@ -1,0 +1,11 @@
+# Copy to ~/.config/systemd/user/tabane-collect.service.
+# Edit: replace /path/to/tabane with the absolute path to the tabane binary
+# (and add your Node.js directory to PATH if Node is installed via a version manager).
+
+[Unit]
+Description=Collect AI CLI token usage with tabane
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/path/to/tabane collect

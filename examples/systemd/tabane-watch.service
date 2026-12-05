@@ -1,0 +1,12 @@
+# Copy to ~/.config/systemd/user/tabane-watch.service on the dashboard machine.
+# Edit: replace /path/to/tabane; if using notify.slack.botTokenEnv, uncomment EnvironmentFile
+# and point it at a mode-600 environment file that defines the variable named in botTokenEnv.
+
+[Unit]
+Description=Check tabane ledger rate-limit windows and send notifications
+After=network-online.target
+
+[Service]
+Type=oneshot
+# EnvironmentFile=%h/.config/tabane/watch.env
+ExecStart=/path/to/tabane watch --once --ledger

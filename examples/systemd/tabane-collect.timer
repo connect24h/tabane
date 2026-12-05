@@ -1,0 +1,14 @@
+# Copy to ~/.config/systemd/user/tabane-collect.timer.
+# Edit: adjust OnCalendar or RandomizedDelaySec if you want a different interval.
+# Enable with: systemctl --user daemon-reload && systemctl --user enable --now tabane-collect.timer
+
+[Unit]
+Description=Run tabane collect every hour
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=2m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

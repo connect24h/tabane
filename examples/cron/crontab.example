@@ -1,0 +1,15 @@
+# Example crontab for tabane (install with: crontab -e).
+# Edit: set PATH to include Node.js and tabane, replace /path/to/tabane and output paths,
+# and keep only the dashboard-machine lines on the machine that holds dashboard.key.
+
+PATH=/path/to/node/bin:/usr/local/bin:/usr/bin:/bin
+
+# Every machine: collect local CLI usage once an hour (stagger the minute per machine).
+5 * * * * /path/to/tabane collect
+
+# Dashboard machine only: rebuild the static HTML dashboard every 15 minutes.
+# To publish for a web server, chain: && install -m 640 -g www-data "$HOME/.local/state/tabane/report.html" /var/www/tabane/index.html
+*/15 * * * * /path/to/tabane build -o "$HOME/.local/state/tabane/report.html"
+
+# Dashboard machine only: check rate-limit windows across all accounts every 15 minutes.
+*/15 * * * * /path/to/tabane watch --once --ledger

@@ -84,6 +84,12 @@ tabane serve                 # http://127.0.0.1:7420/?token=... を表示する�
 tabane build -o report.html  # 1ファイルの HTML
 ```
 
+| ダッシュボード設定項目        | 既定値 | 内容                                                                               |
+| ----------------------------- | ------ | ---------------------------------------------------------------------------------- |
+| `dashboard.lang`              | `"en"` | 画面と通知の表示言語（`"en"` または `"ja"`）。日付は台帳の `timeZone` を使う。     |
+| `dashboard.identityFile`      | 未設定 | 全機械の月ファイルを復号するダッシュボードの秘密鍵。                               |
+| `dashboard.staleCollectHours` | `26`   | 収集が途絶えてからダッシュボードで機械を「停止」とし「問題」欄へ載せるまでの時間。 |
+
 ## 毎日動かす
 
 **Linux（systemd のユーザー単位）**
@@ -161,6 +167,16 @@ rclone を使う構成では、ダッシュボードの機械は、ほかの機�
 
 Webhook の URL は秘密として扱う。
 設定ファイルには書かず、権限 600 のファイルに置く。
+
+| 目標と通知の設定項目        | 既定値  | 内容                                                                                         |
+| --------------------------- | ------- | -------------------------------------------------------------------------------------------- |
+| `goals.cautionPercent`      | `70`    | 「注意（caution）」通知を送る上限使用率（%）。                                               |
+| `goals.warnPercent`         | `90`    | 「警告（critical）」通知を送る上限使用率（%）。`tabane status` が終了コード 2 を返す閾値。   |
+| `notify.desktop`            | `false` | デスクトップ通知を送る（macOS は `osascript`、Linux は `notify-send`）。                     |
+| `notify.webhookUrlFile`     | 未設定  | HTTPS の Incoming Webhook URL（Slack と Discord 互換）を収めた権限 600 のファイル。          |
+| `notify.slack.botTokenFile` | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を収めた権限 600 のファイル。 |
+| `notify.slack.botTokenEnv`  | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を入れる環境変数名。          |
+| `notify.slack.channel`      | 未設定  | `chat.postMessage` の投稿先 Slack チャンネル（Bot をチャンネルへ招待しておく）。             |
 
 ### Claude Code の上限
 
@@ -244,6 +260,18 @@ tabane source test my-tool.json   # 手元のファイルに当てて確かめ�
   ローカルのサーバーは、127.0.0.1 と localhost からの接続のうち、起動時に表示した乱数のトークンを含むものにだけ応える。
 
 脆弱性の報告方法は [SECURITY.md](SECURITY.md)、脅威と対策の一覧は [docs/threat-model.md](docs/threat-model.md) にある。
+
+## ドキュメント
+
+- [運用ガイド](docs/OPERATIONS.ja.md)（[English](docs/OPERATIONS.md)）：定期実行、機械の追加、認証付き公開、通知設定、更新と切り戻し、トラブルシューティング
+- [ダッシュボードの見方](docs/DASHBOARD.ja.md)（[English](docs/DASHBOARD.md)）：各セクションの説明、色とペース目盛り、あえて表示しない項目
+- [アーキテクチャ](docs/ARCHITECTURE.md)：層構成、台帳形式、暗号化モデル
+- [脅威モデル](docs/threat-model.md)：保護対象、プライバシー設計、脅威と対策
+- 定期実行のひな型：
+  - systemd：[tabane-collect.service](examples/systemd/tabane-collect.service)、[tabane-collect.timer](examples/systemd/tabane-collect.timer)、[tabane-build.service](examples/systemd/tabane-build.service)、[tabane-build.timer](examples/systemd/tabane-build.timer)、[tabane-watch.service](examples/systemd/tabane-watch.service)、[tabane-watch.timer](examples/systemd/tabane-watch.timer)
+  - cron：[crontab.example](examples/cron/crontab.example)
+  - launchd：[tabane-collect.plist](examples/launchd/tabane-collect.plist)
+  - Windows タスクスケジューラ：[register-tabane-collect.ps1](examples/windows/register-tabane-collect.ps1)
 
 ## 関連するツール
 
