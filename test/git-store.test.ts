@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -256,6 +256,77 @@ describe('git storage lock', () => {
     expect(now).toBe(start + 10 * minute);
     expect(run).not.toHaveBeenCalled();
     expect(await readFile(lock, 'utf8')).toBe(contents);
+  });
+
+  async function age(path: string, minutes: number): Promise<void> {
+    const time = new Date(start - minutes * minute);
+    await utimes(path, time, time);
+  }
+
+  it('keeps an empty lock younger than thirty minutes while its owner may still be writing', async () => {
+    await writeFile(lock, '');
+    await age(lock, 1);
+    const run = vi.fn<StoreDeps['run']>();
+    const isPidAlive = vi.fn(() => false);
+    const store = openStore({ type: 'git', path: root }, { run, gitLock: { now: () => now, sleep, isPidAlive } });
+    await expect(store.sync('machine-a')).rejects.toMatchObject({
+      code: 'STORAGE_FAILED',
+      message: 'Timed out after 10 minutes waiting for git storage lock',
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(isPidAlive).not.toHaveBeenCalled();
+    expect(await readFile(lock, 'utf8')).toBe('');
+  });
+
+  it.each([
+    ['empty', ''],
+    ['truncated', '{"pid":123'],
+    ['schema-invalid', JSON.stringify({ pid: 0, startedAt: 'synthetic' })],
+    ['null', 'null'],
+  ])('takes over a %s lock older than thirty minutes', async (_label, contents) => {
+    await writeFile(lock, contents);
+    await age(lock, 31);
+    const run = vi.fn<StoreDeps['run']>().mockImplementation(async () => {
+      expect(await readFile(lock, 'utf8')).toBe(JSON.stringify({ pid: process.pid, startedAt: start }) + '\n');
+      return { stdout: '' };
+    });
+    const store = openStore(
+      { type: 'git', path: root },
+      { run, gitLock: { now: () => now, sleep, isPidAlive: () => true } },
+    );
+    await store.sync('machine-a');
+    expect(run).toHaveBeenCalledOnce();
+    expect(await readdir(join(root, '.git'))).toEqual([]);
+  });
+
+  it('removes an old reap claim left by a crashed reaper before taking over the stale lock', async () => {
+    await writeFile(lock, JSON.stringify({ pid: owner, startedAt: start - 31 * minute }));
+    await writeFile(`${lock}.reap`, '');
+    await age(`${lock}.reap`, 31);
+    const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+    const store = openStore(
+      { type: 'git', path: root },
+      { run, gitLock: { now: () => now, sleep, isPidAlive: () => false } },
+    );
+    await store.sync('machine-a');
+    expect(run).toHaveBeenCalledOnce();
+    expect(await readdir(join(root, '.git'))).toEqual([]);
+  });
+
+  it.each([
+    ['larger than 256 bytes', () => writeFile(lock, 'x'.repeat(257))],
+    ['not a regular file', () => mkdir(lock)],
+  ])('never takes over an old lock that is %s', async (_label, create) => {
+    await create();
+    await age(lock, 60);
+    const run = vi.fn<StoreDeps['run']>();
+    const store = openStore(
+      { type: 'git', path: root },
+      { run, gitLock: { now: () => now, sleep, isPidAlive: () => false } },
+    );
+    await expect(store.sync('machine-a')).rejects.toMatchObject({ code: 'STORAGE_FAILED' });
+    expect(run).not.toHaveBeenCalled();
+    expect(await readdir(join(root, '.git'))).toEqual(['tabane.lock']);
   });
 });
 

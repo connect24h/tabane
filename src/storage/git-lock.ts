@@ -50,18 +50,29 @@ async function tryCreate(path: string, deps: GitLockDeps): Promise<boolean> {
   return true;
 }
 
+function parseOwner(text: string): z.infer<typeof ownerSchema> | undefined {
+  try {
+    const owner = ownerSchema.safeParse(JSON.parse(text));
+    return owner.success ? owner.data : undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+}
+
 async function staleLock(path: string, deps: GitLockDeps): Promise<BigIntStats | undefined> {
   try {
     const info = await lstat(path, { bigint: true });
     if (!info.isFile() || info.size > 256n) return undefined;
-    const text = await readFile(path, 'utf8');
-    const owner = ownerSchema.safeParse(JSON.parse(text));
-    if (owner.success && deps.now() - owner.data.startedAt > STALE_MS && !deps.isPidAlive(owner.data.pid)) {
-      return info;
+    const owner = parseOwner(await readFile(path, 'utf8'));
+    if (owner === undefined) {
+      // The owner may still be writing the record, or it died between create and write; only age tells.
+      return deps.now() - Number(info.mtimeMs) > STALE_MS ? info : undefined;
     }
+    if (deps.now() - owner.startedAt > STALE_MS && !deps.isPidAlive(owner.pid)) return info;
   } catch (error) {
-    // The owner may be writing the record or may already have released it.
-    if (!(error instanceof SyntaxError) && !hasCode(error, 'ENOENT')) throw error;
+    // The owner may already have released it.
+    if (!hasCode(error, 'ENOENT')) throw error;
   }
   return undefined;
 }
