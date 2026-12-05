@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -58,7 +58,15 @@ describe('rclone storage', () => {
     expect(run.mock.calls).toEqual([
       [
         'rclone',
-        ['copy', '--update', '--', 'synthetic:ledger/data/machine-a', join(root, 'data', 'machine-a')],
+        [
+          'copy',
+          '--update',
+          '--exclude',
+          '.tabane-*.tmp',
+          '--',
+          'synthetic:ledger/data/machine-a',
+          join(root, 'data', 'machine-a'),
+        ],
         { env: {} },
       ],
       [
@@ -91,7 +99,19 @@ describe('rclone storage', () => {
     await store.sync('machine-a');
     await store.publish('machine-a', 'synthetic', ['2026-11.json.age', '2026-12.json']);
     expect(run.mock.calls).toEqual([
-      ['rclone', ['copy', '--update', '--', 'synthetic:data/machine-a', join(root, 'data', 'machine-a')], { env: {} }],
+      [
+        'rclone',
+        [
+          'copy',
+          '--update',
+          '--exclude',
+          '.tabane-*.tmp',
+          '--',
+          'synthetic:data/machine-a',
+          join(root, 'data', 'machine-a'),
+        ],
+        { env: {} },
+      ],
       [
         'rclone',
         ['copy', '--exclude', '.tabane-*.tmp', '--', join(root, 'data', 'machine-a'), 'synthetic:data/machine-a'],
@@ -151,4 +171,70 @@ describe('rclone storage', () => {
     await expect(store.publish('../outside', 'synthetic', [])).rejects.toMatchObject({ code: 'STORAGE_FAILED' });
     expect(run).not.toHaveBeenCalled();
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'creates missing storage directories with mode 700 on sync and syncAll',
+    async () => {
+      const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+      const syncRoot = join(root, 'missing-sync');
+      await openStore({ type: 'rclone', path: syncRoot, remote: 'synthetic:' }, { run }).sync('machine-a');
+      for (const path of [syncRoot, join(syncRoot, 'data'), join(syncRoot, 'data', 'machine-a')]) {
+        expect((await stat(path)).mode & 0o777).toBe(0o700);
+      }
+
+      const syncAllRoot = join(root, 'missing-all');
+      await openStore({ type: 'rclone', path: syncAllRoot, remote: 'synthetic:' }, { run }).syncAll();
+      for (const path of [syncAllRoot, join(syncAllRoot, 'data')]) {
+        expect((await stat(path)).mode & 0o777).toBe(0o700);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === 'win32').each(['data', 'env'])(
+    'rejects a symlinked %s directory before invoking rclone',
+    async (component) => {
+      const outside = join(root, 'outside');
+      await mkdir(join(outside, 'machine-a'), { recursive: true });
+      if (component === 'data') await symlink(outside, join(root, 'data'));
+      else {
+        await mkdir(join(root, 'data'));
+        await symlink(join(outside, 'machine-a'), join(root, 'data', 'machine-a'));
+      }
+      const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+      const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+      await expect(store.sync('machine-a')).rejects.toMatchObject({
+        code: 'STORAGE_FAILED',
+        message: 'Cannot sync rclone storage',
+      });
+      if (component === 'data') {
+        await expect(store.syncAll()).rejects.toMatchObject({
+          code: 'STORAGE_FAILED',
+          message: 'Cannot sync rclone storage',
+        });
+      }
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['data', 'env'])(
+    'refuses a regular file in place of the %s directory before invoking rclone',
+    async (component) => {
+      const path = component === 'data' ? join(root, 'data') : join(root, 'data', 'machine-a');
+      if (component === 'env') await mkdir(join(root, 'data'));
+      await writeFile(path, 'synthetic');
+      const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+      const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+      await expect(store.sync('machine-a')).rejects.toMatchObject({
+        code: 'STORAGE_FAILED',
+        message: 'Cannot sync rclone storage',
+      });
+      if (component === 'data') {
+        await expect(store.syncAll()).rejects.toMatchObject({
+          code: 'STORAGE_FAILED',
+          message: 'Cannot sync rclone storage',
+        });
+      }
+      expect(run).not.toHaveBeenCalled();
+    },
+  );
 });
