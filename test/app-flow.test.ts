@@ -498,7 +498,9 @@ describe('app flow', () => {
 
     const status = await localStatus({ ...config, plugins: [plugin] }, ctx);
 
-    expect(status.failures).toEqual(['synthetic: invalid limit snapshot observedAt']);
+    expect(status.failures).toEqual([
+      expect.stringContaining('plugin synthetic returned invalid data: limits.observedAt'),
+    ]);
     expect(status.windows).toEqual([expect.objectContaining({ source: 'claude', usedPercent: 95 })]);
   });
 

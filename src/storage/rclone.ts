@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { lstat, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { TabaneError } from '../core/errors.ts';
@@ -8,6 +8,35 @@ import type { StorageConfig, Store, StoreDeps } from './store.ts';
 
 const failureSchema = z.object({ stderr: z.string() });
 const outputSchema = z.object({ stdout: z.string() });
+
+function hasCode(error: unknown, code: string): boolean {
+  return error instanceof Error && 'code' in error && error.code === code;
+}
+
+async function requireDirectory(path: string): Promise<void> {
+  if (!(await lstat(path)).isDirectory()) throw new Error('Expected a real directory');
+}
+
+async function createDirectory(path: string): Promise<void> {
+  try {
+    await requireDirectory(path);
+  } catch (error) {
+    if (!hasCode(error, 'ENOENT')) throw error;
+    try {
+      await mkdir(path, { mode: 0o700 });
+    } catch (createError) {
+      if (!hasCode(createError, 'EEXIST')) throw createError;
+    }
+    await requireDirectory(path);
+  }
+}
+
+async function prepareDataDirectory(root: string): Promise<string> {
+  const dataDir = join(root, 'data');
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  await createDirectory(dataDir);
+  return dataDir;
+}
 
 class RcloneStore implements Store {
   readonly root: string;
@@ -34,9 +63,10 @@ class RcloneStore implements Store {
   async sync(env: string): Promise<void> {
     try {
       const local = envDir(this.root, env);
-      await mkdir(local, { recursive: true });
+      await prepareDataDirectory(this.root);
+      await createDirectory(local);
       try {
-        await this.command(['copy', '--update', '--', this.remoteDir(env), local]);
+        await this.command(['copy', '--update', '--exclude', '.tabane-*.tmp', '--', this.remoteDir(env), local]);
       } catch (error) {
         const failure = failureSchema.safeParse(error);
         if (!failure.success || !failure.data.stderr.includes('directory not found')) throw error;
@@ -48,9 +78,8 @@ class RcloneStore implements Store {
 
   async syncAll(): Promise<void> {
     try {
-      const local = join(this.root, 'data');
+      const local = await prepareDataDirectory(this.root);
       const remote = `${this.remote}${this.remote.endsWith(':') ? '' : '/'}data`;
-      await mkdir(local, { recursive: true });
       try {
         await this.command(['copy', '--update', '--exclude', '.tabane-*.tmp', '--', remote, local]);
       } catch (error) {

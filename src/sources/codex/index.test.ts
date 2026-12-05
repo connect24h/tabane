@@ -82,6 +82,29 @@ it('selects the latest rate limits including secondary-only records', async () =
   ]);
 });
 
+it.each([
+  [-1, null],
+  [253402300800, null],
+  [253402300799.999, '9999-12-31T23:59:59.999Z'],
+])('handles reset epoch %s without dropping the token count record', async (resets_at, resetsAt) => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  await writeFile(
+    join(root, 'rollout-limits.jsonl'),
+    JSON.stringify({
+      timestamp: ctx.now.toISOString(),
+      payload: {
+        type: 'token_count',
+        info: { total_token_usage: { input_tokens: 10 } },
+        rate_limits: { primary: { used_percent: 30, resets_at } },
+      },
+    }),
+  );
+  const result = await createCodexSource({ sessionsDir: root }).read(ctx);
+  expect(result.events[0]?.tokens.input).toBe(10);
+  expect(result.limits?.windows).toEqual([{ name: 'window', usedPercent: 30, resetsAt }]);
+});
+
 it('returns empty results for missing directories and derives defaults without globals', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
   roots.push(root);

@@ -184,12 +184,16 @@ export async function readMonthFile(
 export async function writeMonths(root: string, env: string, options: WriteMonthsOptions): Promise<readonly string[]> {
   try {
     const dir = envDir(root, env);
-    const written: string[] = [];
-    for (const key of options.changed) {
-      const month = options.months[key];
-      if (!monthNameSchema.safeParse(key).success || month?.env !== env || month.month !== key) {
+    const months = options.changed.map((key) => {
+      const month = ledgerMonthSchema.parse(options.months[key]);
+      if (!monthNameSchema.safeParse(key).success || month.env !== env || month.month !== key) {
         throw new Error('Invalid month');
       }
+      return month;
+    });
+    const written: string[] = [];
+    for (const month of months) {
+      const key = month.month;
       const text = serializeMonth(month);
       const encrypted = options.recipients !== null;
       if (encrypted && options.recipients.length === 0) throw new Error('Missing recipients');

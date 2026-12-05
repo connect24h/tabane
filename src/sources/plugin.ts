@@ -64,6 +64,8 @@ const pluginEventSchema = z.object({
   costUsd: z.number().nonnegative().max(1e9).nullable().default(null),
 });
 
+const pluginLimitTimestamp = z.iso.datetime({ offset: true }).max(40).nullable().default(null);
+
 const pluginLimitsSchema = z.object({
   windows: z
     .array(
@@ -71,13 +73,13 @@ const pluginLimitsSchema = z.object({
         .object({
           name: z.string().min(1).max(50),
           usedPercent: z.number().min(0).max(100).nullable().default(null),
-          resetsAt: z.string().max(40).nullable().default(null),
+          resetsAt: pluginLimitTimestamp,
         })
         .readonly(),
     )
     .max(10)
     .readonly(),
-  observedAt: z.string().max(40).nullable().default(null),
+  observedAt: pluginLimitTimestamp,
   notes: z.array(z.string().max(200)).max(10).readonly().default([]),
 });
 
