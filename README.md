@@ -84,10 +84,11 @@ and group the stacked bars by location, CLI or model. It also shows account limi
 usage comparisons, weekly limit history, model share and a one-year activity calendar. Light/dark
 mode follows the system until you switch it manually; selections are not saved.
 
-| Dashboard config field   | Default | Description                                                                    |
-| ------------------------ | ------- | ------------------------------------------------------------------------------ |
-| `dashboard.lang`         | `"en"`  | Interface language: `"en"` or `"ja"`. Dates still use the ledger's `timeZone`. |
-| `dashboard.identityFile` | unset   | Private dashboard key used to decrypt every location's months.                 |
+| Dashboard config field        | Default | Description                                                                                 |
+| ----------------------------- | ------- | ------------------------------------------------------------------------------------------- |
+| `dashboard.lang`              | `"en"`  | Interface language: `"en"` or `"ja"`. Dates still use the ledger's `timeZone`.              |
+| `dashboard.identityFile`      | unset   | Private dashboard key used to decrypt every location's months.                              |
+| `dashboard.staleCollectHours` | `26`    | Hours without a collection before the dashboard marks a machine stopped under **Problems**. |
 
 For example, add `"dashboard": { "lang": "ja", "identityFile": "~/.config/tabane/dashboard.key" }`
 to the dashboard machine's config. Limits are grouped by CLI, window and reset times within five
@@ -171,6 +172,16 @@ The aim is to use what you pay for, without hitting the wall.
 ```
 
 The webhook URL is a secret: keep it in a file with mode 600, never in the config.
+
+| Goals and notification config field | Default | Description                                                                                      |
+| ----------------------------------- | ------- | ------------------------------------------------------------------------------------------------ |
+| `goals.cautionPercent`              | `70`    | Rate-limit usage percentage for `"caution"` notifications.                                       |
+| `goals.warnPercent`                 | `90`    | Rate-limit usage percentage for `"critical"` notifications and `tabane status` exit code 2.      |
+| `notify.desktop`                    | `false` | Send local desktop notifications (`osascript` on macOS, `notify-send` on Linux).                 |
+| `notify.webhookUrlFile`             | unset   | Mode-600 file holding an HTTPS incoming webhook URL (Slack- or Discord-compatible).              |
+| `notify.slack.botTokenFile`         | unset   | Mode-600 file holding a Slack bot token (`chat:write` scope) for `chat.postMessage`.             |
+| `notify.slack.botTokenEnv`          | unset   | Environment variable name holding a Slack bot token (`chat:write` scope) for `chat.postMessage`. |
+| `notify.slack.channel`              | unset   | Target Slack channel ID or name for `chat.postMessage` (the bot must be invited to the channel). |
 
 ### Claude Code rate limits
 
@@ -256,6 +267,18 @@ stored inside the shared storage folder.
   answers 127.0.0.1 / localhost requests that carry the random token it printed at start.
 
 See [SECURITY.md](SECURITY.md) to report a vulnerability, and [docs/threat-model.md](docs/threat-model.md).
+
+## Documentation
+
+- [Operations guide](docs/OPERATIONS.md) ([日本語](docs/OPERATIONS.ja.md)) — scheduling, adding machines, authenticated web hosting, notifications, upgrades, and troubleshooting
+- [Dashboard guide](docs/DASHBOARD.md) ([日本語](docs/DASHBOARD.ja.md)) — sections, limit colours, pace markers, and what is omitted
+- [Architecture](docs/ARCHITECTURE.md) — layers, ledger format, and encryption model
+- [Threat model](docs/threat-model.md) — assets, privacy guarantees, and mitigations
+- Scheduler examples:
+  - systemd: [tabane-collect.service](examples/systemd/tabane-collect.service), [tabane-collect.timer](examples/systemd/tabane-collect.timer), [tabane-build.service](examples/systemd/tabane-build.service), [tabane-build.timer](examples/systemd/tabane-build.timer), [tabane-watch.service](examples/systemd/tabane-watch.service), [tabane-watch.timer](examples/systemd/tabane-watch.timer)
+  - cron: [crontab.example](examples/cron/crontab.example)
+  - launchd: [tabane-collect.plist](examples/launchd/tabane-collect.plist)
+  - Windows Task Scheduler: [register-tabane-collect.ps1](examples/windows/register-tabane-collect.ps1)
 
 ## Related tools
 

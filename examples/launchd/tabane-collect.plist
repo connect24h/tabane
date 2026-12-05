@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copy to ~/Library/LaunchAgents/local.tabane.collect.plist.
+  Edit: replace /path/to/tabane with the absolute path to tabane, set PATH to include
+  the directory containing node, and replace /path/to/state/tabane with an absolute
+  writable directory for logs (launchd does not expand $HOME or ~).
+  Load with: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.tabane.collect.plist
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>local.tabane.collect</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/path/to/tabane</string>
+    <string>collect</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/path/to/node/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+
+  <!-- Run once every hour (3600 seconds) -->
+  <key>StartInterval</key>
+  <integer>3600</integer>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/path/to/state/tabane/collect.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>/path/to/state/tabane/collect.err.log</string>
+</dict>
+</plist>

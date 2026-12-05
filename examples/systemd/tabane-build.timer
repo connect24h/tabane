@@ -1,0 +1,13 @@
+# Copy to ~/.config/systemd/user/tabane-build.timer on the dashboard machine.
+# Edit: adjust OnCalendar if you want the HTML dashboard rebuilt more or less often.
+# Enable with: systemctl --user daemon-reload && systemctl --user enable --now tabane-build.timer
+
+[Unit]
+Description=Build the tabane HTML dashboard every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target
