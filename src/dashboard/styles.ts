@@ -62,6 +62,7 @@ h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 10px; l
 .fresh { margin-left: auto; font-size: 12px; color: var(--muted); }
 .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
 .badge.stale { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.matrix-table time + .badge { margin-inline-start: 6px; }
 .lim { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 10px 0; border-top: 1px solid var(--border); }
 .lim:first-of-type { border-top: 0; padding-top: 0; }
 .lim-label { display: flex; align-items: center; gap: 6px; font-size: 13px; }

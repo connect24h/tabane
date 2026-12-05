@@ -1,5 +1,6 @@
 import type { BudgetStatus } from '../core/goals/budgets.ts';
 import type { AccountWindow } from '../core/goals/accounts.ts';
+import type { CollectionHealth } from '../core/goals/collection.ts';
 import type { LedgerMonth } from '../core/ledger/schema.ts';
 
 /** Everything the dashboard shows. Built by the app layer; rendering is a pure function of it. */
@@ -14,6 +15,7 @@ export interface DashboardInput {
   readonly warnPercent: number;
   /** All machines, all months */
   readonly months: readonly LedgerMonth[];
+  readonly collection: readonly CollectionHealth[];
   readonly windows: readonly AccountWindow[];
   readonly budgets: readonly BudgetStatus[];
   /** Files that could not be read, already free of secrets and file contents */

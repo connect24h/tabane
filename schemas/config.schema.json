@@ -23,7 +23,12 @@
           "properties": {
             "type": { "type": "string", "const": "git" },
             "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
-            "branch": { "type": "string", "pattern": "^(?!-)(?!.*\\.\\.)[A-Za-z0-9._/-]{1,100}$" }
+            "branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]*$"
+            }
           },
           "required": ["type", "path"],
           "additionalProperties": false
@@ -33,7 +38,7 @@
           "properties": {
             "type": { "type": "string", "const": "rclone" },
             "path": { "type": "string", "minLength": 1, "maxLength": 1024 },
-            "remote": { "type": "string", "pattern": "^\\w[\\w. -]{0,63}:[^\\p{Cc}]{0,1024}$" }
+            "remote": { "type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}:[^\\s\\p{Cc}]{0,1024}$" }
           },
           "required": ["type", "path", "remote"],
           "additionalProperties": false
@@ -48,7 +53,7 @@
           "minItems": 1,
           "maxItems": 20,
           "type": "array",
-          "items": { "type": "string", "pattern": "^age1[0-9a-z]{58,2000}$" }
+          "items": { "type": "string", "pattern": "^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$" }
         },
         "identityFile": { "type": "string", "minLength": 1, "maxLength": 1024 }
       },
@@ -161,7 +166,11 @@
     "dashboard": {
       "default": {},
       "type": "object",
-      "properties": { "identityFile": { "type": "string", "minLength": 1, "maxLength": 1024 } },
+      "properties": {
+        "lang": { "default": "en", "type": "string", "enum": ["en", "ja"] },
+        "staleCollectHours": { "default": 26, "type": "number", "minimum": 1, "maximum": 2160 },
+        "identityFile": { "type": "string", "minLength": 1, "maxLength": 1024 }
+      },
       "additionalProperties": false
     }
   },

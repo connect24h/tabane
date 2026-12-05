@@ -40,6 +40,18 @@ describe('parseConfig', () => {
     expect(parseConfig({ ...minimal, dashboard: { lang: 'ja' } }, deps).dashboard.lang).toBe('ja');
     expect(() => parseConfig({ ...minimal, dashboard: { lang: 'fr' } }, deps)).toThrow();
   });
+  it('accepts dashboard collection thresholds from 1 hour through 90 days', () => {
+    for (const hours of [1, 26.5, 24 * 90]) {
+      expect(
+        parseConfig({ ...minimal, dashboard: { staleCollectHours: hours } }, deps).dashboard.staleCollectHours,
+      ).toBe(hours);
+    }
+    for (const hours of [0.99, 24 * 90 + 1, '26']) {
+      expect(codeOf(() => parseConfig({ ...minimal, dashboard: { staleCollectHours: hours } }, deps))).toBe(
+        'CONFIG_INVALID',
+      );
+    }
+  });
   it('fills defaults and expands paths', () => {
     const config = parseConfig(minimal, deps);
     expect(config.timeZone).toBe('Europe/Berlin');
@@ -56,7 +68,7 @@ describe('parseConfig', () => {
     expect(config.plugins).toEqual([]);
     expect(config.goals).toEqual({ warnPercent: 90, monthlyBudgetUsd: {} });
     expect(config.notify).toEqual({ desktop: false });
-    expect(config.dashboard).toEqual({ lang: 'en' });
+    expect(config.dashboard).toEqual({ lang: 'en', staleCollectHours: 26 });
   });
 
   it('falls back to UTC when the injected local zone is invalid', () => {

@@ -3,7 +3,7 @@ import type { BudgetStatus } from '../core/goals/budgets.ts';
 import { calendarChart, historyChart } from './charts.ts';
 import { CLIENT_SCRIPT } from './client.ts';
 import { compareSources, seriesColor } from './colors.ts';
-import { formatNumber, formatUsd } from './format.ts';
+import { formatCollectionTime, formatNumber, formatUsd } from './format.ts';
 import { ageLabel, dateLabel, label, messages, resetLabel, sourceLabel, windowLabel } from './i18n.ts';
 import type { DashboardInput } from './input.ts';
 import { h, renderNode, serializeData } from './nodes.ts';
@@ -174,6 +174,20 @@ function budgetCard(budget: BudgetStatus, input: DashboardInput): ViewNode {
   ]);
 }
 
+function collectionProblems(input: DashboardInput): readonly string[] {
+  const { collectionProblem } = messages(input.lang);
+  const now = Date.parse(input.generatedAt);
+  return input.collection
+    .filter(({ stale }) => stale)
+    .map(({ env, lastCollectedAt }) =>
+      label(collectionProblem, {
+        env,
+        hours: Math.floor((now - Date.parse(lastCollectedAt)) / (60 * 60 * 1000)),
+        at: formatCollectionTime(lastCollectedAt, input.timeZone),
+      }),
+    );
+}
+
 /** Renders a self-contained, bilingual dashboard with a static default view and safe selection data. */
 export function renderDashboard(input: DashboardInput): string {
   const t = messages(input.lang),
@@ -184,6 +198,7 @@ export function renderDashboard(input: DashboardInput): string {
     ...input.windows.map((account) => limitCard(account, input)),
     ...input.budgets.map((budget) => budgetCard(budget, input)),
   ];
+  const problems = [...input.problems, ...collectionProblems(input)];
   const sections = [
     h('section', {}, [
       h('div', { class: 'chart-head' }, [h('h2', {}, t.accountsTitle), h('span', { class: 'note' }, t.accountsNote)]),
@@ -257,14 +272,14 @@ export function renderDashboard(input: DashboardInput): string {
         ),
       ),
     ]),
-    ...(input.problems.length > 0
+    ...(problems.length > 0
       ? [
           h('section', { class: 'card', id: 'problems' }, [
             h('h2', {}, t.problems),
             h(
               'ul',
               {},
-              input.problems.map((problem) => h('li', {}, problem)),
+              problems.map((problem) => h('li', {}, problem)),
             ),
           ]),
         ]

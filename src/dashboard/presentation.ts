@@ -1,6 +1,6 @@
 import { barChart, sparkline } from './charts.ts';
 import { modelColors, seriesColor } from './colors.ts';
-import { formatNumber, formatUsd } from './format.ts';
+import { formatCollectionTime, formatNumber, formatUsd } from './format.ts';
 import { ageLabel, dayLabel, label, messages, sourceLabel } from './i18n.ts';
 import type { DashboardInput } from './input.ts';
 import { h } from './nodes.ts';
@@ -24,6 +24,7 @@ interface Context {
   readonly input: DashboardInput;
   readonly names: Readonly<Record<Group, readonly string[]>>;
   readonly modelColors: ReadonlyMap<string, string>;
+  readonly collectionCells: ReadonlyMap<string, ViewNode>;
 }
 
 function kpiValue(key: keyof RangeView['kpis'], metric: Metric, range: RangeView, input: DashboardInput): string {
@@ -68,6 +69,7 @@ function matrix(range: RangeView, ctx: Context): ViewNode {
     h('th', { scope: 'col', class: 'n' }, t.total),
     h('th', { scope: 'col' }, t.lastUsed),
     h('th', { scope: 'col' }, t.observation),
+    h('th', { scope: 'col' }, t.lastCollection),
   ]);
   const rows = range.locations.map((row) => {
     const values = row.sources.map(({ tokens }) => {
@@ -97,12 +99,26 @@ function matrix(range: RangeView, ctx: Context): ViewNode {
       h('td', { class: 'n' }, [h('b', {}, formatNumber(row.tokens))]),
       h('td', { class: 't' }, dayLabel(row.lastUsedDay, range.end, ctx.input.lang)),
       h('td', { class: 't' }, observation),
+      ctx.collectionCells.get(row.env) ?? h('td', { class: 't' }, t.unknown),
     ]);
   });
   return h('table', { class: 'matrix-table' }, [
     h('thead', {}, [header]),
-    h('tbody', {}, rows.length > 0 ? rows : [h('tr', {}, [h('td', { colspan: range.sources.length + 4 }, t.noData)])]),
+    h('tbody', {}, rows.length > 0 ? rows : [h('tr', {}, [h('td', { colspan: range.sources.length + 5 }, t.noData)])]),
   ]);
+}
+
+function collectionCells(input: DashboardInput): ReadonlyMap<string, ViewNode> {
+  const { collectionStopped } = messages(input.lang);
+  return new Map(
+    input.collection.map(({ env, lastCollectedAt, stale }) => [
+      env,
+      h('td', { class: 't' }, [
+        h('time', { datetime: lastCollectedAt }, formatCollectionTime(lastCollectedAt, input.timeZone)),
+        ...(stale ? [h('span', { class: 'badge stale' }, collectionStopped)] : []),
+      ]),
+    ]),
+  );
 }
 
 function share(range: RangeView, ctx: Context): ViewNode {
@@ -193,6 +209,7 @@ export function prepareDashboard(input: DashboardInput, view: DashboardView): Da
       model: models.map((entry) => entry.model),
     },
     modelColors: modelColors(models, view.ranges[365].sources),
+    collectionCells: collectionCells(input),
   };
   return {
     ranges: {

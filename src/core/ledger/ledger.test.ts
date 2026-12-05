@@ -226,6 +226,16 @@ describe('serializeMonth and ledgerMonthSchema', () => {
     expect(ledgerMonthSchema.parse(JSON.parse(text))).toEqual(month);
   });
 
+  it('accepts version 1 months with or without a heartbeat and still strips unknown fields', () => {
+    const lastCollectedAt = '2026-12-03T22:00:00+09:00';
+    expect(ledgerMonthSchema.parse({ ...month, futureField: true })).toEqual(month);
+    expect(ledgerMonthSchema.parse({ ...month, lastCollectedAt, futureField: true })).toEqual({
+      ...month,
+      lastCollectedAt,
+    });
+    expect(ledgerMonthSchema.safeParse({ ...month, lastCollectedAt: '2026-12-03' }).success).toBe(false);
+  });
+
   it.each([
     ['a wrong version', { ...month, version: 2 }],
     ['an invalid env', { ...month, env: 'My Laptop' }],

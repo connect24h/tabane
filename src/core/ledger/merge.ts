@@ -13,6 +13,9 @@ import { serializeMonth } from './serialize.ts';
 /** Number of days recounted on every run; well below the 30 days after which Claude Code deletes old logs. */
 export const RECOUNT_DAYS = 14;
 
+/** Minimum age of a stored collection timestamp before an idle run writes a heartbeat. */
+export const COLLECTION_HEARTBEAT_MS = 12 * 60 * 60 * 1000;
+
 /** First day of the recount window: today and the RECOUNT_DAYS - 1 days before it. */
 export function recountStart(now: Date, timeZone: string): Day {
   return addDays(dayIn(now, timeZone), -(RECOUNT_DAYS - 1));
@@ -34,6 +37,14 @@ export interface MergeResult {
   readonly months: Readonly<Record<string, LedgerMonth>>;
   /** Months whose content changed, sorted; these are the files to write. */
   readonly changed: readonly string[];
+}
+
+function emptyMonth(
+  month: string,
+  { env, timeZone }: Pick<MergeInput, 'env' | 'timeZone'>,
+  stamp: string,
+): LedgerMonth {
+  return { version: LEDGER_VERSION, env, month, timeZone, updatedAt: stamp, days: {}, limits: {} };
 }
 
 function mergeDay(existing: SourceDays | undefined, counted: SourceDays, inWindow: boolean): SourceDays {
@@ -66,21 +77,15 @@ function observationsOf(snapshot: LimitSnapshot): { day: Date; list: readonly Li
  * months changed. Inputs are not modified.
  */
 export function mergeLedger(input: MergeInput): MergeResult {
-  const { existing, env, counted, limits, now, timeZone } = input;
+  const { existing, counted, limits, now, timeZone } = input;
   const windowStart = recountStart(now, timeZone);
   const stamp = now.toISOString();
   const months: Record<string, LedgerMonth> = { ...existing };
 
-  const monthFor = (day: Day): LedgerMonth =>
-    months[monthOf(day)] ?? {
-      version: LEDGER_VERSION,
-      env,
-      month: monthOf(day),
-      timeZone,
-      updatedAt: stamp,
-      days: {},
-      limits: {},
-    };
+  const monthFor = (day: Day): LedgerMonth => {
+    const month = monthOf(day);
+    return months[month] ?? emptyMonth(month, input, stamp);
+  };
 
   for (const [day, sources] of Object.entries(counted)) {
     const month = monthFor(day);
@@ -109,4 +114,30 @@ export function mergeLedger(input: MergeInput): MergeResult {
     changed.push(key);
   }
   return { months, changed: changed.sort() };
+}
+
+/** Stamps the current month on planned writes and when an idle collect is due for a heartbeat. */
+export function withCollectionHeartbeat(
+  plan: MergeResult,
+  input: Pick<MergeInput, 'env' | 'now' | 'timeZone'>,
+  write: boolean,
+): MergeResult {
+  const { now, timeZone } = input;
+  const month = monthOf(dayIn(now, timeZone));
+  const current = plan.months[month];
+  const writingCurrent = plan.changed.includes(month);
+  const due =
+    current === undefined ||
+    now.getTime() - Date.parse(current.lastCollectedAt ?? current.updatedAt) > COLLECTION_HEARTBEAT_MS;
+  // Preview shows the heartbeat on planned usage writes without generating idle writes of its own.
+  if (!writingCurrent && !(write && due)) return plan;
+
+  const stamp = now.toISOString();
+  return {
+    months: {
+      ...plan.months,
+      [month]: { ...(current ?? emptyMonth(month, input, stamp)), lastCollectedAt: stamp },
+    },
+    changed: writingCurrent ? plan.changed : [...plan.changed, month].sort(),
+  };
 }
