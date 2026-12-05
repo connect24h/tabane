@@ -7,17 +7,23 @@ import type { CliIO } from '../io.ts';
 
 /** Checks windows sequentially, with an abortable delay after each completed check. */
 export async function watchCommand(args: readonly string[], io: CliIO): Promise<number> {
-  const { values } = parseOptions(args, { once: { type: 'boolean' }, interval: { type: 'string', default: '15' } });
+  const { values } = parseOptions(args, {
+    once: { type: 'boolean' },
+    ledger: { type: 'boolean' },
+    interval: { type: 'string', default: '15' },
+  });
   if (values.help) {
     io.stdout.write(
-      'Usage: tabane watch [--once] [--interval <minutes>]\nCheck local windows and notify; default interval: 15 minutes.\n',
+      'Usage: tabane watch [--once] [--ledger] [--interval <minutes>]\n' +
+        'Notify when local account windows reach caution or critical thresholds. Default interval: 15 minutes.\n' +
+        '--ledger checks all machines in shared storage using the dashboard identity.\n',
     );
     return 0;
   }
   const { interval } = parseInput(z.object({ interval: integerOption(Math.floor(2_147_483_647 / 60_000)) }), values);
   const config = await loadAppConfig(io.context);
   while (!io.signal?.aborted) {
-    const result = await watchOnce(config, io.context);
+    const result = await watchOnce(config, io.context, { ledger: values.ledger === true });
     for (const sent of result.sent) io.stdout.write(`${sent}\n`);
     for (const error of result.errors) io.stderr.write(`Warning: ${error}\n`);
     if (values.once || io.signal?.aborted) break;

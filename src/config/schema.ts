@@ -124,6 +124,12 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
     return { enabled: true, recipients: value.recipients, identityFile: value.identityFile };
   });
 
+  // The strict alternatives also express mutually exclusive token references in JSON Schema.
+  const slackChannel = z
+    .string()
+    .max(80)
+    .regex(/^(?:[CGD][A-Z0-9]{6,}|#[a-z0-9_-]+)$/, 'must be a Slack channel ID or #name');
+
   return z
     .strictObject({
       /** Lets editors find the JSON Schema; ignored by tabane */
@@ -154,17 +160,35 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
       plugins: z.array(pathSchema).max(MAX_PLUGINS).readonly().default([]),
       goals: z
         .strictObject({
+          cautionPercent: z.number().min(1).max(100).default(70),
           warnPercent: z.number().min(1).max(100).default(90),
           /** source id -> monthly budget in USD */
           monthlyBudgetUsd: z.record(idSchema, z.number().positive()).readonly().default({}),
         })
         .prefault({})
+        .refine(({ cautionPercent, warnPercent }) => cautionPercent < warnPercent, {
+          path: ['cautionPercent'],
+          error: 'must be lower than goals.warnPercent',
+        })
         .readonly(),
       notify: z
         .strictObject({
           desktop: z.boolean().default(false),
           /** File (mode 600) holding the webhook URL; the URL itself is a secret */
           webhookUrlFile: pathSchema.optional(),
+          slack: z
+            .union([
+              z.strictObject({
+                botTokenFile: pathSchema,
+                channel: slackChannel,
+              }),
+              z.strictObject({
+                botTokenEnv: envVarNameSchema,
+                channel: slackChannel,
+              }),
+            ])
+            .readonly()
+            .optional(),
         })
         .prefault({})
         .readonly(),

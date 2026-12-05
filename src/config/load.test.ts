@@ -54,9 +54,38 @@ describe('parseConfig', () => {
     expect(config.sources.openrouter).toEqual({ enabled: false, mode: 'credits' });
     expect(config.customSources).toEqual([]);
     expect(config.plugins).toEqual([]);
-    expect(config.goals).toEqual({ warnPercent: 90, monthlyBudgetUsd: {} });
+    expect(config.goals).toEqual({ cautionPercent: 70, warnPercent: 90, monthlyBudgetUsd: {} });
     expect(config.notify).toEqual({ desktop: false });
     expect(config.dashboard).toEqual({ lang: 'en' });
+  });
+
+  it.each([90, 95])('rejects cautionPercent %i at or above warnPercent', (cautionPercent) => {
+    expect(() => parseConfig({ ...minimal, goals: { cautionPercent } }, deps)).toThrow(
+      'goals.cautionPercent: must be lower than goals.warnPercent',
+    );
+  });
+
+  it('accepts one Slack credential reference with a channel ID or name', () => {
+    const withSlack = (slack: unknown) => parseConfig({ ...minimal, notify: { slack } }, deps).notify.slack;
+    expect(withSlack({ botTokenFile: '~/slack-token', channel: 'C0123ABCD' })).toEqual({
+      botTokenFile: '/home/user/slack-token',
+      channel: 'C0123ABCD',
+    });
+    expect(withSlack({ botTokenEnv: 'SLACK_BOT_TOKEN', channel: '#limit-alerts' })).toEqual({
+      botTokenEnv: 'SLACK_BOT_TOKEN',
+      channel: '#limit-alerts',
+    });
+  });
+
+  it.each([
+    { channel: '#alerts' },
+    { channel: '#alerts', botTokenEnv: 'BOT_TOKEN', botTokenFile: '~/token' },
+    { channel: '#has space', botTokenEnv: 'BOT_TOKEN' },
+    { channel: '#' + 'a'.repeat(80), botTokenEnv: 'BOT_TOKEN' },
+    { channel: '#alerts', botTokenEnv: 'has space' },
+    { channel: '#alerts', botTokenEnv: 'BOT_TOKEN', extra: true },
+  ])('rejects invalid Slack config %j', (slack) => {
+    expect(() => parseConfig({ ...minimal, notify: { slack } }, deps)).toThrow('notify.slack');
   });
 
   it('falls back to UTC when the injected local zone is invalid', () => {
@@ -139,6 +168,7 @@ describe('parseConfig', () => {
     ],
     ['an unknown top-level key', { colour: 'blue' }, 'unknown key "colour"'],
     ['a bad warnPercent', { goals: { warnPercent: 0 } }, 'goals.warnPercent'],
+    ['a bad cautionPercent', { goals: { cautionPercent: 0 } }, 'goals.cautionPercent'],
     ['a bad budget key', { goals: { monthlyBudgetUsd: { 'Bad Id': 3 } } }, 'goals.monthlyBudgetUsd'],
     ['a bad source object', { sources: { codex: { enabled: 'yes' } } }, 'sources.codex.enabled'],
     ['a bad env var name', { sources: { openrouter: { keyEnv: 'has space' } } }, 'sources.openrouter.keyEnv'],
@@ -174,12 +204,18 @@ describe('parseConfig', () => {
       { notify: { webhookUrlFile: 'https://hooks.example.invalid/T000/B000/XXXX' } },
       'notify.webhookUrlFile',
     ],
+    [
+      'a Slack bot token',
+      { notify: { slack: { channel: '#alerts', botTokenFile: `~/xoxb-${'0'.repeat(24)}` } } },
+      'notify.slack.botTokenFile',
+    ],
   ])('refuses %s pasted into the config without echoing it', (_name, patch, path) => {
     const message = messageOf(() => parseConfig({ ...minimal, ...patch }, deps));
     expect(message).toContain(`${path}: looks like a secret`);
     expect(message).not.toContain('AGE-SECRET-KEY');
     expect(message).not.toContain('sk-or');
     expect(message).not.toContain('example.invalid');
+    expect(message).not.toContain('xoxb-');
   });
 });
 

@@ -23,7 +23,7 @@ export async function statusCommand(args: readonly string[], io: CliIO): Promise
   const { values } = parseOptions(args, { json: { type: 'boolean' } });
   if (values.help) {
     io.stdout.write(
-      'Usage: tabane status [--json]\nShow local rate-limit windows. Exit 2 when any window reaches the warning threshold.\n',
+      'Usage: tabane status [--json]\nShow local rate-limit windows by account. Exit 2 when any window reaches the warning threshold.\n',
     );
     return 0;
   }
@@ -38,9 +38,9 @@ export async function statusCommand(args: readonly string[], io: CliIO): Promise
       io.stderr.write('No rate-limit windows seen in the last 24 hours. For Claude, set up the status-line hook.\n');
     for (const window of status.windows) {
       const reset = formatReset(window.resetsAt, io.context.now(), config.timeZone);
-      io.stdout.write(
-        `${window.source} ${window.window}  ${Math.round(window.usedPercent)}%  ${window.level}  resets ${reset}\n`,
-      );
+      const account = window.accounts > 1 ? ` account ${window.account}/${window.accounts}` : '';
+      const usage = window.usedPercent === null ? 'unknown' : `${Math.round(window.usedPercent)}%`;
+      io.stdout.write(`${window.source} ${window.window}${account}  ${usage}  ${window.level}  resets ${reset}\n`);
     }
   }
   return status.warning ? 2 : status.failures.length > 0 ? 1 : 0;

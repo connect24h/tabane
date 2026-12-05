@@ -2,9 +2,10 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appConfigPath } from '../app/config.ts';
 import type { AppContext } from '../app/context.ts';
+import { encrypt } from '../crypto/age.ts';
 import { main } from './main.ts';
 
 let home: string;
@@ -128,6 +129,40 @@ describe('CLI', () => {
     expect((await invoke(['status', '--json'])).stdout).toContain('"windows"');
   });
 
+  it('numbers distinct local accounts for the same source and normalized window', async () => {
+    await init();
+    const plugin = join(home, 'limits.mjs');
+    await writeFile(
+      plugin,
+      `export default {
+        id: 'synthetic-source',
+        read() {
+          return { events: [], limits: {
+            observedAt: '2026-12-03T12:00:00Z',
+            windows: [
+              { name: '7d', usedPercent: 72, resetsAt: '2026-12-07T12:00:00Z' },
+              { name: '週', usedPercent: 93, resetsAt: '2026-12-08T12:00:00Z' },
+            ],
+          } };
+        },
+      };`,
+      { mode: 0o600 },
+    );
+    const file = appConfigPath(ctx);
+    const raw = await readFile(file, 'utf-8');
+    await writeFile(
+      file,
+      raw.replace('"timeZone": "UTC",', `"timeZone": "UTC", "plugins": [${JSON.stringify(plugin)}],`),
+    );
+
+    const result = await invoke(['status']);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toMatch(/synthetic-source 7d account 1\/2\s+72%/);
+    expect(result.stdout).toMatch(/synthetic-source 7d account 2\/2\s+93%/);
+    expect((await invoke(['status', '--help'])).stdout).toContain('account');
+  });
+
   it('reports a missing config with an actionable hint', async () => {
     const result = await invoke(['status']);
     expect(result.code).toBe(1);
@@ -244,8 +279,53 @@ describe('CLI', () => {
     ctx = { ...ctx, run: () => Promise.resolve({ stdout: '' }) };
     const successful = await invoke(['watch', '--once']);
     expect(successful.code).toBe(0);
-    expect(successful.stdout).toContain('claude 5h window at 93%');
+    expect(successful.stdout).toContain('claude 5h window 93% (critical)');
     expect(successful.stderr).toBe('');
+  });
+
+  it('watch --ledger syncs and decrypts multiple environments, sending once per distinct account', async () => {
+    const setup = await init();
+    const recipient = /Dashboard public key: (age1\w+)/.exec(setup.stdout)?.[1];
+    if (recipient === undefined) throw new Error('Missing synthetic dashboard recipient');
+    const file = appConfigPath(ctx);
+    const raw = await readFile(file, 'utf-8');
+    await writeFile(
+      file,
+      raw
+        .replace('"type": "folder",', '"type": "rclone", "remote": "synthetic:ledger",')
+        .replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"desktop": true},'),
+    );
+    const command = vi.fn<AppContext['run']>().mockResolvedValue({ stdout: '' });
+    ctx = { ...ctx, run: command };
+    const observations = [
+      { env: 'lab', observedAt: '2026-12-03T11:50:00Z', resetsAt: '2026-12-07T12:01:00Z', usedPercent: 93 },
+      { env: 'desk', observedAt: '2026-12-03T11:59:00Z', resetsAt: '2026-12-07T12:00:00Z', usedPercent: 72 },
+      { env: 'travel', observedAt: '2026-12-03T11:58:00Z', resetsAt: '2026-12-07T12:06:00Z', usedPercent: 95 },
+    ];
+    for (const { env, ...observation } of observations) {
+      const dir = join(home, 'ledger', 'data', env);
+      await mkdir(dir, { recursive: true });
+      const month = {
+        version: 1,
+        env,
+        month: '2026-12',
+        updatedAt: observation.observedAt,
+        days: {},
+        limits: { '2026-12-03': { codex: [{ name: '7d', ...observation }] } },
+      };
+      await writeFile(join(dir, '2026-12.json.age'), await encrypt(JSON.stringify(month), [recipient]));
+    }
+
+    expect((await invoke(['watch', '--help'])).stdout).toContain('--ledger');
+    expect(await invoke(['watch', '--once'])).toEqual({ code: 0, stdout: '', stderr: '' });
+    const result = await invoke(['watch', '--once', '--ledger']);
+    expect(result).toMatchObject({ code: 0, stderr: '' });
+    expect(result.stdout.trim().split('\n')).toEqual([
+      'tabane: codex weekly window 72% (caution, resets 2026-12-07 12:00, in 4 d)',
+      'tabane: codex weekly window 95% (critical, resets 2026-12-07 12:06, in 4 d)',
+    ]);
+    expect(command.mock.calls.map(([cmd]) => cmd)).toEqual(['rclone', 'notify-send', 'notify-send']);
+    expect((await invoke(['watch', '--ledger', '--once'])).stdout).toBe('');
   });
 
   it('serves a report until aborted and releases its listener', async () => {
