@@ -1,9 +1,10 @@
-// agy records no quota percentage; a quota-hit log line is the only available limit observation.
-// Origin: Antigravity CLI quota-hit lines observed in local logs, checked 2026-12-03.
+// Antigravity CLI exposes quota remaining fractions via status-line stdin and `agy usage --json`.
+// When no status-line snapshot is present, quota-hit lines in local logs provide a fallback.
+// Origin: Antigravity CLI status-line spec, `agy usage --json`, and local logs, checked 2026-12-05.
 import { basename } from 'node:path';
 import { z } from 'zod';
 import type { LimitSnapshot } from '../../core/usage.ts';
-import { findFiles, readLines } from '../files.ts';
+import { findFiles, readJsonFile, readLines } from '../files.ts';
 
 const QUOTA_LINE =
   /^E(\d{2})(\d{2}) (\d{2}):(\d{2}):(\d{2})\.\d+ .*Individual quota reached.*Resets in (?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/;
@@ -21,6 +22,100 @@ const quotaSchema = z.object({
 interface QuotaHit {
   readonly at: Date;
   readonly resetsAt: Date;
+}
+
+const bucketEntrySchema = z.object({
+  remaining_fraction: z.number().optional(),
+  reset_time: z.string().nullish(),
+});
+const usageBucketSchema = bucketEntrySchema.extend({
+  id: z.string().min(1),
+});
+const statusInputSchema = z.object({
+  observedAt: z.string().optional(),
+  quota: z.record(z.string(), bucketEntrySchema).nullish(),
+  command: z
+    .object({
+      name: z.string().optional(),
+      data: z
+        .object({
+          groups: z
+            .array(
+              z.object({
+                buckets: z.array(usageBucketSchema).optional(),
+              }),
+            )
+            .optional(),
+        })
+        .optional(),
+    })
+    .optional(),
+});
+
+const WINDOW_BUCKETS = [
+  { name: '5h', ids: ['gemini-5h', '3p-5h'] },
+  { name: '7d', ids: ['gemini-weekly', '3p-weekly'] },
+] as const;
+
+function parseIsoTimestamp(value: string | null | undefined, allowEpochZero: boolean): string | null {
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  const date = new Date(value.trim());
+  const millis = date.getTime();
+  if (!Number.isFinite(millis) || date.getUTCFullYear() > 9999) return null;
+  if (!allowEpochZero && millis <= 0) return null;
+  return millis >= 0 ? date.toISOString() : null;
+}
+
+function collectBuckets(
+  parsed: z.infer<typeof statusInputSchema>,
+): ReadonlyMap<string, z.infer<typeof bucketEntrySchema>> {
+  const buckets = new Map<string, z.infer<typeof bucketEntrySchema>>();
+  if (parsed.quota) {
+    for (const [id, entry] of Object.entries(parsed.quota)) {
+      if (entry.remaining_fraction !== undefined) buckets.set(id, entry);
+    }
+  }
+  for (const group of parsed.command?.data?.groups ?? []) {
+    for (const bucket of group.buckets ?? []) {
+      if (bucket.remaining_fraction !== undefined && !buckets.has(bucket.id)) buckets.set(bucket.id, bucket);
+    }
+  }
+  return buckets;
+}
+
+/** Parses Antigravity status-line stdin, `agy usage --json`, or a saved snapshot into rate-limit windows. */
+export function parseAgyStatusInput(json: unknown): LimitSnapshot {
+  const parsed = statusInputSchema.safeParse(json);
+  if (!parsed.success) return { windows: [], observedAt: null, notes: ['Invalid Antigravity status snapshot'] };
+  const buckets = collectBuckets(parsed.data);
+  const windows = WINDOW_BUCKETS.flatMap(({ name, ids }) => {
+    const match = ids.map((id) => buckets.get(id)).find((entry) => entry?.remaining_fraction !== undefined);
+    if (match?.remaining_fraction === undefined) return [];
+    const clampedRemaining = Math.min(1, Math.max(0, match.remaining_fraction));
+    const usedPercent = Math.round((1 - clampedRemaining) * 1000) / 10;
+    return [{ name, usedPercent, resetsAt: parseIsoTimestamp(match.reset_time, false) }];
+  });
+  return {
+    windows,
+    observedAt: parseIsoTimestamp(parsed.data.observedAt, true),
+    notes: windows.length === 0 ? ['Antigravity has not reported quota buckets yet'] : [],
+  };
+}
+
+/** Reads the newest valid Antigravity quota snapshot from the candidate paths. */
+export async function readAgyLimitSnapshot(
+  paths: readonly string[],
+  signal: AbortSignal,
+): Promise<LimitSnapshot | null> {
+  let best: LimitSnapshot | null = null;
+  for (const path of paths) {
+    const raw = await readJsonFile(path, statusInputSchema, signal);
+    if (!raw) continue;
+    const limits = parseAgyStatusInput(raw);
+    if (limits.windows.length === 0 || limits.observedAt === null) continue;
+    if (!best || limits.observedAt > (best.observedAt ?? '')) best = limits;
+  }
+  return best;
 }
 
 function parseHit(line: string, fileDate: string): QuotaHit | null {

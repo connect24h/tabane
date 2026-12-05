@@ -9,7 +9,7 @@ import type { UsageEvent } from '../../core/usage.ts';
 import { findFiles, readJsonLines } from '../files.ts';
 import type { Source, SourceContext } from '../source.ts';
 import { decodeAgyUsage } from './protobuf.ts';
-import { readAgyLimits } from './quota.ts';
+import { readAgyLimits, readAgyLimitSnapshot } from './quota.ts';
 
 const historySchema = z.object({
   conversationId: z.string().min(1).optional(),
@@ -52,14 +52,18 @@ function readDatabase(path: string, at: Date, signal: AbortSignal): readonly Usa
   return events;
 }
 
-/** Explicit root for Antigravity CLI's history, conversation databases and logs. */
+/** Explicit root for Antigravity CLI's history, conversation databases, logs, and status snapshots. */
 export interface AgySourceOptions {
   readonly baseDir: string;
+  readonly snapshotPaths?: readonly string[];
 }
 
-/** Computes the Antigravity data directory from an injected home directory. */
-export function agyDefaults(options: { readonly homeDir: string }): AgySourceOptions {
-  return { baseDir: join(options.homeDir, '.gemini/antigravity-cli') };
+/** Computes the Antigravity data directory and optional status snapshot path. */
+export function agyDefaults(options: { readonly homeDir: string; readonly stateDir?: string }): AgySourceOptions {
+  const baseDir = join(options.homeDir, '.gemini/antigravity-cli');
+  return options.stateDir === undefined
+    ? { baseDir }
+    : { baseDir, snapshotPaths: [join(options.stateDir, 'agy-status.json')] };
 }
 
 async function readEvents(baseDir: string, ctx: SourceContext): Promise<readonly UsageEvent[]> {
@@ -78,14 +82,31 @@ async function readEvents(baseDir: string, ctx: SourceContext): Promise<readonly
   return events;
 }
 
-/** Creates an Antigravity source using read-only SQLite and estimated protobuf usage. */
+/** Creates an Antigravity source using read-only SQLite, estimated protobuf usage, and quota snapshots/logs. */
 export function createAgySource(options: AgySourceOptions): Source {
   const { baseDir } = options;
+  const snapshotPaths = [...(options.snapshotPaths ?? [])];
   return {
     id: 'agy',
     async read(ctx) {
       const events = await readEvents(baseDir, ctx);
-      const limits = await readAgyLimits(join(baseDir, 'log'), ctx);
+      const [snapshot, logLimits] = await Promise.all([
+        snapshotPaths.length > 0 ? readAgyLimitSnapshot(snapshotPaths, ctx.signal) : Promise.resolve(null),
+        readAgyLimits(join(baseDir, 'log'), ctx),
+      ]);
+      const logHasNewerHit =
+        logLimits.windows.length > 0 &&
+        logLimits.observedAt !== null &&
+        snapshot?.observedAt !== null &&
+        snapshot?.observedAt !== undefined &&
+        logLimits.observedAt > snapshot.observedAt;
+      const limits =
+        snapshot && !logHasNewerHit
+          ? {
+              ...snapshot,
+              notes: [...snapshot.notes, 'Token counts are estimates read from the record structure'],
+            }
+          : logLimits;
       return { events, limits };
     },
   };

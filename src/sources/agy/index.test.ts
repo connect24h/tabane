@@ -100,4 +100,30 @@ it('returns empty results for missing directories and computes defaults', async 
   expect(result.events).toEqual([]);
   expect(result.limits?.windows).toEqual([]);
   expect(agyDefaults({ homeDir: root })).toEqual({ baseDir: join(root, '.gemini/antigravity-cli') });
+  expect(agyDefaults({ homeDir: root, stateDir: join(root, 'state') })).toEqual({
+    baseDir: join(root, '.gemini/antigravity-cli'),
+    snapshotPaths: [join(root, 'state', 'agy-status.json')],
+  });
+});
+
+it('prefers status-line quota snapshots over log-only fallback while preserving token note', async () => {
+  const root = await setup();
+  const snapshotPath = join(root, 'agy-status.json');
+  await writeFile(
+    snapshotPath,
+    JSON.stringify({
+      observedAt: '2026-01-03T00:00:00Z',
+      quota: {
+        'gemini-5h': { remaining_fraction: 0.9, reset_time: '2026-01-03T04:00:00Z' },
+        'gemini-weekly': { remaining_fraction: 0.85, reset_time: '2026-01-08T00:00:00Z' },
+      },
+    }),
+  );
+  const result = await createAgySource({ baseDir: root, snapshotPaths: [snapshotPath] }).read(ctx);
+  expect(result.limits?.observedAt).toBe('2026-01-03T00:00:00.000Z');
+  expect(result.limits?.windows).toEqual([
+    { name: '5h', usedPercent: 10, resetsAt: '2026-01-03T04:00:00.000Z' },
+    { name: '7d', usedPercent: 15, resetsAt: '2026-01-08T00:00:00.000Z' },
+  ]);
+  expect(result.limits?.notes).toContain('Token counts are estimates read from the record structure');
 });

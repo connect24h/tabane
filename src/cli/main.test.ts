@@ -185,6 +185,29 @@ describe('CLI', () => {
     expect(result).toEqual({ code: 0, stdout: '5h 42% · 7d 63%\n', stderr: '' });
   });
 
+  it('saves Antigravity statusline quota and reports it in tabane status without storing private fields', async () => {
+    await init();
+    const hookResult = await invoke(
+      ['hook', 'agy-statusline', '--print'],
+      JSON.stringify({
+        cwd: '/secret/workspace',
+        conversation_title: 'private-conversation-title',
+        quota: {
+          'gemini-5h': { remaining_fraction: 0.9, reset_time: '2026-12-03T15:00:00Z' },
+          'gemini-weekly': { remaining_fraction: 0.84, reset_time: '2026-12-08T12:00:00Z' },
+        },
+      }),
+    );
+    expect(hookResult).toEqual({ code: 0, stdout: '5h 10% · 7d 16%\n', stderr: '' });
+    const saved = await readFile(join(home, '.local/state/tabane/agy-status.json'), 'utf-8');
+    expect(saved).not.toContain('/secret/workspace');
+    expect(saved).not.toContain('private-conversation-title');
+    const status = await invoke(['status']);
+    expect(status.code).toBe(0);
+    expect(status.stdout).toContain('agy 5h  10%  ok  resets 15:00');
+    expect(status.stdout).toContain('agy 7d  16%  ok  resets 8 Dec, 12:00');
+  });
+
   it('silently tolerates hook write errors', async () => {
     const blocker = join(home, 'blocker');
     await writeFile(blocker, 'synthetic');

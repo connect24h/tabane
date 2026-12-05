@@ -1,9 +1,9 @@
-import { claudeStatusText, saveClaudeStatus } from '../../app/hook.ts';
+import { agyStatusText, claudeStatusText, saveAgyStatus, saveClaudeStatus } from '../../app/hook.ts';
 import { TabaneError } from '../../core/errors.ts';
 import { parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
 
-/** Claude Code's status line input is a few kilobytes; anything far larger is not it. */
+/** Status-line input is a few kilobytes; anything far larger is not it. */
 const MAX_STDIN_BYTES = 1024 * 1024;
 
 async function readStdin(io: CliIO): Promise<string> {
@@ -18,22 +18,24 @@ async function readStdin(io: CliIO): Promise<string> {
   return Buffer.concat(chunks).toString('utf-8');
 }
 
-/** Saves Claude status-line input, keeping all failures silent so the status line keeps working. */
+/** Saves status-line limit input, keeping all failures silent so the status line keeps working. */
 export async function hookCommand(args: readonly string[], io: CliIO): Promise<number> {
   const { values, positionals } = parseOptions(args, { print: { type: 'boolean' } }, true);
   if (values.help) {
     io.stdout.write(
-      'Usage: tabane hook claude-statusline [--print]\nRead Claude status JSON from stdin; --print shows window percentages. Failures stay silent.\n',
+      'Usage: tabane hook <claude-statusline|agy-statusline> [--print]\nRead status or usage JSON from stdin; --print shows window percentages. Failures stay silent.\n',
     );
     return 0;
   }
-  if (positionals.length !== 1 || positionals[0] !== 'claude-statusline')
-    throw new TabaneError('CONFIG_INVALID', 'Expected hook claude-statusline');
+  const target = positionals.length === 1 ? positionals[0] : undefined;
+  if (target !== 'claude-statusline' && target !== 'agy-statusline')
+    throw new TabaneError('CONFIG_INVALID', 'Expected hook claude-statusline or agy-statusline');
   try {
     const input = await readStdin(io);
-    const saved = await saveClaudeStatus(input, io.context);
+    const saved =
+      target === 'agy-statusline' ? await saveAgyStatus(input, io.context) : await saveClaudeStatus(input, io.context);
     if (!saved || !values.print) return 0;
-    const text = claudeStatusText(input);
+    const text = target === 'agy-statusline' ? agyStatusText(input) : claudeStatusText(input);
     if (text !== '') io.stdout.write(`${text}\n`);
   } catch {
     // A failed snapshot must never break another program's status-line command.

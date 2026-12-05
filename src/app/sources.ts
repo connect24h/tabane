@@ -48,7 +48,8 @@ function builtinSources(config: Config, ctx: AppContext): Source[] {
     );
   }
   if (agy.enabled) {
-    sources.push(createAgySource(agy.dir === undefined ? agyDefaults({ homeDir }) : { baseDir: agy.dir }));
+    const defaults = agyDefaults({ homeDir, stateDir: state });
+    sources.push(createAgySource(agy.dir === undefined ? defaults : { ...defaults, baseDir: agy.dir }));
   }
   if (grok.enabled) {
     sources.push(createGrokSource(grok.dir === undefined ? grokDefaults({ homeDir }) : { sessionsDir: grok.dir }));

@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { readAgyLimits } from './quota.ts';
+import { parseAgyStatusInput, readAgyLimitSnapshot, readAgyLimits } from './quota.ts';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -51,4 +51,81 @@ it('skips matching symlinks, directories and a symlinked log root', async () => 
   await symlink(logs, join(root, 'linked-logs'));
   expect((await readAgyLimits(join(root, 'linked-logs'), ctx)).observedAt).toBeNull();
   expect((await readAgyLimits(logs, ctx)).observedAt).toBe(ctx.now.toISOString());
+});
+
+it('parses Antigravity status-line quota payloads into 5h and 7d windows', () => {
+  const result = parseAgyStatusInput({
+    observedAt: '2026-12-05T02:00:00Z',
+    quota: {
+      'gemini-5h': { remaining_fraction: 0.899585, reset_time: '2026-12-05T05:35:15Z' },
+      'gemini-weekly': { remaining_fraction: 0.843762, reset_time: '2026-12-08T05:58:47Z' },
+    },
+  });
+  expect(result.observedAt).toBe('2026-12-05T02:00:00.000Z');
+  expect(result.windows).toEqual([
+    { name: '5h', usedPercent: 10, resetsAt: '2026-12-05T05:35:15.000Z' },
+    { name: '7d', usedPercent: 15.6, resetsAt: '2026-12-08T05:58:47.000Z' },
+  ]);
+  expect(result.notes).toEqual([]);
+});
+
+it('parses agy usage --json payloads and treats epoch-zero resets as null', () => {
+  const result = parseAgyStatusInput({
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [
+              { id: 'gemini-weekly', remaining_fraction: 0.843762, reset_time: '2026-12-08T05:58:47Z' },
+              { id: 'gemini-5h', remaining_fraction: 1, reset_time: '1970-01-01T00:00:00Z' },
+            ],
+          },
+          {
+            name: 'Claude and GPT models',
+            buckets: [{ id: '3p-weekly', remaining_fraction: 0.5, reset_time: '2026-12-09T00:00:00Z' }],
+          },
+        ],
+      },
+    },
+  });
+  expect(result.windows).toEqual([
+    { name: '5h', usedPercent: 0, resetsAt: null },
+    { name: '7d', usedPercent: 15.6, resetsAt: '2026-12-08T05:58:47.000Z' },
+  ]);
+});
+
+it('falls back to 3p buckets when gemini buckets are absent and ignores invalid inputs', () => {
+  const fallback = parseAgyStatusInput({
+    quota: {
+      '3p-5h': { remaining_fraction: 0.25, reset_time: '2026-12-05T05:00:00Z' },
+    },
+  });
+  expect(fallback.windows).toEqual([{ name: '5h', usedPercent: 75, resetsAt: '2026-12-05T05:00:00.000Z' }]);
+  expect(parseAgyStatusInput(null).windows).toEqual([]);
+  expect(parseAgyStatusInput({}).windows).toEqual([]);
+});
+
+it('reads the newest valid agy snapshot across paths', async () => {
+  const root = await setup();
+  const older = join(root, 'older.json');
+  const newer = join(root, 'newer.json');
+  await writeFile(
+    older,
+    JSON.stringify({
+      observedAt: '2026-12-05T01:00:00Z',
+      quota: { 'gemini-7d': { remaining_fraction: 0.5 }, 'gemini-weekly': { remaining_fraction: 0.5 } },
+    }),
+  );
+  await writeFile(
+    newer,
+    JSON.stringify({
+      observedAt: '2026-12-05T02:00:00Z',
+      quota: { 'gemini-weekly': { remaining_fraction: 0.8, reset_time: '2026-12-08T00:00:00Z' } },
+    }),
+  );
+  const snapshot = await readAgyLimitSnapshot([older, newer, join(root, 'missing.json')], new AbortController().signal);
+  expect(snapshot?.observedAt).toBe('2026-12-05T02:00:00.000Z');
+  expect(snapshot?.windows).toEqual([{ name: '7d', usedPercent: 20, resetsAt: '2026-12-08T00:00:00.000Z' }]);
 });
