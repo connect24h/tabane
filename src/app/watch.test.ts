@@ -1,14 +1,215 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { expect, it, onTestFinished, vi } from 'vitest';
+import { z } from 'zod';
 import { parseConfig } from '../config/load.ts';
+import { accountWindows } from '../core/goals/accounts.ts';
 import type { Fetch } from '../core/http.ts';
-import { dashboardInput } from '../dashboard/test-fixtures.ts';
+import { dashboardInput, ledger } from '../dashboard/test-fixtures.ts';
+import type { AppContext } from './context.ts';
 import { loadDashboardInput } from './dashboard-data.ts';
 import { watchOnce } from './watch.ts';
 
 vi.mock('./dashboard-data.ts');
+
+const NOW = '2026-12-05T07:00:00Z';
+const savedState = z.object({ notified: z.array(z.string()), resetTimes: z.record(z.string(), z.number()) });
+
+interface Reading {
+  readonly env: string;
+  readonly resetsAt: string | null;
+  readonly observedAt?: string;
+  readonly name?: string;
+  readonly usedPercent?: number;
+}
+
+async function watchFixture(options: { desktop?: boolean; webhook?: boolean } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-watch-'));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const statePath = join(root, 'watch-state.json');
+  const webhookUrlFile = join(root, 'webhook');
+  if (options.webhook) await writeFile(webhookUrlFile, 'https://hooks.example.invalid/synthetic', { mode: 0o600 });
+  const config = parseConfig(
+    {
+      env: 'machine-a',
+      timeZone: 'UTC',
+      storage: { type: 'folder', path: root },
+      encryption: { enabled: false },
+      notify: {
+        desktop: options.desktop ?? false,
+        ...(options.webhook ? { webhookUrlFile } : {}),
+        slack: { channel: '#alerts', botTokenEnv: 'BOT_TOKEN' },
+      },
+    },
+    { platform: 'linux', homeDir: root, localTimeZone: 'UTC' },
+  );
+  const fetch = vi.fn<Fetch>().mockImplementation(() => Promise.resolve(Response.json({ ok: true })));
+  const run = vi.fn<AppContext['run']>().mockResolvedValue({ stdout: '' });
+  const ctx: AppContext = {
+    environment: {
+      platform: 'linux',
+      homeDir: root,
+      variables: { TABANE_STATE_DIR: root, BOT_TOKEN: 'synthetic-token' },
+    },
+    localTimeZone: 'UTC',
+    now: () => new Date(NOW),
+    run,
+    fetch,
+  };
+  return {
+    fetch,
+    run,
+    writeState: (state: unknown, padding = '') =>
+      writeFile(statePath, JSON.stringify(state) + padding, { mode: 0o600 }),
+    readState: () => readFile(statePath, 'utf8'),
+    payload(index: number): unknown {
+      const body = fetch.mock.calls[index]?.[1].body;
+      return typeof body === 'string' ? JSON.parse(body) : undefined;
+    },
+    check(readings: readonly Reading[], now = NOW, collection: ReturnType<typeof dashboardInput>['collection'] = []) {
+      const months = readings.map(({ env, resetsAt, observedAt = now, name = '5h', usedPercent = 93 }) =>
+        ledger({ env, limits: { '2026-12-05': { claude: [{ name, usedPercent, resetsAt, observedAt }] } } }),
+      );
+      const windows = accountWindows(months, new Date(now), config.goals.warnPercent);
+      vi.mocked(loadDashboardInput).mockResolvedValue(dashboardInput({ windows, collection }));
+      return watchOnce(config, { ...ctx, now: () => new Date(now) }, { ledger: true });
+    },
+  };
+}
+
+it('deduplicates overlapping reset clusters one-to-one across runs', async () => {
+  const watch = await watchFixture();
+  const anchor = {
+    env: 'machine-a',
+    resetsAt: '2026-12-05T10:00:00Z',
+    observedAt: '2026-12-05T06:50:00Z',
+  };
+  const a = { env: 'machine-b', resetsAt: '2026-12-05T10:04:00Z' };
+  const b = { env: 'machine-c', resetsAt: '2026-12-05T10:05:30Z' };
+  const first = await watch.check([anchor, a, b]);
+  expect(first.warnings).toHaveLength(2);
+  expect(first.sent).toHaveLength(2);
+  expect(
+    (
+      await watch.check([
+        anchor,
+        { ...a, resetsAt: '2026-12-05T10:02:00Z' },
+        { ...b, resetsAt: '2026-12-05T10:10:30Z' },
+      ])
+    ).sent,
+  ).toEqual([]);
+});
+
+it('deduplicates unknown resets per environment when account positions change', async () => {
+  const watch = await watchFixture();
+  const a = { env: 'machine-a', resetsAt: null };
+  const b = { env: 'machine-b', resetsAt: null };
+  expect((await watch.check([a, b])).sent).toHaveLength(2);
+  expect((await watch.check([a, b], '2026-12-05T07:15:00Z')).sent).toEqual([]);
+  expect((await watch.check([b, { ...a, env: 'machine-c' }])).sent).toHaveLength(1);
+  expect((await watch.check([b])).sent).toEqual([]);
+});
+
+it('persists corrected resets even when no new notification is delivered', async () => {
+  const watch = await watchFixture();
+  const a = { env: 'machine-a', resetsAt: '2026-12-05T10:02:20Z' };
+  const corrected = '2026-12-05T10:06:20Z';
+  expect((await watch.check([a])).sent).toHaveLength(1);
+  expect((await watch.check([{ ...a, resetsAt: corrected }], '2026-12-05T10:01:00Z')).sent).toEqual([]);
+  expect(Object.values(savedState.parse(JSON.parse(await watch.readState())).resetTimes)).toEqual([
+    Date.parse(corrected),
+  ]);
+});
+
+it('suppresses a five-minute reset correction first observed after the old reset', async () => {
+  const watch = await watchFixture();
+  const a = { env: 'machine-a', resetsAt: '2026-12-05T10:02:20Z' };
+  expect((await watch.check([a])).sent).toHaveLength(1);
+  expect((await watch.check([{ ...a, resetsAt: '2026-12-05T10:07:20Z' }], '2026-12-05T10:03:00Z')).sent).toEqual([]);
+});
+
+it('migrates a legacy observation day for one unknown-reset account', async () => {
+  const watch = await watchFixture();
+  const a = { env: 'machine-a', resetsAt: null };
+  const b = { env: 'machine-b', resetsAt: null, usedPercent: 96 };
+  await watch.writeState({ notified: ['slack|claude|5h|2026-12-05'] });
+  expect((await watch.check([a, b])).sent).toEqual(['tabane: claude 5h window 96% (critical)']);
+  expect((await watch.check([{ ...a, usedPercent: 77 }, b])).sent).toEqual([]);
+});
+
+it.each(['window', 'environment'] as const)(
+  'sanitizes ledger %s names for desktop, Slack and webhooks',
+  async (kind) => {
+    const watch = await watchFixture({ desktop: true, webhook: true });
+    const name = '@\n\u202Eeveryone <!channel> <https://x.invalid|y>&';
+    const safeName = '@\u200Beveryone <!channel> <https://x.invalid|y>&';
+    const escaped = '@\u200Beveryone &lt;!channel&gt; &lt;https://x.invalid|y&gt;&amp;';
+    const message =
+      kind === 'window'
+        ? `tabane: claude ${safeName} window 93% (critical)`
+        : `tabane: ${safeName} has not collected for 31 h (last 12/4 00:00)`;
+    const text = message.replace(safeName, escaped);
+    const result =
+      kind === 'window'
+        ? await watch.check([{ env: 'machine-a', name, resetsAt: null }])
+        : await watch.check([], NOW, [
+            { env: name, stale: true, lastCollectedAt: '2026-12-04T00:00:00Z', source: 'heartbeat' },
+          ]);
+    expect.soft(result.sent).toEqual([message]);
+    expect.soft(watch.run).toHaveBeenCalledWith('notify-send', ['--', 'tabane', message], {});
+    expect.soft(watch.payload(0)).toEqual({
+      text,
+      content: text,
+      allowed_mentions: { parse: [] },
+    });
+    expect.soft(watch.payload(1)).toEqual({ channel: '#alerts', text });
+  },
+);
+
+it('ignores otherwise valid watch state over one MiB', async () => {
+  const watch = await watchFixture();
+  const resetsAt = '2026-12-05T10:00:00.000Z';
+  await watch.writeState(
+    { notified: [`slack|critical|claude|5h|${resetsAt}`], resetTimes: {} },
+    ' '.repeat(1024 * 1024),
+  );
+  expect((await watch.check([{ env: 'machine-a', resetsAt }])).sent).toHaveLength(1);
+  expect(Buffer.byteLength(await watch.readState())).toBeLessThan(1024 * 1024);
+});
+
+it('keeps the newest 1000 watch notifications and their reset times', async () => {
+  const watch = await watchFixture();
+  const resetsAt = '2026-12-05T10:00:00.000Z';
+  const targets = Array.from({ length: 1001 }, (_, index) => `claude|synthetic-${index}|${resetsAt}`);
+  await watch.writeState({
+    notified: targets.map((target) => `slack|caution|${target}`),
+    resetTimes: Object.fromEntries(targets.map((target) => [target, Date.parse(resetsAt)])),
+  });
+  expect((await watch.check([{ env: 'machine-a', resetsAt, usedPercent: 73 }])).sent).toHaveLength(1);
+  const state = await watch.readState();
+  const { notified, resetTimes } = savedState.parse(JSON.parse(state));
+  expect(notified).toHaveLength(1000);
+  expect(Object.keys(resetTimes)).toHaveLength(1000);
+  expect(state).not.toContain('synthetic-0|');
+  expect(state).not.toContain('synthetic-1|');
+  expect(state).toContain('synthetic-1000|');
+});
+
+it('drops usage-cycle notifications and reset metadata outside the 90-day horizon', async () => {
+  const watch = await watchFixture();
+  const past = '2026-08-01T10:00:00.000Z';
+  const future = '2027-04-01T10:00:00.000Z';
+  const targets = [`claude|past|${past}`, `claude|future|${future}`];
+  const stopped = 'slack|stopped|machine-b|2026-08-01T10:00:00Z';
+  await watch.writeState({
+    notified: [stopped, ...targets.map((target) => `slack|critical|${target}`)],
+    resetTimes: Object.fromEntries(targets.map((target) => [target, Date.parse(target.split('|').at(-1) ?? '')])),
+  });
+  expect((await watch.check([])).sent).toEqual([]);
+  const state: unknown = JSON.parse(await watch.readState());
+  expect(state).toEqual({ notified: [stopped], resetTimes: {} });
+});
 
 it('strips controls, caps the environment name and escapes Slack text in stopped alerts', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tabane-watch-'));
