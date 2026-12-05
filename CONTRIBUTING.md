@@ -7,7 +7,7 @@ same way. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first.
 
 ```sh
 pnpm install
-pnpm check      # typecheck + lint + format check + tests
+pnpm check      # typecheck + lint + format check + schema check + tests
 ```
 
 Node.js 22.5 or later and pnpm 10 are required.

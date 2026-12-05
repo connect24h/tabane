@@ -4,8 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { collect } from '../src/app/collect.ts';
+import type { AppContext } from '../src/app/context.ts';
+import { buildReport } from '../src/app/report.ts';
+import { openConfiguredStore } from '../src/app/store.ts';
+import { parseConfig } from '../src/config/load.ts';
 import { openStore } from '../src/storage/store.ts';
 import type { StoreDeps } from '../src/storage/store.ts';
+
+vi.mock('../src/app/store.ts', { spy: true });
 
 const exec = promisify(execFile);
 const run: StoreDeps['run'] = async (cmd, args, options) => {
@@ -82,6 +89,82 @@ describe('git storage lock', () => {
     await secondSync;
     expect(overlapped).toBe(false);
     expect(runSecond).toHaveBeenCalledOnce();
+    await expect(readFile(lock)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('makes a dashboard build started during collection pull only after publication', async () => {
+    const readingSource = deferred();
+    const releaseSource = deferred();
+    const buildWaiting = deferred();
+    const retryBuild = deferred();
+    const buildWaitingDuringPush = deferred();
+    const buildPulling = deferred();
+    const wakeBuild = deferred();
+    const order: string[] = [];
+    const ctx: AppContext = {
+      environment: { platform: process.platform, homeDir: root, variables: { SYNTHETIC_KEY: 'synthetic' } },
+      localTimeZone: 'UTC',
+      now: () => new Date(start),
+      fetch: async () => {
+        readingSource.resolve();
+        await releaseSource.promise;
+        return Response.json({ data: [] });
+      },
+      run: async (_cmd, args) => {
+        if (args.includes('pull')) order.push('collect pull');
+        if (args.includes('commit')) order.push('collect commit');
+        if (args.includes('push')) {
+          order.push('collect push');
+          retryBuild.resolve();
+          await Promise.race([buildWaitingDuringPush.promise, buildPulling.promise]);
+          order.push('push finished');
+        }
+        return { stdout: args.includes('rev-list') ? '1' : 'synthetic' };
+      },
+    };
+    const config = parseConfig(
+      {
+        env: 'lab',
+        storage: { type: 'git', path: root },
+        encryption: { enabled: false },
+        sources: { openrouter: { enabled: true, mode: 'activity', keyEnv: 'SYNTHETIC_KEY' } },
+      },
+      { ...ctx.environment, localTimeZone: ctx.localTimeZone },
+    );
+    const collecting = collect(config, ctx);
+    await readingSource.promise;
+    vi.mocked(openConfiguredStore).mockImplementationOnce(() =>
+      openStore(config.storage, {
+        gitLock: {
+          sleep: () => {
+            if (order.includes('collect push')) {
+              buildWaitingDuringPush.resolve();
+              return wakeBuild.promise;
+            }
+            buildWaiting.resolve();
+            return retryBuild.promise;
+          },
+        },
+        run: (_cmd, args) => {
+          if (args.includes('pull')) {
+            order.push('build pull');
+            buildPulling.resolve();
+          }
+          return Promise.resolve({ stdout: 'synthetic' });
+        },
+      }),
+    );
+    const building = buildReport(config, ctx);
+    await Promise.race([buildWaiting.promise, building]);
+    releaseSource.resolve();
+    try {
+      expect((await collecting).published).toBe(true);
+    } finally {
+      wakeBuild.resolve();
+      await building;
+    }
+
+    expect(order).toEqual(['collect pull', 'collect commit', 'collect push', 'push finished', 'build pull']);
     await expect(readFile(lock)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 

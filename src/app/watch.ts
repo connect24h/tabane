@@ -320,7 +320,7 @@ export async function watchOnce(
       window.level !== 'reset' &&
       window.level !== 'stale' &&
       window.usedPercent !== null &&
-      window.usedPercent >= config.goals.cautionPercent,
+      window.usedPercent >= (config.goals.cautionPercent ?? config.goals.warnPercent),
   );
   const statePath = join(stateDir(ctx.environment), 'watch-state.json');
   const state = await readState(statePath, now, config.timeZone);

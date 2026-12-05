@@ -53,7 +53,7 @@ function limitCard(account: AccountWindow, input: DashboardInput): ViewNode {
       ? ''
       : account.usedPercent >= input.warnPercent
         ? 'crit'
-        : account.usedPercent >= input.cautionPercent
+        : input.cautionPercent !== null && account.usedPercent >= input.cautionPercent
           ? 'warn'
           : '';
   const state =
@@ -156,7 +156,11 @@ function limitCard(account: AccountWindow, input: DashboardInput): ViewNode {
 function budgetCard(budget: BudgetStatus, input: DashboardInput): ViewNode {
   const t = messages(input.lang);
   const severity =
-    budget.usedPercent >= input.warnPercent ? 'crit' : budget.usedPercent >= input.cautionPercent ? 'warn' : '';
+    budget.usedPercent >= input.warnPercent
+      ? 'crit'
+      : input.cautionPercent !== null && budget.usedPercent >= input.cautionPercent
+        ? 'warn'
+        : '';
   const projected =
     budget.projectedPercent === null ? t.unknown : label(t.projected, { n: Math.round(budget.projectedPercent) });
   return h('article', { class: 'card lim-card' }, [

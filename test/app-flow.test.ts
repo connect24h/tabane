@@ -230,6 +230,24 @@ describe('app flow', () => {
     expect(calls.fetches).toHaveLength(3);
   });
 
+  it('only alerts at the critical threshold when caution is disabled', async () => {
+    const ctx = context(newCalls());
+    const config = await setUp(ctx);
+    const webhookUrlFile = join(home, 'webhook');
+    await writeFile(webhookUrlFile, 'https://hooks.example.invalid/synthetic', { mode: 0o600 });
+    const notified = {
+      ...config,
+      goals: { ...config.goals, cautionPercent: null, warnPercent: 60 },
+      notify: { desktop: false, webhookUrlFile },
+    };
+    const reset = '2026-12-06T16:02:00Z';
+
+    await saveLimit(59, reset, ctx);
+    expect((await watchOnce(notified, ctx)).warnings).toEqual([]);
+    await saveLimit(60, reset, ctx);
+    expect((await watchOnce(notified, ctx)).sent[0]).toContain('60% (critical,');
+  });
+
   it('ignores legacy state and records both levels after sending only critical in Japanese', async () => {
     const calls = newCalls();
     const ctx = context(calls);
@@ -458,6 +476,29 @@ describe('app flow', () => {
       expect(await decrypt(bytes, [replacement.identity])).toContain(`"month": "${month}"`);
     }
     expect((await collect(rotated, ctx)).changed).toEqual([]);
+  });
+
+  it('reports an invalid plugin observation time and keeps valid status windows', async () => {
+    const ctx = context(newCalls());
+    const config = await setUp(ctx);
+    const plugin = join(home, 'synthetic-plugin.mjs');
+    await writeFile(
+      plugin,
+      `export default {
+        id: 'synthetic',
+        read: () => ({
+          events: [],
+          limits: { observedAt: 'invalid', windows: [{ name: '5h', usedPercent: 95 }] },
+        }),
+      };`,
+      { mode: 0o600 },
+    );
+    await saveLimit(95, '2026-12-04T00:00:00Z', ctx);
+
+    const status = await localStatus({ ...config, plugins: [plugin] }, ctx);
+
+    expect(status.failures).toEqual(['synthetic: invalid limit snapshot observedAt']);
+    expect(status.windows).toEqual([expect.objectContaining({ source: 'claude', usedPercent: 95 })]);
   });
 
   it('status includes a recent Codex limit but never reads OpenRouter credits', async () => {

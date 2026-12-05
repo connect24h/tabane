@@ -37,9 +37,14 @@ export async function localStatus(config: Config, ctx: AppContext): Promise<Loca
       continue;
     }
     const snapshot = outcome.reading.limits;
-    if (!snapshot?.observedAt) continue;
+    if (snapshot === undefined || snapshot.observedAt === null) continue;
     const { observedAt } = snapshot;
-    const day = dayIn(new Date(observedAt), config.timeZone);
+    const instant = new Date(observedAt);
+    if (!Number.isFinite(instant.getTime())) {
+      failures.push(`${outcome.id}: invalid limit snapshot observedAt`);
+      continue;
+    }
+    const day = dayIn(instant, config.timeZone);
     for (const [index, window] of snapshot.windows.entries()) {
       if (window.usedPercent === null) continue;
       // A single local snapshot can contain several accounts for the same normalized window.

@@ -144,7 +144,7 @@
       "default": {},
       "type": "object",
       "properties": {
-        "cautionPercent": { "default": 70, "type": "number", "minimum": 1, "maximum": 100 },
+        "cautionPercent": { "type": "number", "minimum": 1, "maximum": 100 },
         "warnPercent": { "default": 90, "type": "number", "minimum": 1, "maximum": 100 },
         "monthlyBudgetUsd": {
           "default": {},

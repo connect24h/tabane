@@ -77,6 +77,11 @@ describe('parseConfig', () => {
     );
   });
 
+  it.each([60, 70])('accepts legacy warnPercent %i without a caution level', (warnPercent) => {
+    const { goals } = parseConfig({ ...minimal, goals: { warnPercent } }, deps);
+    expect(goals).toEqual({ cautionPercent: null, warnPercent, monthlyBudgetUsd: {} });
+  });
+
   it('accepts one Slack credential reference with a channel ID or name', () => {
     const withSlack = (slack: unknown) => parseConfig({ ...minimal, notify: { slack } }, deps).notify.slack;
     expect(withSlack({ botTokenFile: '~/slack-token', channel: 'C0123ABCD' })).toEqual({
