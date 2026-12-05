@@ -7,6 +7,8 @@ import type { LimitSnapshot, LimitWindow, TokenCounts, UsageEvent } from '../../
 import { findFiles, readJsonLines } from '../files.ts';
 import type { Source, SourceContext } from '../source.ts';
 
+const FIRST_FIVE_DIGIT_YEAR_SECONDS = Date.UTC(10_000, 0, 1) / 1000;
+
 const totalsSchema = z.object({
   input_tokens: tokenCount.nullish(),
   cached_input_tokens: tokenCount.nullish(),
@@ -19,10 +21,8 @@ const windowSchema = z.object({
     .transform((value) => Math.max(0, Math.min(100, value)))
     .nullish(),
   window_minutes: z.number().positive().nullish(),
-  resets_at: z
-    .number()
-    .refine((seconds) => Number.isFinite(new Date(seconds * 1000).getTime()))
-    .nullish(),
+  // An unusable reset time should not discard cumulative token counts in the same record.
+  resets_at: z.number().nonnegative().lt(FIRST_FIVE_DIGIT_YEAR_SECONDS).nullish().catch(null),
 });
 const limitsSchema = z.object({
   primary: windowSchema.nullish(),

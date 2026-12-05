@@ -16,7 +16,10 @@ export const MAX_LIMIT_WINDOWS = 10;
 export const daySchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'expected YYYY-MM-DD')
-  .refine((day) => new Date(`${day}T00:00:00Z`).toISOString().startsWith(day), 'not a calendar day');
+  .refine((day) => {
+    const date = new Date(`${day}T00:00:00Z`);
+    return Number.isFinite(date.getTime()) && date.toISOString().startsWith(day);
+  }, 'not a calendar day');
 export const monthSchema = z.string().regex(/^\d{4}-\d{2}$/, 'expected YYYY-MM');
 const isoTimestamp = z.iso.datetime({ offset: true });
 
@@ -42,6 +45,10 @@ export type ModelDays = z.infer<typeof modelDaysSchema>;
 export const sourceDaysSchema = z.record(idSchema, modelDaysSchema).readonly();
 export type SourceDays = z.infer<typeof sourceDaysSchema>;
 
+/** All days of a ledger, keyed by day: what aggregation produces and merging consumes. */
+export const ledgerDaysSchema = z.record(daySchema, sourceDaysSchema).readonly();
+export type LedgerDays = z.infer<typeof ledgerDaysSchema>;
+
 export const limitObservationSchema = z
   .object({
     name: z.string().min(1).max(50),
@@ -65,7 +72,7 @@ export const ledgerMonthSchema = z
     timeZone: z.string().min(1).max(64).refine(isValidTimeZone, 'unknown time zone').optional(),
     updatedAt: isoTimestamp,
     lastCollectedAt: isoTimestamp.optional(),
-    days: z.record(daySchema, sourceDaysSchema).readonly(),
+    days: ledgerDaysSchema,
     limits: z.record(daySchema, sourceLimitsSchema).readonly(),
   })
   .superRefine((value, ctx) => {
@@ -76,6 +83,3 @@ export const ledgerMonthSchema = z
   })
   .readonly();
 export type LedgerMonth = z.infer<typeof ledgerMonthSchema>;
-
-/** All days of a ledger, keyed by day: what aggregation produces and merging consumes. */
-export type LedgerDays = Readonly<Record<string, SourceDays>>;
