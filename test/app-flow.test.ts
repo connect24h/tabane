@@ -230,7 +230,7 @@ describe('app flow', () => {
     expect(calls.fetches).toHaveLength(3);
   });
 
-  it('ignores legacy state and records both levels after sending only critical in Japanese', async () => {
+  it('migrates a live legacy reset as both notification levels in Japanese', async () => {
     const calls = newCalls();
     const ctx = context(calls);
     const config = await setUp(ctx);
@@ -245,15 +245,14 @@ describe('app flow', () => {
     await saveLimit(95, reset, ctx);
     const statePath = join(home, 'state', 'tabane', 'watch-state.json');
     await writeFile(statePath, JSON.stringify({ notified: [`webhook|claude|7d|${reset}`] }), { mode: 0o600 });
-    expect((await watchOnce(notified, ctx)).sent).toEqual([
-      'tabane: claude の週の枠が 95%（警告、リセット 12/7 01:00、あと3日4時間）',
-    ]);
     expect((await watchOnce(notified, ctx)).sent).toEqual([]);
     await saveLimit(72, reset, ctx);
     expect((await watchOnce(notified, ctx)).sent).toEqual([]);
-    expect(calls.fetches).toHaveLength(1);
+    expect(calls.fetches).toHaveLength(0);
     await saveLimit(72, '2026-12-13T16:00:00Z', ctx);
     expect((await watchOnce(notified, ctx)).sent[0]).toContain('72%（注意、');
+    await saveLimit(95, '2026-12-13T16:00:00Z', ctx);
+    expect((await watchOnce(notified, ctx)).sent[0]).toContain('95%（警告、');
   });
 
   it.each([
@@ -290,7 +289,9 @@ describe('app flow', () => {
     expect((await watchOnce(notified, ctx)).sent).toEqual([]);
     expect((await watchOnce(notified, ctx, { ledger: true })).sent).toEqual([message]);
     expect((await watchOnce(notified, ctx, { ledger: true })).sent).toEqual([]);
-    expect(calls.fetches[0]?.body).toBe(JSON.stringify({ text: message, content: message }));
+    expect(calls.fetches[0]?.body).toBe(
+      JSON.stringify({ text: message, content: message, allowed_mentions: { parse: [] } }),
+    );
     expect(await readFile(join(home, 'state', 'tabane', 'watch-state.json'), 'utf8')).toContain(
       'webhook|stopped|machine-b|2026-12-04T00:00:00Z',
     );

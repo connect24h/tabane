@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Config } from '../config/schema.ts';
@@ -9,7 +8,7 @@ import type { CollectionHealth } from '../core/goals/collection.ts';
 import { dayIn } from '../core/time.ts';
 import { label, messages } from '../dashboard/i18n.ts';
 import type { AppContext } from './context.ts';
-import { writePrivateFile } from '../io/files.ts';
+import { readBoundedTextFile, writePrivateFile } from '../io/files.ts';
 import { readSecretFile } from '../io/secrets.ts';
 import { loadDashboardInput } from './dashboard-data.ts';
 import { localStatus } from './status.ts';
@@ -27,7 +26,6 @@ interface Alert {
   readonly target: string;
   readonly level: AlertLevel | 'stopped';
   readonly message: string;
-  readonly reset?: number | undefined;
 }
 
 interface NotificationChannel {
@@ -35,11 +33,17 @@ interface NotificationChannel {
   send(message: string): Promise<readonly string[]>;
 }
 
-const stoppedKey = /^(desktop|webhook|slack)\|stopped\|/;
+const MAX_STATE_BYTES = 1024 * 1024;
+const MAX_NOTIFICATIONS = 1000;
+const STATE_HORIZON_MS = 90 * 24 * 60 * 60 * 1000;
+const MAX_WINDOW_PREFIX_LENGTH = 32 + 1 + 50; // Source id, separator and ledger window name.
+const notificationKey = /^(desktop|webhook|slack)\|(caution|critical|stopped)\|([\s\S]+)$/;
+const legacyKey = /^(desktop|webhook|slack)\|([\s\S]+)$/;
+const observationCycle = /^(\d{4}-\d{2}-\d{2})(?:@[a-z0-9-]{1,32})?$/;
+const timestampSchema = z.iso.datetime({ offset: true });
 const stateSchema = z.object({
-  // Ledger timestamps can have an arbitrary number of fractional-second digits.
-  notified: z.array(z.union([z.string().max(200), z.string().regex(stoppedKey)])),
-  resetTimes: z.record(z.string().max(200), z.number().int()).default({}),
+  notified: z.array(z.string()),
+  resetTimes: z.record(z.string(), z.number().int()).optional(),
 });
 const webhookUrlSchema = z.url().refine((url) => /^https:\/\/\S+$/.test(url));
 const slackResponseSchema = z.discriminatedUnion('ok', [
@@ -47,38 +51,85 @@ const slackResponseSchema = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(false), error: z.string().regex(/^[a-z][a-z0-9_]{0,99}$/) }),
 ]);
 
-function accountKey(window: AccountWindow, timeZone: string): string {
-  const cycle =
-    window.resetsAt === null
-      ? dayIn(new Date(window.observedAt), timeZone)
-      : new Date(Math.round(Date.parse(window.resetsAt) / RESET_TOLERANCE_MS) * RESET_TOLERANCE_MS).toISOString();
-  return `${window.source}|${window.window}|${cycle}`;
+interface WatchState {
+  readonly notified: Set<string>;
+  readonly resetTimes: Map<string, number>;
 }
 
-function previousCycleKey(
-  key: string,
-  active: ReadonlyMap<string, number>,
-  previous: Readonly<Record<string, number>>,
-): string {
-  const reset = active.get(key);
-  if (reset === undefined || previous[key] !== undefined) return key;
-  const cycleStart = key.lastIndexOf('|') + 1;
-  const prefix = key.slice(0, cycleStart);
-  const bucket = Date.parse(key.slice(cycleStart));
-  const keyAtOffset = (offset: number) => `${prefix}${new Date(bucket + offset * RESET_TOLERANCE_MS).toISOString()}`;
-  const matches = [-1, 1]
-    .map((offset) => {
-      // A small reset correction can move across one bucket boundary. Reuse the old key only
-      // when no other live account owns the old bucket or could claim the same correction.
-      const candidate = keyAtOffset(offset);
-      const lastReset = previous[candidate];
-      if (lastReset === undefined || active.has(candidate) || Math.abs(lastReset - reset) > RESET_TOLERANCE_MS)
-        return undefined;
-      const otherReset = active.get(keyAtOffset(offset * 2));
-      return otherReset === undefined || Math.abs(lastReset - otherReset) > RESET_TOLERANCE_MS ? candidate : undefined;
+function windowPrefix(window: AccountWindow): string {
+  return `${window.source}|${window.window}`;
+}
+
+function stoppedTimestamp(instant: number): string {
+  return new Date(instant).toISOString().replace(/\.000Z$/, 'Z');
+}
+
+function restoreState(saved: z.output<typeof stateSchema>): WatchState {
+  const notified = new Set<string>();
+  const resetTimes = new Map<string, number>();
+  // Before levels were introduced, the state contained only the notified array.
+  for (const key of saved.notified) {
+    const current = saved.resetTimes === undefined ? null : notificationKey.exec(key);
+    const parts = current ?? legacyKey.exec(key);
+    const channel = parts?.[1];
+    const level = current?.[2];
+    const rawTarget = current?.[3] ?? parts?.[2];
+    if (channel === undefined || rawTarget === undefined) continue;
+    const separator = rawTarget.lastIndexOf('|');
+    const prefix = rawTarget.slice(0, separator);
+    if (separator < 1 || prefix.length > MAX_WINDOW_PREFIX_LENGTH) continue;
+    const cycle = rawTarget.slice(separator + 1);
+
+    let restored = rawTarget;
+    if (level === 'stopped' || !observationCycle.test(cycle)) {
+      const [date, sequence] = cycle.split('~', 2);
+      if (date === undefined || !timestampSchema.safeParse(date).success) continue;
+      const instant = Date.parse(date);
+      if (!Number.isFinite(instant)) continue;
+      if (level === 'stopped') {
+        restored = `${prefix}|${stoppedTimestamp(instant)}`;
+      } else {
+        const suffix = sequence !== undefined && /^\d{1,4}$/.test(sequence) ? `~${sequence}` : '';
+        restored = `${prefix}|${new Date(instant).toISOString()}${suffix}`;
+        resetTimes.set(restored, saved.resetTimes?.[rawTarget] ?? instant);
+      }
+    }
+
+    if (level !== undefined) {
+      notified.add(`${channel}|${level}|${restored}`);
+    } else {
+      notified.add(`${channel}|caution|${restored}`);
+      notified.add(`${channel}|critical|${restored}`);
+    }
+  }
+  return { notified, resetTimes };
+}
+
+function compactState(state: WatchState, { now, config }: AlertSettings): WatchState {
+  const time = now.getTime();
+  const oldestDay = dayIn(new Date(time - ACCOUNT_STALE_MS), config.timeZone);
+  const today = dayIn(now, config.timeZone);
+  const retained = [...state.notified]
+    .filter((key) => {
+      const [, , level, target] = notificationKey.exec(key) ?? [];
+      if (target === undefined) return false;
+      // An ongoing stopped-machine episode can outlast the usage cycle retention period.
+      if (level === 'stopped') return true;
+      const reset = state.resetTimes.get(target);
+      // A correction may arrive after the previously reported reset has passed.
+      if (reset !== undefined) return reset >= time - RESET_TOLERANCE_MS && reset <= time + STATE_HORIZON_MS;
+      const cycle = target.slice(target.lastIndexOf('|') + 1);
+      const day = cycle.slice(0, 10);
+      return day >= oldestDay && day <= today;
     })
-    .filter((candidate) => candidate !== undefined);
-  return matches.length === 1 ? (matches[0] ?? key) : key;
+    .slice(-MAX_NOTIFICATIONS);
+  const resetTimes = new Map<string, number>();
+  for (const key of retained) {
+    const target = key.slice(key.indexOf('|', key.indexOf('|') + 1) + 1);
+    const reset = state.resetTimes.get(target);
+    if (reset !== undefined) resetTimes.set(target, reset);
+  }
+  return { notified: new Set(retained), resetTimes };
 }
 
 function remainingTime(ms: number, ja: boolean): string {
@@ -111,12 +162,30 @@ function shortDay(day: string): string {
   return `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`;
 }
 
+function notificationName(name: string): string {
+  const plain = name
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '')
+    .trimStart()
+    .replace(/^@/, '@\u200B');
+  return Array.from(plain).slice(0, 64).join('');
+}
+
+function escapeNotificationText(message: string): string {
+  return message.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
 function alertMessage(window: AlertWindow, level: AlertLevel, settings: AlertSettings): string {
   const { now, config } = settings;
   const ja = config.dashboard.lang === 'ja';
   const percent = Math.round(window.usedPercent);
   const label =
-    window.window === '7d' ? (ja ? '週' : 'weekly') : ja && window.window === '5h' ? '5時間' : window.window;
+    window.window === '7d'
+      ? ja
+        ? '週'
+        : 'weekly'
+      : ja && window.window === '5h'
+        ? '5時間'
+        : notificationName(window.window);
   const severity = ja ? (level === 'critical' ? '警告' : '注意') : level;
   const title = ja ? `${window.source} の${label}の枠が ${percent}%` : `${window.source} ${label} window ${percent}%`;
   let reset = '';
@@ -131,39 +200,30 @@ function alertMessage(window: AlertWindow, level: AlertLevel, settings: AlertSet
 }
 
 function stoppedAlert(health: CollectionHealth, { now, config }: AlertSettings): Alert {
-  const env = Array.from(health.env.replace(/[\p{Cc}\p{Cf}]/gu, ''))
-    .slice(0, 64)
-    .join('');
+  const env = notificationName(health.env);
   const instant = new Date(health.lastCollectedAt);
   const hours = Math.floor((now.getTime() - instant.getTime()) / 3_600_000);
   const at = `${shortDay(dayIn(instant, config.timeZone))} ${clockTime(instant, config.timeZone)}`;
   return {
-    target: `${health.env}|${health.lastCollectedAt}`,
+    target: `${health.env}|${stoppedTimestamp(instant.getTime())}`,
     level: 'stopped',
     message: label(messages(config.dashboard.lang).collectionNotification, { env, hours, at }),
   };
 }
 
-async function readState(path: string, now: Date, timeZone: string): Promise<z.output<typeof stateSchema>> {
-  const oldestObservationDay = dayIn(new Date(now.getTime() - ACCOUNT_STALE_MS), timeZone);
-  const oldestResetBucket = now.getTime() - RESET_TOLERANCE_MS / 2;
+async function readState(
+  path: string,
+  platform: string,
+  settings: AlertSettings,
+): Promise<{ state: WatchState; original?: string }> {
   try {
-    const parsed = stateSchema.safeParse(JSON.parse(await readFile(path, 'utf-8')));
-    if (!parsed.success) return { notified: [], resetTimes: {} };
-    const notified = parsed.data.notified.filter((key) => {
-      if (stoppedKey.test(key)) return true;
-      // Legacy entries have no level. Retain live cycles even when there are many ledger accounts.
-      if (!/^(desktop|webhook|slack)\|(caution|critical)\|/.test(key)) return false;
-      const cycle = key.slice(key.lastIndexOf('|') + 1);
-      return cycle.length === 10 ? cycle >= oldestObservationDay : Date.parse(cycle) >= oldestResetBucket;
-    });
-    const resetTimes = Object.fromEntries(
-      Object.entries(parsed.data.resetTimes).filter(([, reset]) => reset > now.getTime()),
-    );
-    return { notified, resetTimes };
+    const original = await readBoundedTextFile(path, platform, MAX_STATE_BYTES);
+    const parsed = stateSchema.safeParse(JSON.parse(original));
+    if (parsed.success) return { state: compactState(restoreState(parsed.data), settings), original };
   } catch {
-    return { notified: [], resetTimes: {} };
+    // Watch state is optional and will be rebuilt after a successful notification.
   }
+  return { state: { notified: new Set(), resetTimes: new Map() } };
 }
 
 async function webhookUrl(config: Config, ctx: AppContext): Promise<string | null> {
@@ -194,10 +254,11 @@ async function notifyWebhook(message: string, config: Config, ctx: AppContext): 
     const url = await webhookUrl(config, ctx);
     if (url !== null) {
       // "text" for Slack-compatible hooks, "content" for Discord.
+      const text = escapeNotificationText(message);
       const response = await ctx.fetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text: message, content: message }),
+        body: JSON.stringify({ text, content: text, allowed_mentions: { parse: [] } }),
         redirect: 'error',
         signal: AbortSignal.timeout(20_000),
       });
@@ -220,7 +281,7 @@ async function notifySlack(message: string, slack: SlackConfig, ctx: AppContext)
     if (!token) return ['slack: bot token is missing'];
 
     // Slack reserves &, < and > in text (chat.postMessage docs, checked 2026-12-05).
-    const text = message.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    const text = escapeNotificationText(message);
     const response = await ctx.fetch('https://slack.com/api/chat.postMessage', {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -262,36 +323,102 @@ async function deliverAlert(
   let delivered = false;
   for (const channel of channels) {
     const key = `${channel.name}|${level}|${target}`;
-    if (notified.has(key)) continue;
+    if (notified.has(key) || (level === 'caution' && notified.has(`${channel.name}|critical|${target}`))) continue;
     const failed = await channel.send(message);
     errors.push(...failed);
     if (failed.length > 0) continue;
 
-    notified.add(key);
     if (level === 'critical') notified.add(`${channel.name}|caution|${target}`);
+    notified.add(key);
     delivered = true;
   }
   return { delivered, errors };
 }
 
+function matchResetCycles(
+  windows: readonly { window: AccountWindow; reset: number }[],
+  resetTimes: ReadonlyMap<string, number>,
+): Map<AccountWindow, string> {
+  const previous = new Map<string, { target: string; reset: number }[]>();
+  for (const [target, reset] of resetTimes) {
+    const prefix = target.slice(0, target.lastIndexOf('|'));
+    const cycles = previous.get(prefix);
+    if (cycles === undefined) previous.set(prefix, [{ target, reset }]);
+    else cycles.push({ target, reset });
+  }
+
+  const matches = windows.flatMap(({ window, reset }) =>
+    (previous.get(windowPrefix(window)) ?? []).flatMap((cycle) => {
+      const distance = Math.abs(reset - cycle.reset);
+      return distance <= RESET_TOLERANCE_MS ? [{ window, target: cycle.target, distance }] : [];
+    }),
+  );
+  const targets = new Map<AccountWindow, string>();
+  const claimed = new Set<string>();
+  for (const { window, target } of matches.sort((a, b) => a.distance - b.distance)) {
+    if (targets.has(window) || claimed.has(target)) continue;
+    targets.set(window, target);
+    claimed.add(target);
+  }
+  return targets;
+}
+
+function windowTargets(
+  windows: readonly AccountWindow[],
+  config: Config,
+  state: WatchState,
+): WatchState & { targets: ReadonlyMap<AccountWindow, string> } {
+  const timed = windows.flatMap((window) =>
+    window.resetsAt !== null && window.level !== 'reset' ? [{ window, reset: Date.parse(window.resetsAt) }] : [],
+  );
+  const targets = matchResetCycles(timed, state.resetTimes);
+  const resetTimes = new Map(state.resetTimes);
+  for (const { window, reset } of timed) {
+    let target = targets.get(window);
+    if (target === undefined) {
+      const base = `${windowPrefix(window)}|${new Date(reset).toISOString()}`;
+      target = base;
+      // A matched cycle can still own its original timestamp key after its reset has drifted.
+      for (let suffix = 1; resetTimes.has(target); suffix++) target = `${base}~${suffix}`;
+      targets.set(window, target);
+    }
+    resetTimes.set(target, reset);
+  }
+
+  // A saved day without an environment can belong to only one account. Prefer the local machine.
+  const dayTargets = new Map<string, string>();
+  const untimed = windows
+    .filter((window) => window.resetsAt === null)
+    .sort((a, b) => Number(b.observingEnv === config.env) - Number(a.observingEnv === config.env));
+  for (const window of untimed) {
+    const day = `${windowPrefix(window)}|${dayIn(new Date(window.observedAt), config.timeZone)}`;
+    // accountWindows gives an observation without a reset its own single-environment group.
+    const target = `${day}@${window.observingEnv}`;
+    targets.set(window, target);
+    if (!dayTargets.has(day)) dayTargets.set(day, target);
+  }
+  const notified = new Set(
+    [...state.notified].map((key) => {
+      const [, channel, level, target] = notificationKey.exec(key) ?? [];
+      const scoped = target === undefined ? undefined : dayTargets.get(target);
+      return scoped !== undefined && channel !== undefined && level !== undefined
+        ? `${channel}|${level}|${scoped}`
+        : key;
+    }),
+  );
+  return { targets, notified, resetTimes };
+}
+
 function windowAlerts(
   warnings: readonly AlertWindow[],
-  windows: readonly AccountWindow[],
-  settings: AlertSettings & { readonly resetTimes: Readonly<Record<string, number>> },
+  targets: ReadonlyMap<AccountWindow, string>,
+  settings: AlertSettings,
 ): readonly Alert[] {
-  const { config, resetTimes } = settings;
-  const active = new Map(
-    windows.flatMap((window) =>
-      window.resetsAt !== null && window.level !== 'reset'
-        ? [[accountKey(window, config.timeZone), Date.parse(window.resetsAt)] as const]
-        : [],
-    ),
-  );
   return warnings.map((window) => {
-    const level = window.usedPercent >= config.goals.warnPercent ? 'critical' : 'caution';
-    const key = accountKey(window, config.timeZone);
-    const target = previousCycleKey(key, active, resetTimes);
-    return { target, level, message: alertMessage(window, level, settings), reset: active.get(key) };
+    const level = window.usedPercent >= settings.config.goals.warnPercent ? 'critical' : 'caution';
+    const target = targets.get(window);
+    if (target === undefined) throw new Error('A watch warning must have a notification target');
+    return { target, level, message: alertMessage(window, level, settings) };
   });
 }
 
@@ -323,12 +450,12 @@ export async function watchOnce(
       window.usedPercent >= config.goals.cautionPercent,
   );
   const statePath = join(stateDir(ctx.environment), 'watch-state.json');
-  const state = await readState(statePath, now, config.timeZone);
-  const notified = new Set(state.notified);
+  const settings = { now, config };
+  const { state, original } = await readState(statePath, ctx.environment.platform, settings);
+  const { targets, notified, resetTimes } = windowTargets(status.windows, config, state);
   const channels = notificationChannels(config, ctx);
-  const settings = { now, config, resetTimes: state.resetTimes };
   const alerts = [
-    ...windowAlerts(warnings, status.windows, settings),
+    ...windowAlerts(warnings, targets, settings),
     ...(ledger?.collection.filter((health) => health.stale).map((health) => stoppedAlert(health, settings)) ?? []),
   ];
 
@@ -337,13 +464,15 @@ export async function watchOnce(
   for (const alert of alerts) {
     const result = await deliverAlert(alert, channels, notified);
     errors.push(...result.errors);
-    if (result.delivered) {
-      if (alert.reset !== undefined) state.resetTimes[alert.target] ??= alert.reset;
-      sent.push(alert.message);
-    }
+    if (result.delivered) sent.push(alert.message);
   }
-  if (sent.length > 0) {
-    await writePrivateFile(statePath, `${JSON.stringify({ notified: [...notified], resetTimes: state.resetTimes })}\n`);
+  if (original !== undefined || sent.length > 0) {
+    const compact = compactState({ notified, resetTimes }, settings);
+    const updated = `${JSON.stringify({
+      notified: [...compact.notified],
+      resetTimes: Object.fromEntries(compact.resetTimes),
+    })}\n`;
+    if (updated !== original) await writePrivateFile(statePath, updated);
   }
   return { warnings, sent, errors };
 }
