@@ -65,6 +65,35 @@ describe('aggregateDays', () => {
     expect(days['2026-12-03']?.claude?.opus).toEqual({ ...usage(50, 2), costUsd: 0.25 });
     expect(days['2026-12-03']?.codex?.gpt).toEqual(usage(5));
   });
+
+  it('produces a valid month at the model limit and rejects additional models', () => {
+    const events = Array.from({ length: 501 }, (_, i) => event(NOW.toISOString(), `m-${i}`, 1));
+    const counted = aggregateDays(new Map([['codex', events.slice(0, 500)]]), TZ);
+    const { months } = merge({ counted });
+    expect(ledgerMonthSchema.parse(months['2026-12'])).toEqual(months['2026-12']);
+    expect(Object.keys(months['2026-12']!.days['2026-12-03']!.codex!)).toHaveLength(500);
+    expect(() => aggregateDays(new Map([['codex', events]]), TZ)).toThrow(
+      expect.objectContaining({ code: 'SOURCE_INVALID' }),
+    );
+  });
+
+  it('rejects a daily total that overflows the ledger token count', () => {
+    const base = event(NOW.toISOString(), 'm', 0);
+    const events = [
+      { ...base, tokens: { ...base.tokens, input: Number.MAX_SAFE_INTEGER } },
+      { ...base, tokens: { ...base.tokens, input: 1 } },
+    ];
+    expect(() => aggregateDays(new Map([['codex', events]]), TZ)).toThrow(
+      expect.objectContaining({ code: 'SOURCE_INVALID' }),
+    );
+  });
+
+  it('rejects an event whose local day has a five-digit year', () => {
+    const events = [event('9999-12-31T15:00:00Z', 'm', 1)];
+    expect(() => aggregateDays(new Map([['codex', events]]), TZ)).toThrow(
+      expect.objectContaining({ code: 'SOURCE_INVALID' }),
+    );
+  });
 });
 
 describe('model names in the ledger', () => {
@@ -206,6 +235,23 @@ describe('mergeLedger', () => {
       ]),
     });
     expect(changed).toEqual([]);
+  });
+
+  it('rejects a limit observation that would produce an invalid month', () => {
+    expect(() =>
+      merge({
+        limits: new Map([
+          [
+            'codex',
+            {
+              observedAt: NOW.toISOString(),
+              notes: [],
+              windows: [{ name: '5h', usedPercent: 10, resetsAt: 'tomorrow' }],
+            },
+          ],
+        ]),
+      }),
+    ).toThrow(expect.objectContaining({ code: 'SOURCE_INVALID' }));
   });
 });
 

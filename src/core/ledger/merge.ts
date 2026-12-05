@@ -1,8 +1,11 @@
+import { TabaneError } from '../errors.ts';
+import { describeIssues } from '../issues.ts';
 import { addDays, dayIn, monthOf, type Day } from '../time.ts';
 import type { Id, LimitSnapshot } from '../usage.ts';
 import {
   LEDGER_VERSION,
   MAX_LIMIT_WINDOWS,
+  ledgerMonthSchema,
   type LedgerDays,
   type LedgerMonth,
   type LimitObservation,
@@ -109,8 +112,15 @@ export function mergeLedger(input: MergeInput): MergeResult {
   const changed: string[] = [];
   for (const [key, month] of Object.entries(months)) {
     const before = existing[key];
-    if (before && serializeMonth(before) === serializeMonth(month)) continue;
-    months[key] = { ...month, updatedAt: stamp };
+    if (before === month || (before && serializeMonth(before) === serializeMonth(month))) continue;
+    const parsed = ledgerMonthSchema.safeParse({ ...month, updatedAt: stamp });
+    if (!parsed.success) {
+      throw new TabaneError(
+        'SOURCE_INVALID',
+        `Invalid merged month: ${describeIssues(parsed.error.issues).join(', ')}`,
+      );
+    }
+    months[key] = parsed.data;
     changed.push(key);
   }
   return { months, changed: changed.sort() };

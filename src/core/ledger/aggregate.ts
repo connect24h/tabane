@@ -1,7 +1,9 @@
+import { TabaneError } from '../errors.ts';
+import { describeIssues } from '../issues.ts';
 import { dayIn } from '../time.ts';
 import { storableModelName } from '../rules.ts';
 import type { Id, UsageEvent } from '../usage.ts';
-import type { LedgerDays, ModelDay, ModelDays, SourceDays } from './schema.ts';
+import { ledgerDaysSchema, type LedgerDays, type ModelDay, type ModelDays, type SourceDays } from './schema.ts';
 
 interface Accumulator {
   input: number;
@@ -53,5 +55,9 @@ export function aggregateDays(eventsBySource: ReadonlyMap<Id, readonly UsageEven
     }
     days[day] = sources;
   }
-  return days;
+  const parsed = ledgerDaysSchema.safeParse(days);
+  if (!parsed.success) {
+    throw new TabaneError('SOURCE_INVALID', `Invalid daily totals: ${describeIssues(parsed.error.issues).join(', ')}`);
+  }
+  return parsed.data;
 }

@@ -193,6 +193,42 @@ describe('month files', () => {
     });
   });
 
+  it('rejects invalid limits before replacing an existing month', async () => {
+    await writeMonths(root, month.env, options);
+    const invalid = {
+      ...month,
+      limits: {
+        '2026-12-03': {
+          codex: [{ name: '5h', usedPercent: 50, resetsAt: 'tomorrow', observedAt: month.updatedAt }],
+        },
+      },
+    };
+    await expect(writeMonths(root, month.env, { ...options, months: { '2026-12': invalid } })).rejects.toMatchObject({
+      code: 'STORAGE_FAILED',
+    });
+    const [file] = await listMonthFiles(root, month.env);
+    await expect(readMonthFile(file!, [], { decrypt })).resolves.toEqual(month);
+  });
+
+  it('validates every changed month before writing the batch', async () => {
+    const usage = { input: 1, cachedInput: 0, cacheWrite: 0, output: 0, events: 1, costUsd: null };
+    const invalid: LedgerMonth = {
+      ...month,
+      month: '2026-11',
+      days: {
+        '2026-11-30': { codex: Object.fromEntries(Array.from({ length: 501 }, (_, i) => [`m-${i}`, usage])) },
+      },
+    };
+    await expect(
+      writeMonths(root, month.env, {
+        ...options,
+        months: { ...options.months, '2026-11': invalid },
+        changed: ['2026-12', '2026-11'],
+      }),
+    ).rejects.toMatchObject({ code: 'STORAGE_FAILED' });
+    expect(await readdir(root)).toEqual([]);
+  });
+
   it('cleans the temporary file if the final rename fails', async () => {
     await mkdir(join(envDir(root, month.env), '2026-12.json'), { recursive: true });
     await expect(writeMonths(root, month.env, options)).rejects.toMatchObject({ code: 'STORAGE_FAILED' });

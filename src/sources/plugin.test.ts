@@ -139,6 +139,16 @@ describe('parsePluginReading', () => {
     ['negative tokens', { events: [{ at: 0, model: 'm', tokens: { input: -1 } }] }],
     ['a prototype model name', { events: [{ at: 0, model: '__proto__' }] }],
     ['too many limit windows', { events: [], limits: { windows: Array.from({ length: 11 }, () => ({ name: 'w' })) } }],
+    ['a malformed reset time', { events: [], limits: { windows: [{ name: 'w', resetsAt: 'tomorrow' }] } }],
+    [
+      'a reset time without an offset',
+      { events: [], limits: { windows: [{ name: 'w', resetsAt: '2026-12-03T00:00:00' }] } },
+    ],
+    ['an observation date without a time', { events: [], limits: { windows: [], observedAt: '2026-12-03' } }],
+    [
+      'an observation time without an offset',
+      { events: [], limits: { windows: [], observedAt: '2026-12-03T00:00:00' } },
+    ],
   ])('rejects %s', (_name, raw) => {
     expect(() => parsePluginReading(raw, 'p', SINCE)).toThrow(TabaneError);
   });
@@ -150,5 +160,14 @@ describe('parsePluginReading', () => {
         { at: new Date(at), model: 'm', tokens: { input: 0, cachedInput: 0, cacheWrite: 0, output: 0 }, costUsd: null },
       ],
     });
+  });
+
+  it('accepts limit timestamps with explicit offsets', () => {
+    const limits = {
+      windows: [{ name: 'daily', usedPercent: 40, resetsAt: '2026-12-04T09:00:00+09:00' }],
+      observedAt: '2026-12-03T00:00:00Z',
+      notes: [],
+    };
+    expect(parsePluginReading({ events: [], limits }, 'p', SINCE).limits).toEqual(limits);
   });
 });
