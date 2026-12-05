@@ -3,14 +3,16 @@
 // for a status line and runs every 15 minutes without sending anything anywhere.
 
 import type { Config } from '../config/schema.ts';
-import { evaluateWindow, normalizeWindowName, type WindowStatus } from '../core/goals/windows.ts';
+import { accountWindows, type AccountWindow } from '../core/goals/accounts.ts';
+import { LEDGER_VERSION, type LedgerMonth } from '../core/ledger/schema.ts';
+import { dayIn, monthOf } from '../core/time.ts';
 import type { AppContext } from './context.ts';
 import { readSources } from './read-sources.ts';
 import { buildSources } from './sources.ts';
 
 /** Local rate limits and failures, without reading shared storage or network sources. */
 export interface LocalStatus {
-  readonly windows: readonly WindowStatus[];
+  readonly windows: readonly AccountWindow[];
   /** Sources that failed to report */
   readonly failures: readonly string[];
   /** true when any window is at or above the warning threshold */
@@ -27,7 +29,7 @@ export async function localStatus(config: Config, ctx: AppContext): Promise<Loca
     { since, now, timeoutMs: 30_000 },
   );
 
-  const windows: WindowStatus[] = [];
+  const months: LedgerMonth[] = [];
   const failures: string[] = [...built.problems];
   for (const outcome of outcomes) {
     if (!outcome.ok) {
@@ -36,23 +38,26 @@ export async function localStatus(config: Config, ctx: AppContext): Promise<Loca
     }
     const snapshot = outcome.reading.limits;
     if (!snapshot?.observedAt) continue;
-    for (const window of snapshot.windows) {
+    const { observedAt } = snapshot;
+    const day = dayIn(new Date(observedAt), config.timeZone);
+    for (const [index, window] of snapshot.windows.entries()) {
       if (window.usedPercent === null) continue;
-      windows.push(
-        evaluateWindow(
-          {
-            source: outcome.id,
-            env: config.env,
-            name: normalizeWindowName(window.name),
-            usedPercent: window.usedPercent,
-            resetsAt: window.resetsAt,
-            observedAt: snapshot.observedAt,
-          },
-          now,
-          config.goals.warnPercent,
-        ),
-      );
+      // A single local snapshot can contain several accounts for the same normalized window.
+      // Give each simultaneous window a separate slot through the ledger's latest-per-env step.
+      months.push({
+        version: LEDGER_VERSION,
+        env: `local-${String(index).padStart(2, '0')}`,
+        month: monthOf(day),
+        updatedAt: observedAt,
+        days: {},
+        limits: { [day]: { [outcome.id]: [{ ...window, observedAt }] } },
+      });
     }
   }
+  const windows = accountWindows(months, now, config.goals.warnPercent).map((window) => ({
+    ...window,
+    envs: [config.env],
+    observingEnv: config.env,
+  }));
   return { windows, failures, warning: windows.some((w) => w.level === 'warning') };
 }

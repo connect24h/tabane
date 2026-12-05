@@ -62,6 +62,18 @@ function claudeLine(id: string, at: string, input: number): string {
   });
 }
 
+async function saveLimit(usedPercent: number, reset: string | null, ctx: AppContext): Promise<void> {
+  const snapshot = {
+    rate_limits: {
+      seven_day: {
+        used_percentage: usedPercent,
+        ...(reset === null ? {} : { resets_at: Date.parse(reset) / 1000 }),
+      },
+    },
+  };
+  expect(await saveClaudeStatus(JSON.stringify(snapshot), ctx)).toBe(true);
+}
+
 async function writeClaudeLog(lines: readonly string[]): Promise<void> {
   const dir = join(home, '.claude', 'projects', 'synthetic-project');
   await mkdir(dir, { recursive: true });
@@ -190,6 +202,134 @@ describe('app flow', () => {
     expect(calls.fetches).toEqual([]);
     expect(result.errors.join('\n')).not.toContain('secret-path');
     if (process.platform !== 'win32') expect(result.errors.join('\n')).toContain('chmod 600');
+  });
+
+  it('delivers caution and critical once each, then alerts again after a reset', async () => {
+    const calls = newCalls();
+    const ctx = context(calls);
+    const config = await setUp(ctx);
+    const webhookUrlFile = join(home, 'webhook');
+    await writeFile(webhookUrlFile, 'https://hooks.example.invalid/synthetic', { mode: 0o600 });
+    const notified = { ...config, notify: { desktop: false, webhookUrlFile } };
+    const reset = '2026-12-06T16:02:00Z';
+
+    await saveLimit(70, reset, ctx);
+    expect((await watchOnce(notified, ctx)).sent).toEqual([
+      'tabane: claude weekly window 70% (caution, resets 2026-12-07 01:02, in 3 d 4 h)',
+    ]);
+    expect((await watchOnce(notified, ctx)).sent).toEqual([]);
+    await saveLimit(71, '2026-12-06T16:03:00Z', ctx);
+    expect((await watchOnce(notified, ctx)).sent).toEqual([]);
+    await saveLimit(90, '2026-12-06T16:03:00Z', ctx);
+    expect((await watchOnce(notified, ctx)).sent[0]).toContain('90% (critical,');
+    expect((await watchOnce(notified, ctx)).sent).toEqual([]);
+    const next = context(calls, new Date('2026-12-06T16:03:00Z'));
+    expect((await watchOnce(notified, next)).sent).toEqual([]);
+    await saveLimit(70, '2026-12-13T16:00:00Z', next);
+    expect((await watchOnce(notified, next)).sent[0]).toContain('70% (caution,');
+    expect(calls.fetches).toHaveLength(3);
+  });
+
+  it('ignores legacy state and records both levels after sending only critical in Japanese', async () => {
+    const calls = newCalls();
+    const ctx = context(calls);
+    const config = await setUp(ctx);
+    const webhookUrlFile = join(home, 'webhook');
+    await writeFile(webhookUrlFile, 'https://hooks.example.invalid/synthetic', { mode: 0o600 });
+    const notified: Config = {
+      ...config,
+      dashboard: { ...config.dashboard, lang: 'ja' },
+      notify: { desktop: false, webhookUrlFile },
+    };
+    const reset = '2026-12-06T16:00:00.000Z';
+    await saveLimit(95, reset, ctx);
+    const statePath = join(home, 'state', 'tabane', 'watch-state.json');
+    await writeFile(statePath, JSON.stringify({ notified: [`webhook|claude|7d|${reset}`] }), { mode: 0o600 });
+    expect((await watchOnce(notified, ctx)).sent).toEqual([
+      'tabane: claude の週の枠が 95%（警告、リセット 12/7 01:00、あと3日4時間）',
+    ]);
+    expect((await watchOnce(notified, ctx)).sent).toEqual([]);
+    await saveLimit(72, reset, ctx);
+    expect((await watchOnce(notified, ctx)).sent).toEqual([]);
+    expect(calls.fetches).toHaveLength(1);
+    await saveLimit(72, '2026-12-13T16:00:00Z', ctx);
+    expect((await watchOnce(notified, ctx)).sent[0]).toContain('72%（注意、');
+  });
+
+  it.each(['file', 'env'])('sends a Slack bot notification using a token from %s', async (credential) => {
+    const token = 'synthetic-token';
+    const fetch: Fetch = (url, init) => {
+      expect(url).toBe('https://slack.com/api/chat.postMessage');
+      expect(init.method).toBe('POST');
+      expect(init.redirect).toBe('error');
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      expect(new Headers(init.headers).get('authorization') === `Bearer ${token}`).toBe(true);
+      expect(init.body).toBe(
+        JSON.stringify({ channel: '#alerts', text: 'tabane: claude weekly window 72% (caution)' }),
+      );
+      return Promise.resolve(Response.json({ ok: true, channel: 'C0123ABCD' }));
+    };
+    const base = context(newCalls());
+    const ctx = {
+      ...base,
+      fetch,
+      environment: { ...base.environment, variables: { ...base.environment.variables, BOT_TOKEN: token } },
+    };
+    const config = await setUp(ctx);
+    await saveLimit(72, null, ctx);
+    const botTokenFile = join(home, 'slack-token');
+    await writeFile(botTokenFile, `${token}\n`, { mode: 0o600 });
+    const slack = { channel: '#alerts', ...(credential === 'file' ? { botTokenFile } : { botTokenEnv: 'BOT_TOKEN' }) };
+    const notified = { ...config, notify: { desktop: false, slack } };
+    expect(await watchOnce(notified, ctx)).toMatchObject({
+      sent: ['tabane: claude weekly window 72% (caution)'],
+      errors: [],
+    });
+    expect((await watchOnce(notified, ctx)).sent).toEqual([]);
+  });
+
+  it.each([
+    [200, 'channel_not_found', 'slack: channel_not_found'],
+    [200, 'synthetic_token', 'slack: invalid_response'],
+    [500, null, 'slack: HTTP 500'],
+  ])('reports Slack status %i and error %s safely', async (status, error, expected) => {
+    const token = 'synthetic_token';
+    const ctx: AppContext = {
+      ...context(newCalls()),
+      fetch: () =>
+        Promise.resolve(
+          error === null
+            ? new Response(token, { status })
+            : Response.json({ ok: false, error, detail: token }, { status }),
+        ),
+    };
+    const config = await setUp(ctx);
+    await saveLimit(95, null, ctx);
+    const botTokenFile = join(home, 'slack-token');
+    await writeFile(botTokenFile, token, { mode: 0o600 });
+    const result = await watchOnce(
+      { ...config, notify: { desktop: false, slack: { botTokenFile, channel: '#alerts' } } },
+      ctx,
+    );
+    expect(result.sent).toEqual([]);
+    expect(result.errors).toEqual([expected]);
+    expect(result.errors.join(' ').includes(token)).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses a Slack token file readable by other users', async () => {
+    const calls = newCalls();
+    const ctx = context(calls);
+    const config = await setUp(ctx);
+    await saveLimit(95, null, ctx);
+    const botTokenFile = join(home, 'slack-token');
+    await writeFile(botTokenFile, 'synthetic-token', { mode: 0o644 });
+    const result = await watchOnce(
+      { ...config, notify: { desktop: false, slack: { botTokenFile, channel: '#alerts' } } },
+      ctx,
+    );
+    expect(result.sent).toEqual([]);
+    expect(result.errors).toEqual(['slack: token file must have mode 600']);
+    expect(calls.fetches).toEqual([]);
   });
 
   it('never overwrites an existing key or config', async () => {

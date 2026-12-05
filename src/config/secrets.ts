@@ -13,6 +13,7 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\bsk-[A-Za-z0-9_-]{16,}/,
   /\bxai-[A-Za-z0-9]{16,}/,
   /\bgh[pousr]_[A-Za-z0-9]{20,}/,
+  /\bxoxb-[A-Za-z0-9-]{16,}/,
   /\b[a-z][a-z0-9+.-]*:\/\//i,
 ];
 

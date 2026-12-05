@@ -1,39 +1,131 @@
-// `tabane watch`: checks the local rate-limit usage and notifies once per window cycle when a
-// window reaches the warning threshold. Nothing is sent except the notification the user set up.
-
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { Config } from '../config/schema.ts';
 import { stateDir } from '../config/paths.ts';
 import { errorMessage, TabaneError } from '../core/errors.ts';
-import type { WindowStatus } from '../core/goals/windows.ts';
+import { ACCOUNT_STALE_MS, RESET_TOLERANCE_MS, type AccountWindow } from '../core/goals/accounts.ts';
 import { dayIn } from '../core/time.ts';
 import type { AppContext } from './context.ts';
 import { writePrivateFile } from '../io/files.ts';
 import { readSecretFile } from '../io/secrets.ts';
+import { loadDashboardInput } from './dashboard-data.ts';
 import { localStatus } from './status.ts';
 
-const stateSchema = z.object({ notified: z.array(z.string().max(200)).max(500) });
+type AlertLevel = 'caution' | 'critical';
+type SlackConfig = NonNullable<Config['notify']['slack']>;
+type AlertWindow = AccountWindow & { readonly usedPercent: number };
+
+interface NotificationChannel {
+  readonly name: 'desktop' | 'webhook' | 'slack';
+  send(message: string): Promise<readonly string[]>;
+}
+
+const stateSchema = z.object({
+  notified: z.array(z.string().max(200)),
+  resetTimes: z.record(z.string().max(200), z.number().int()).default({}),
+});
 const webhookUrlSchema = z.url().refine((url) => /^https:\/\/\S+$/.test(url));
+const slackResponseSchema = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true) }),
+  z.object({ ok: z.literal(false), error: z.string().regex(/^[a-z][a-z0-9_]{0,99}$/) }),
+]);
 
-/** Unknown reset times use the observation's local day so fresh daily readings can alert again. */
-function alertKey(window: WindowStatus, timeZone: string): string {
-  return `${window.source}|${window.window}|${window.resetsAt ?? dayIn(new Date(window.observedAt), timeZone)}`;
+function accountKey(window: AccountWindow, timeZone: string): string {
+  const cycle =
+    window.resetsAt === null
+      ? dayIn(new Date(window.observedAt), timeZone)
+      : new Date(Math.round(Date.parse(window.resetsAt) / RESET_TOLERANCE_MS) * RESET_TOLERANCE_MS).toISOString();
+  return `${window.source}|${window.window}|${cycle}`;
 }
 
-/** Formats a limit notification without including account data or webhook details. */
-export function alertMessage(window: WindowStatus): string {
-  const reset = window.resetsAt === null ? '' : `, resets ${window.resetsAt}`;
-  return `tabane: ${window.source} ${window.window} window at ${Math.round(window.usedPercent)}%${reset}`;
+function previousCycleKey(
+  key: string,
+  active: ReadonlyMap<string, number>,
+  previous: Readonly<Record<string, number>>,
+): string {
+  const reset = active.get(key);
+  if (reset === undefined || previous[key] !== undefined) return key;
+  const cycleStart = key.lastIndexOf('|') + 1;
+  const prefix = key.slice(0, cycleStart);
+  const bucket = Date.parse(key.slice(cycleStart));
+  const keyAtOffset = (offset: number) => `${prefix}${new Date(bucket + offset * RESET_TOLERANCE_MS).toISOString()}`;
+  const matches = [-1, 1]
+    .map((offset) => {
+      // A small reset correction can move across one bucket boundary. Reuse the old key only
+      // when no other live account owns the old bucket or could claim the same correction.
+      const candidate = keyAtOffset(offset);
+      const lastReset = previous[candidate];
+      if (lastReset === undefined || active.has(candidate) || Math.abs(lastReset - reset) > RESET_TOLERANCE_MS)
+        return undefined;
+      const otherReset = active.get(keyAtOffset(offset * 2));
+      return otherReset === undefined || Math.abs(lastReset - otherReset) > RESET_TOLERANCE_MS ? candidate : undefined;
+    })
+    .filter((candidate) => candidate !== undefined);
+  return matches.length === 1 ? (matches[0] ?? key) : key;
 }
 
-async function readState(path: string): Promise<readonly string[]> {
+function remainingTime(ms: number, ja: boolean): string {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const mins = minutes % 60;
+  if (days > 0) {
+    if (ja) return `${days}日${hours > 0 ? `${hours}時間` : ''}`;
+    return `${days} d${hours > 0 ? ` ${hours} h` : ''}`;
+  }
+  if (hours > 0) {
+    if (ja) return `${hours}時間${mins > 0 ? `${mins}分` : ''}`;
+    return `${hours} h${mins > 0 ? ` ${mins} min` : ''}`;
+  }
+  if (minutes === 0) return ja ? '1分未満' : 'less than 1 min';
+  return ja ? `${minutes}分` : `${minutes} min`;
+}
+
+function alertMessage(window: AlertWindow, level: AlertLevel, settings: { now: Date; config: Config }): string {
+  const { now, config } = settings;
+  const ja = config.dashboard.lang === 'ja';
+  const percent = Math.round(window.usedPercent);
+  const label =
+    window.window === '7d' ? (ja ? '週' : 'weekly') : ja && window.window === '5h' ? '5時間' : window.window;
+  const severity = ja ? (level === 'critical' ? '警告' : '注意') : level;
+  const title = ja ? `${window.source} の${label}の枠が ${percent}%` : `${window.source} ${label} window ${percent}%`;
+  let reset = '';
+  if (window.resetsAt !== null) {
+    const instant = new Date(window.resetsAt);
+    const day = dayIn(instant, config.timeZone);
+    const time = new Intl.DateTimeFormat('en-GB', {
+      timeZone: config.timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(instant);
+    const remaining = remainingTime(instant.getTime() - now.getTime(), ja);
+    reset = ja
+      ? `、リセット ${Number(day.slice(5, 7))}/${Number(day.slice(8))} ${time}、あと${remaining}`
+      : `, resets ${day} ${time}, in ${remaining}`;
+  }
+  return `tabane: ${title}${ja ? `（${severity}${reset}）` : ` (${severity}${reset})`}`;
+}
+
+async function readState(path: string, now: Date, timeZone: string): Promise<z.output<typeof stateSchema>> {
+  const oldestObservationDay = dayIn(new Date(now.getTime() - ACCOUNT_STALE_MS), timeZone);
+  const oldestResetBucket = now.getTime() - RESET_TOLERANCE_MS / 2;
   try {
     const parsed = stateSchema.safeParse(JSON.parse(await readFile(path, 'utf-8')));
-    return parsed.success ? parsed.data.notified : [];
+    if (!parsed.success) return { notified: [], resetTimes: {} };
+    const notified = parsed.data.notified.filter((key) => {
+      // Legacy entries have no level. Retain live cycles even when there are many ledger accounts.
+      if (!/^(desktop|webhook|slack)\|(caution|critical)\|/.test(key)) return false;
+      const cycle = key.slice(key.lastIndexOf('|') + 1);
+      return cycle.length === 10 ? cycle >= oldestObservationDay : Date.parse(cycle) >= oldestResetBucket;
+    });
+    const resetTimes = Object.fromEntries(
+      Object.entries(parsed.data.resetTimes).filter(([, reset]) => reset > now.getTime()),
+    );
+    return { notified, resetTimes };
   } catch {
-    return [];
+    return { notified: [], resetTimes: {} };
   }
 }
 
@@ -81,56 +173,126 @@ async function notifyWebhook(message: string, config: Config, ctx: AppContext): 
   return [];
 }
 
-function notificationChannels(config: Config, ctx: AppContext) {
-  const channels: {
-    readonly name: 'desktop' | 'webhook';
-    readonly send: (message: string) => Promise<readonly string[]>;
-  }[] = [];
+async function notifySlack(message: string, slack: SlackConfig, ctx: AppContext): Promise<readonly string[]> {
+  try {
+    const token = (
+      'botTokenFile' in slack
+        ? await readSecretFile(slack.botTokenFile, ctx.environment.platform)
+        : ctx.environment.variables[slack.botTokenEnv]
+    )?.trim();
+    if (!token) return ['slack: bot token is missing'];
+
+    // Slack reserves &, < and > in text (chat.postMessage docs, checked 2026-12-05).
+    const text = message.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    const response = await ctx.fetch('https://slack.com/api/chat.postMessage', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ channel: slack.channel, text }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(20_000),
+    });
+    const parsed = slackResponseSchema.safeParse(await response.json().catch(() => null));
+    if (parsed.success && !parsed.data.ok && !parsed.data.error.includes(token)) return [`slack: ${parsed.data.error}`];
+    if (response.status !== 200) return [`slack: HTTP ${response.status}`];
+    return parsed.success && parsed.data.ok ? [] : ['slack: invalid_response'];
+  } catch (error) {
+    if (error instanceof TabaneError && error.code === 'KEY_INSECURE') return ['slack: token file must have mode 600'];
+    if (error instanceof TabaneError && error.code === 'KEY_MISSING') return ['slack: cannot read token file'];
+    return ['slack: request_failed'];
+  }
+}
+
+function notificationChannels(config: Config, ctx: AppContext): readonly NotificationChannel[] {
+  const channels: NotificationChannel[] = [];
   if (config.notify.desktop && (ctx.environment.platform === 'darwin' || ctx.environment.platform === 'linux')) {
     channels.push({ name: 'desktop', send: (message) => notifyDesktop(message, ctx) });
   }
   if (config.notify.webhookUrlFile !== undefined) {
     channels.push({ name: 'webhook', send: (message) => notifyWebhook(message, config, ctx) });
   }
+  const slack = config.notify.slack;
+  if (slack !== undefined) channels.push({ name: 'slack', send: (message) => notifySlack(message, slack, ctx) });
   return channels;
 }
 
-/** Limit warnings, unique messages delivered this run and per-channel failures. */
+async function deliverAlert(
+  alert: { account: string; level: AlertLevel; message: string },
+  channels: readonly NotificationChannel[],
+  notified: Set<string>,
+): Promise<{ delivered: boolean; errors: readonly string[] }> {
+  const { account, level, message } = alert;
+  const errors: string[] = [];
+  let delivered = false;
+  for (const channel of channels) {
+    const key = `${channel.name}|${level}|${account}`;
+    if (notified.has(key)) continue;
+    const failed = await channel.send(message);
+    errors.push(...failed);
+    if (failed.length > 0) continue;
+
+    notified.add(key);
+    if (level === 'critical') notified.add(`${channel.name}|caution|${account}`);
+    delivered = true;
+  }
+  return { delivered, errors };
+}
+
+/** Account windows above a threshold, messages delivered this run and per-channel failures. */
 export interface WatchResult {
-  readonly warnings: readonly WindowStatus[];
+  readonly warnings: readonly AccountWindow[];
   /** Messages sent this run (already-notified cycles are skipped) */
   readonly sent: readonly string[];
   readonly errors: readonly string[];
 }
 
 /** One check. `tabane watch` runs it every 15 minutes, or a timer calls `tabane watch --once`. */
-export async function watchOnce(config: Config, ctx: AppContext): Promise<WatchResult> {
-  const status = await localStatus(config, ctx);
-  const warnings = status.windows.filter((w) => w.level === 'warning');
+export async function watchOnce(
+  config: Config,
+  ctx: AppContext,
+  options: { readonly ledger?: boolean } = {},
+): Promise<WatchResult> {
+  const now = ctx.now();
+  const observationContext = { ...ctx, now: () => now };
+  const ledger = options.ledger ? await loadDashboardInput(config, observationContext, { sync: true }) : undefined;
+  const status = ledger
+    ? { windows: ledger.windows, failures: ledger.problems }
+    : await localStatus(config, observationContext);
+  const warnings = status.windows.filter(
+    (window): window is AlertWindow =>
+      window.level !== 'reset' &&
+      window.level !== 'stale' &&
+      window.usedPercent !== null &&
+      window.usedPercent >= config.goals.cautionPercent,
+  );
   const statePath = join(stateDir(ctx.environment), 'watch-state.json');
-  const notified = new Set(await readState(statePath));
+  const state = await readState(statePath, now, config.timeZone);
+  const notified = new Set(state.notified);
+  const active = new Map(
+    status.windows.flatMap((window) =>
+      window.resetsAt !== null && window.level !== 'reset'
+        ? [[accountKey(window, config.timeZone), Date.parse(window.resetsAt)] as const]
+        : [],
+    ),
+  );
   const channels = notificationChannels(config, ctx);
 
   const sent: string[] = [];
   const errors: string[] = [...status.failures];
   for (const window of warnings) {
-    const message = alertMessage(window);
-    let delivered = false;
-    for (const channel of channels) {
-      const key = `${channel.name}|${alertKey(window, config.timeZone)}`;
-      if (notified.has(key)) continue;
-      const failed = await channel.send(message);
-      errors.push(...failed);
-      if (failed.length === 0) {
-        notified.add(key);
-        delivered = true;
-      }
+    const level = window.usedPercent >= config.goals.warnPercent ? 'critical' : 'caution';
+    const currentKey = accountKey(window, config.timeZone);
+    const account = previousCycleKey(currentKey, active, state.resetTimes);
+    const message = alertMessage(window, level, { now, config });
+    const result = await deliverAlert({ account, level, message }, channels, notified);
+    errors.push(...result.errors);
+    if (result.delivered) {
+      const reset = active.get(currentKey);
+      if (reset !== undefined) state.resetTimes[account] ??= reset;
+      sent.push(message);
     }
-    if (delivered) sent.push(message);
   }
   if (sent.length > 0) {
-    // Keep the newest entries only; old cycles can never match again.
-    await writePrivateFile(statePath, `${JSON.stringify({ notified: [...notified].slice(-500) })}\n`);
+    await writePrivateFile(statePath, `${JSON.stringify({ notified: [...notified], resetTimes: state.resetTimes })}\n`);
   }
   return { warnings, sent, errors };
 }
