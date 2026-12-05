@@ -2,7 +2,7 @@
 
 The tabane dashboard is a single self-contained HTML page rendered by `tabane build` or served locally by `tabane serve`. It loads no external stylesheets, fonts, or scripts, and all ledger aggregation runs in Node.js before HTML is written.
 
-The interface language follows `dashboard.lang` (`"en"` or `"ja"`). Dates and day boundaries always use the ledger's `timeZone`.
+The interface language follows `dashboard.lang` (`"en"` or `"ja"`). Dates and day boundaries use `timeZone` from the dashboard machine's config.
 
 ## Header controls
 
@@ -28,17 +28,17 @@ tabane never stores account IDs. Instead, it takes each machine's latest observa
 
 ### Bar colours and pace marker
 
-Each tile contains a horizontal progress bar (`0%` to `100%`) with two visual cues:
+Each tile contains a horizontal progress bar (`0%` to `100%`) with two visual cues.
 
-- **Fill colour**:
+- **Fill colour** follows the configured goals on rate-limit and monthly budget tiles.
   - **Green** (`OK`): usage is below the caution threshold (default `70%`, `goals.cautionPercent`).
   - **Amber** (`Warning` / caution): usage is at or above the caution threshold and below `goals.warnPercent`.
   - **Red** (`Critical`): usage is at or above `goals.warnPercent` (default `90%`).
-- **Vertical pace marker**: a thin vertical line positioned at the elapsed share of the current window (or of the current calendar month for budget tiles). If the coloured fill extends past the vertical marker, usage is running faster than an even pace; if it stays to the left, quota may go unused.
+- **Vertical pace marker**: a thin line at the elapsed share of the window when the usage was observed. For budget tiles, it shows the elapsed share of the month when the dashboard was generated. If the fill extends past the marker, usage is running ahead of an even pace. If the fill stays to its left, quota may go unused.
 
 ### Projections and status badges
 
-- **Projection**: once at least 5% of the window has elapsed, the tile estimates usage at reset from the current pace (`Projected <n>%`).
+- **Projection**: when the observation was taken at least 5% into the window and the window length and reset time are known, the tile estimates usage at reset from the current pace (`Projected <n>%`).
   - If projected usage exceeds `100%`, it shows amber text: `At this pace, the limit is reached before reset`.
   - If projected usage is below `100%`, it shows `On pace to leave <n>% unused`.
 - **`Stale` badge**: shown when the latest observation is older than 6 hours.
@@ -58,7 +58,7 @@ A matrix table with one row per machine (`env`) found in the ledger:
 - **Total**: sum of tokens for that machine in the selected range.
 - **Last day used**: relative date (`Today`, `Yesterday`, or `<n> d ago`) of the machine's most recent recorded activity across all history.
 - **Limit observation**: relative age of the latest rate-limit observation from that machine, marked with a `Stale` badge if older than 6 hours.
-- **Stopped indicator**: when a machine has not recorded a `lastCollectedAt` heartbeat for `dashboard.staleCollectHours` (default `26` hours), the dashboard marks it as stopped and adds an entry to **Problems**.
+- **Last collection**: the latest `lastCollectedAt` heartbeat, or the latest `updatedAt` if the machine has no heartbeat. The column shows the time in `timeZone` and adds a `stopped` badge when the collection age exceeds `dashboard.staleCollectHours` (default 26, range 1–2,160 hours).
 
 ## KPI cards
 
@@ -112,7 +112,7 @@ The **Problems** card appears at the bottom of the page only when there is at le
 
 Items listed here include:
 
-- **Stopped machines**: machines whose latest `lastCollectedAt` heartbeat is older than `dashboard.staleCollectHours` (default `26` hours).
+- **Stopped machines** show as `{env}: no collection for {hours} h (last {at})`. The elapsed hours are rounded down and the last collection time uses `YYYY-MM-DD HH:mm` in `timeZone`.
 - **Unreadable month files**: files that failed age decryption, JSON/schema parsing, size checks, or path verification.
 - **Duplicate plaintext files**: stray `<YYYY-MM>.json` files ignored because an encrypted `<YYYY-MM>.json.age` file exists for the same month.
 - **Safety cap notices**: skipped machine folders beyond `100` or months beyond `240` per machine.
@@ -125,4 +125,4 @@ tabane does not display **per-session data** or identifying metadata:
 - No prompts, responses, tool outputs, file paths, working directories, or project/repository names.
 - No real host names, OS user names, or provider account identifiers.
 
-This omission is intentional. The ledger schema ([docs/ARCHITECTURE.md](ARCHITECTURE.md)) stores only daily aggregates per machine pseudonym, source, and model, plus rate-limit percentages and timestamps. Because session-level data never leaves the machine or enters the ledger, a leaked storage folder or HTML report cannot expose what you were working on. If you need per-session inspection on a single machine, run a local log viewer such as `ccusage` or `tokscale` alongside tabane.
+The ledger and the rendered HTML can reveal activity patterns, tool choices, and costs. The ledger fields are listed in the [architecture guide](ARCHITECTURE.md#ledger-format). If you need per-session inspection on a single machine, run a local log viewer such as `ccusage` or `tokscale` alongside tabane.

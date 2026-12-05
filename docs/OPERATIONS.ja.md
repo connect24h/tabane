@@ -7,11 +7,11 @@
 
 機械の役割に応じて、定期実行の間隔を分ける。
 
-| 役割               | コマンド                       | 間隔  | 目的                                                      |
-| ------------------ | ------------------------------ | ----- | --------------------------------------------------------- |
-| すべての機械       | `tabane collect`               | 1時間 | 手元の CLI ログを読み、この機械の月ファイルを更新して送る |
-| ダッシュボード機械 | `tabane build -o <出力先>`     | 15分  | 全機械のファイルを取り込み、静的 HTML を生成する          |
-| ダッシュボード機械 | `tabane watch --once --ledger` | 15分  | 全アカウントの上限の枠を点検し、必要なら通知する          |
+| 役割               | コマンド                       | 間隔  | 目的                                                           |
+| ------------------ | ------------------------------ | ----- | -------------------------------------------------------------- |
+| すべての機械       | `tabane collect`               | 1時間 | 手元の CLI ログを読み、この機械の月ファイルを更新して送る      |
+| ダッシュボード機械 | `tabane build -o <出力先>`     | 15分  | 全機械のファイルを取り込み、静的 HTML を生成する               |
+| ダッシュボード機械 | `tabane watch --once --ledger` | 15分  | 全アカウントの枠を点検し、使用率の閾値到達や収集停止を通知する |
 
 そのまま編集して使える定期実行のひな型を [examples/systemd/tabane-collect.service](../examples/systemd/tabane-collect.service)、[examples/cron/crontab.example](../examples/cron/crontab.example)、[examples/launchd/tabane-collect.plist](../examples/launchd/tabane-collect.plist)、[examples/windows/register-tabane-collect.ps1](../examples/windows/register-tabane-collect.ps1) に置いている。
 
@@ -20,17 +20,26 @@
 `tabane collect` と `tabane build` では、処理の対象と副作用が異なる。
 
 - `tabane collect` は手元の AI CLI ログを読み、直近14日分をこの機械の暗号化月ファイルへ反映し、保存先へ送る（git なら commit と push、rclone なら転送）。
-- `tabane build` は手元の CLI ログを読まず、台帳への書き込みもしない。
-  保存先から全機械のファイルを取り込み、ダッシュボードの鍵で復号して1ファイルの HTML を出力するだけである。
+- `tabane build` は保存先から全機械の月ファイルを同期し、ダッシュボードの鍵で復号して1ファイルの HTML を出力する。
 
 両者を分けることで、ダッシュボード機械の手元ログを15分ごとに走査したり不要な commit を増やしたりせず、ほかの機械が送った更新だけを15分間隔で画面へ反映できる。
 
 ### 未使用の機械でのハートビート
 
-新しいトークン使用が無い状態でも、`tabane collect` は最大12時間に1回、その機械の当月ファイルへ `lastCollectedAt` を記録する。
-この仕組みにより、1時間ごとの空 commit を増やさずに、収集処理が止まっていないことを台帳へ残せる。
+`tabane collect` は当月ファイルを書き込むたびに、最終収集時刻 `lastCollectedAt` を記録する。
+使用量に変化がない場合も、当月ファイルがまだないか、最終収集から12時間を超えていれば、当月ファイルに収集処理の稼働を示す**ハートビート**を記録する。
+`lastCollectedAt` がない旧形式の当月ファイルでは、`updatedAt` を基準に書き込み時期を判断する。
 
-ある機械の収集記録が `dashboard.staleCollectHours`（既定は26時間）を超えて途絶えると、ダッシュボードはその機械を「停止」と表示し、「問題」欄へ一覧する。
+ダッシュボードは、最新のハートビートから `dashboard.staleCollectHours` を超えた機械を停止と判定する。
+既定値は26時間で、1〜2,160時間を指定できる。
+ある機械のどの月ファイルにもハートビートがない場合は、最新の `updatedAt` を使う。
+表示位置と文言は [ダッシュボードの見方](DASHBOARD.ja.md#問題) を参照する。
+
+### git 保存先で実行が重なった場合
+
+git 保存先への操作では、clone の `.git` ディレクトリにあるロックファイルで処理を排他する。
+同じ clone を使う定期実行が重なった場合、ロックが空くまで最長10分待つ。
+保持していたプロセスが終了し、ロックファイルが作成から30分を超えて残っている場合は、そのロックを引き継ぐ。
 
 ### 変更が画面に反映されるまでの時間
 
@@ -106,11 +115,11 @@ tabane を `root` で動かしたり、設定フォルダや鍵の権限を緩�
 
 ```sh
 tabane build -o /path/to/private/tabane-report.html
-install -m 640 -g www-data /path/to/private/tabane-report.html /var/www/tabane/index.html
+install -m 640 -g web-group /path/to/private/tabane-report.html /path/to/web-root/index.html
 ```
 
 - `/path/to/private/tabane-report.html` は権限 `600` のまま維持する。
-- `www-data` は利用する Web サーバーのグループ（`nginx`、`apache`、`caddy` など）に置き換え、`tabane build` を実行する利用者がそのグループへ所属するか `/var/www/tabane` を所有するようにしておく。
+- `web-group` は利用する Web サーバーのグループ（`nginx`、`apache`、`caddy` など）に置き換え、`tabane build` を実行する利用者がそのグループへ所属するか `/path/to/web-root` を所有するようにしておく。
   グループ指定が難しい場合は、公開ディレクトリ側のアクセスを Web サーバーに絞ったうえで `-m 644` を使う。
 - [examples/systemd/tabane-build.service](../examples/systemd/tabane-build.service) に、この `install` 手順をコメント付きの `ExecStartPost` として載せている。
 
@@ -118,21 +127,21 @@ Basic 認証は毎回のリクエストに認証情報を載せるため、必�
 
 ### Apache
 
-Web ルートの外にパスワードファイル（例：`/etc/apache2/tabane.htpasswd`、`htpasswd -cB` で作成）を置く。
+Web ルートの外にパスワードファイル（例：`/path/to/private/apache.htpasswd`、`htpasswd -cB` で作成）を置く。
 
 ```apache
 <VirtualHost *:443>
     ServerName dashboard.example.invalid
-    DocumentRoot /var/www/tabane
+    DocumentRoot /path/to/web-root
 
     # ここに TLS 証明書の設定（SSLEngine on、SSLCertificateFile、SSLCertificateKeyFile）を書く
 
-    <Directory /var/www/tabane>
+    <Directory /path/to/web-root>
         Options -Indexes
         AllowOverride None
         AuthType Basic
         AuthName "tabane"
-        AuthUserFile /etc/apache2/tabane.htpasswd
+        AuthUserFile /path/to/private/apache.htpasswd
         Require valid-user
         Header always set Cache-Control "no-store"
     </Directory>
@@ -143,7 +152,7 @@ Web ルートの外にパスワードファイル（例：`/etc/apache2/tabane.h
 
 ### nginx
 
-Web ルートの外にパスワードファイル（例：`/etc/nginx/tabane.htpasswd`、`htpasswd -cB` で作成）を置く。
+Web ルートの外にパスワードファイル（例：`/path/to/private/nginx.htpasswd`、`htpasswd -cB` で作成）を置く。
 
 ```nginx
 server {
@@ -152,12 +161,12 @@ server {
 
     # ここに ssl_certificate と ssl_certificate_key を書く
 
-    root /var/www/tabane;
+    root /path/to/web-root;
     index index.html;
 
     location / {
         auth_basic "tabane";
-        auth_basic_user_file /etc/nginx/tabane.htpasswd;
+        auth_basic_user_file /path/to/private/nginx.htpasswd;
         add_header Cache-Control "no-store" always;
         try_files $uri $uri/ =404;
     }
@@ -166,13 +175,14 @@ server {
 
 ### Caddy
 
-`caddy hash-password` で bcrypt ハッシュを生成して設定へ書く。
+`caddy hash-password` で bcrypt ハッシュを生成する。
+`example-viewer` と `<bcrypt-hash>` を、使うアカウント名と生成したハッシュに置き換える。
 
 ```caddyfile
 dashboard.example.invalid {
-    root * /var/www/tabane
+    root * /path/to/web-root
     basic_auth {
-        viewer $2a$14$REPLACE_WITH_BCRYPT_HASH
+        example-viewer <bcrypt-hash>
     }
     header Cache-Control "no-store"
     file_server
@@ -186,26 +196,39 @@ dashboard.example.invalid {
 - **注意（caution）**：`goals.cautionPercent`（既定は `70`）に達したときに送る。
 - **警告（critical）**：`goals.warnPercent`（既定は `90`）に達したときに送る。
 
-通知はチャンネルごとに、1つのリセット周期の各段階につき1回だけ送られる。
-送信済みの記録は状態ディレクトリ（Linux と macOS では `~/.local/state/tabane`、Windows では `%LOCALAPPDATA%\tabane`、または `TABANE_STATE_DIR`）の `watch-state.json` に保存される。
+`goals.cautionPercent` は `goals.warnPercent` より小さくする。
+各アカウントの枠について、リセット周期ごとに通知先ごとに注意と警告をそれぞれ最大1回送る。
+同じ実行で両方の閾値に初めて達した場合は、警告だけを送る。
+通知の対象は、新しい有効な使用率がある枠である。
+リセット時刻が不明な枠では、設定した `timeZone` での観測日を周期の識別に使う。
+
+成功した通知は、状態ディレクトリの `watch-state.json` に記録する。
+既定のディレクトリは Linux と macOS では `~/.local/state/tabane`、Windows では `%LOCALAPPDATA%\tabane` である。
+Linux と macOS で `XDG_STATE_HOME` に絶対パスを指定すると、その配下の `tabane` を使う。
+`TABANE_STATE_DIR` で状態ディレクトリ全体を指定できる。
 通知文の言語は `dashboard.lang`（`"en"` または `"ja"`）に従う。
 
-### `--ledger` の有無による違い
+### 台帳と手元の枠の点検
 
-- **`tabane watch --ledger`**（ダッシュボード機械向け、通常は15分ごとに `tabane watch --once --ledger`）：`dashboard.identityFile` を使って全機械の暗号化月ファイルを読み、機械をまたいで共有されるアカウントごとに上限の枠を点検する。
-  ダッシュボードの鍵が要るため、ダッシュボード機械だけで実行する。
-- **`tabane watch`**（`--ledger` なし）：この機械のローカルな CLI ログだけを読み、この機械のアカウントごとに点検する。
-  1台運用や、手元の端末でデスクトップ通知を受け取りたい場合に使う。
+- **`tabane watch --ledger`** は共有の保存先を同期し、全機械の月ファイルを読む。
+  暗号化した台帳では `dashboard.identityFile` の鍵を使い、推定した共有アカウントごとに上限の枠を点検する。
+  `dashboard.staleCollectHours` を超えて収集が途絶えた機械は、停止ごとに1回通知する。
+  収集が再開した後に再び停止すると、改めて通知する。
+  通常はダッシュボード機械で `tabane watch --once --ledger` を15分ごとに実行する。
+- **`tabane watch`** は、この機械の CLI が報告した枠をアカウントごとに点検する。
+  1台で運用する場合や、手元の端末でデスクトップ通知を受け取る場合に使う。
 
 ### Incoming Webhook（Slack と Discord）
 
-1. HTTPS の Webhook URL を、設定ファイルや保存先とは別の権限 `600` ファイルへ保存する。
+1. HTTPS の Webhook URL を、共有の保存先の外に用意した権限 `600` の専用ファイルへ保存する。
 
    ```sh
    umask 077
-   printf '%s\n' 'https://hooks.example.invalid/services/REPLACE/WITH/TOKEN' > ~/.config/tabane/webhook
+   touch ~/.config/tabane/webhook
    chmod 600 ~/.config/tabane/webhook
    ```
+
+   ローカルのエディタで、そのファイルに URL を1行で保存する。
 
 2. `~/.config/tabane/config.json` の `notify.webhookUrlFile` にそのファイルを指定する。
 
@@ -226,23 +249,27 @@ POSIX 環境では、グループや他者が読める権限のファイルは�
 Incoming Webhook の代わりに Slack アプリの Bot トークンを使う構成にも対応する。
 
 1. Slack アプリの設定で Bot Token Scope に **`chat:write`** を追加し、ワークスペースへインストールする。
-2. 通知先のチャンネルへ Bot ユーザーを招待する（`/invite @your-bot`）。
+2. 通知先のチャンネルへ Bot を招待する。
+   `notify.slack.channel` には、`C`、`G`、`D` のいずれかに英大文字または数字が6文字以上続く ID か、`#` に英小文字、数字、`_`、`-` が1文字以上続く名前を指定する。
+   どちらも80文字以内とする。
 3. Bot トークンを権限 `600` のファイルか環境変数で渡す。
 
    - **ファイル指定（`notify.slack.botTokenFile`）**：
 
      ```sh
      umask 077
-     printf '%s\n' 'REPLACE_WITH_BOT_TOKEN' > ~/.config/tabane/slack-bot-token
+     touch ~/.config/tabane/slack-bot-token
      chmod 600 ~/.config/tabane/slack-bot-token
      ```
+
+     ローカルのエディタで、そのファイルに Bot トークンを1行で保存する。
 
      ```json
      {
        "notify": {
          "slack": {
            "botTokenFile": "~/.config/tabane/slack-bot-token",
-           "channel": "C0123456789"
+           "channel": "CEXAMPLE01"
          }
        }
      }
@@ -255,13 +282,14 @@ Incoming Webhook の代わりに Slack アプリの Bot トークンを使う構
        "notify": {
          "slack": {
            "botTokenEnv": "TABANE_SLACK_BOT_TOKEN",
-           "channel": "C0123456789"
+           "channel": "CEXAMPLE01"
          }
        }
      }
      ```
 
-     環境変数は systemd のユニットファイルや `config.json` に直書きせず、権限 `600` の環境ファイル経由で渡す。
+     `botTokenEnv` に指定した名前の環境変数を、サービスマネージャーの権限 `600` の環境ファイル経由で渡す。
+     `botTokenEnv` と `botTokenFile` は、どちらか一方を設定する。
 
 ### デスクトップ通知
 
@@ -329,13 +357,14 @@ tabane doctor
 1. **設定**：`config.json` を読み込み、スキーマ違反が無いか確かめる。
 2. **鍵**：`encryption.identityFile` と（設定されていれば）`dashboard.identityFile` が通常ファイルであり、POSIX 環境では所有者以外の権限が付いていないか（`chmod 600` または `400`）確かめる。
 3. **保存先**：`storage.path` が存在するディレクトリで書き込み可能か確かめる。
-4. **読み取り対象**：有効なローカルの読み取り対象を試し、個別の失敗を警告として出す。
+4. **読み取り対象**：OpenRouter を除く有効な読み取り対象を試し、個別の失敗を警告として表示する。
 
 設定、鍵、保存先がすべて通れば終了コード `0`（読み取り対象の警告だけなら `0`）、1つでも `fail` があれば `1` を返す。
 
 ### 機械が「停止」と表示される
 
-ある機械の最新 `lastCollectedAt` が `dashboard.staleCollectHours`（既定26時間）より古くなると、ダッシュボードはその機械を「停止」と表示し、「問題」欄へ載せる。
+最終収集から `dashboard.staleCollectHours`（既定26時間）を超えると、作業場所表の「最終収集」列に「停止」バッジが付く。
+ページ末尾の「問題」欄には `{env}: {hours}時間 collect されていません（最終 {at}）` と表示する。
 
 対象の機械で次を順に確かめる。
 
@@ -344,7 +373,8 @@ tabane doctor
    - 常駐サーバーの Linux：ログアウト中もユーザータイマーが動くよう `loginctl enable-linger "$USER"` が有効か確かめる。
    - macOS（launchd）：`launchctl list | grep tabane` を確認する。
    - Windows：タスクスケジューラで `tabane-collect` の前回実行結果を確認する。
-2. **電源や通信の状態**：26時間以上スリープやオフラインだった場合は、次に `tabane collect` が成功してダッシュボードが再生成されると表示が消える。
+2. **電源や通信の状態**：スリープ中やオフラインの間に収集が途絶えた場合は、`tabane collect` を実行する。
+   新しい収集時刻が共有の保存先に届いてからダッシュボードを再生成する。
 3. **手動実行での確認**：端末から `tabane collect` を実行し、git の push 失敗、SSH 鍵の認証エラー、systemd や cron の `PATH` 不足（バージョン管理ツールで入れた Node.js が見つからない場合など）が出ていないか調べる。
 4. **閾値の調整**：普段から26時間以上電源を切る機械があるなら、ダッシュボード機械の `config.json` で `dashboard.staleCollectHours` を大きくする。
 
@@ -375,4 +405,4 @@ tabane doctor
    ```
 
 4. **平文と暗号化ファイルの混在**：同じ月に `<YYYY-MM>.json` と `<YYYY-MM>.json.age` の両方がある場合、tabane は暗号化ファイルを優先し、無視した平文ファイルを「問題」欄へ報告する。
-   対象の機械で `tabane collect` を実行すると不要な平文ファイルが整理される。
+   `tabane collect` がその月を暗号化して書き直すときに、重複する平文ファイルを削除する。
