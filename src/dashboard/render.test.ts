@@ -183,8 +183,10 @@ describe('redesigned dashboard', () => {
     [81, 90, ''],
     [80, 90, 'warn'],
     [75, 80, 'crit'],
+    [null, 90, ''],
+    [null, 80, 'crit'],
   ])(
-    'colours account and budget tiles with caution at %i and critical at %i',
+    'colours account and budget tiles with caution at %s and critical at %i',
     (cautionPercent, warnPercent, severity) => {
       const html = renderDashboard({
         ...populated(),

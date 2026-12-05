@@ -160,15 +160,19 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
       plugins: z.array(pathSchema).max(MAX_PLUGINS).readonly().default([]),
       goals: z
         .strictObject({
-          cautionPercent: z.number().min(1).max(100).default(70),
+          cautionPercent: z.number().min(1).max(100).optional(),
           warnPercent: z.number().min(1).max(100).default(90),
           /** source id -> monthly budget in USD */
           monthlyBudgetUsd: z.record(idSchema, z.number().positive()).readonly().default({}),
         })
         .prefault({})
-        .refine(({ cautionPercent, warnPercent }) => cautionPercent < warnPercent, {
+        .refine(({ cautionPercent, warnPercent }) => cautionPercent === undefined || cautionPercent < warnPercent, {
           path: ['cautionPercent'],
           error: 'must be lower than goals.warnPercent',
+        })
+        .transform((goals) => {
+          const cautionPercent = goals.cautionPercent ?? Math.min(70, goals.warnPercent);
+          return { ...goals, cautionPercent: cautionPercent < goals.warnPercent ? cautionPercent : null };
         })
         .readonly(),
       notify: z

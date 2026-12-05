@@ -3,14 +3,20 @@ import { createGitStore } from './git.ts';
 import type { GitLockDeps } from './git-lock.ts';
 import { createRcloneStore } from './rclone.ts';
 
-/** A local data root with optional synchronization to user-owned storage. */
-export interface Store {
-  readonly root: string;
+/** Storage operations for collection on a single machine. */
+export interface CollectionStore {
   sync(env: string): Promise<void>;
-  /** Pulls every environment for dashboard reads. */
-  syncAll(): Promise<void>;
   /** Publishes changes; written contains month filenames (including their format) from this run. */
   publish(env: string, message: string, written: readonly string[]): Promise<boolean>;
+}
+
+/** A local data root with optional synchronization to user-owned storage. */
+export interface Store extends CollectionStore {
+  readonly root: string;
+  /** Pulls every environment for dashboard reads. */
+  syncAll(): Promise<void>;
+  /** Holds the storage lock for the callback, including its sync and publish calls. */
+  withWriteLock?<T>(operation: (store: CollectionStore) => Promise<T>): Promise<T>;
 }
 
 /** Parsed configuration supplied by the app layer. */

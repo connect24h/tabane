@@ -10,6 +10,7 @@ import { dayIn, startOfDay } from '../core/time.ts';
 import type { Id, LimitSnapshot, UsageEvent } from '../core/usage.ts';
 import { decrypt, encrypt, recipientOf } from '../crypto/age.ts';
 import { listMonthFiles, readMonthFile, writeMonths } from '../storage/month-files.ts';
+import type { CollectionStore } from '../storage/store.ts';
 import type { AppContext } from './context.ts';
 import { readIdentities } from './keys.ts';
 import { readSources } from './read-sources.ts';
@@ -59,12 +60,15 @@ async function readOwnMonths(config: Config, identities: readonly string[]) {
   return { months, plainMonths };
 }
 
-/** Recounts local sources, preserves unreadable history and optionally writes and publishes months. */
-export async function collect(config: Config, ctx: AppContext, options: CollectOptions = {}): Promise<CollectResult> {
-  const write = options.write ?? true;
-  const publish = write && (options.publish ?? true);
-  const now = ctx.now();
-  const store = openConfiguredStore(config, ctx);
+interface CollectionRun extends CollectOptions {
+  readonly write: boolean;
+  readonly publish: boolean;
+  readonly now: Date;
+  readonly store: CollectionStore;
+}
+
+async function collectWithStore(config: Config, ctx: AppContext, run: CollectionRun): Promise<CollectResult> {
+  const { now, write, publish, store } = run;
 
   if (publish) await store.sync(config.env);
 
@@ -83,9 +87,7 @@ export async function collect(config: Config, ctx: AppContext, options: CollectO
     (month) => Object.keys(month.days).length === 0 && Object.keys(month.limits).length === 0,
   );
   const since =
-    firstRun || options.backfill === true
-      ? new Date(0)
-      : startOfDay(recountStart(now, config.timeZone), config.timeZone);
+    firstRun || run.backfill === true ? new Date(0) : startOfDay(recountStart(now, config.timeZone), config.timeZone);
 
   const built = await buildSources(config, ctx);
   const outcomes = await readSources(built.sources, { since, now });
@@ -115,13 +117,14 @@ export async function collect(config: Config, ctx: AppContext, options: CollectO
     ...new Set([
       ...merged.changed,
       ...(recipients === null ? [] : plainMonths),
-      ...(options.reencrypt === true ? Object.keys(merged.months) : []),
+      ...(run.reencrypt === true ? Object.keys(merged.months) : []),
     ]),
   ].sort();
+  const allowIdleHeartbeat = write && (events.size > 0 || (outcomes.length === 0 && built.problems.length === 0));
   const { months, changed } = withCollectionHeartbeat(
     { months: merged.months, changed: rewrites },
     { env: config.env, now, timeZone: config.timeZone },
-    write,
+    allowIdleHeartbeat,
   );
   const result = { changed, months, failures, problems: built.problems };
   if (!write) return { ...result, written: [], published: false };
@@ -143,4 +146,16 @@ export async function collect(config: Config, ctx: AppContext, options: CollectO
       )
     : false;
   return { ...result, written, published };
+}
+
+/** Recounts local sources, preserves unreadable history and optionally writes and publishes months. */
+export async function collect(config: Config, ctx: AppContext, options: CollectOptions = {}): Promise<CollectResult> {
+  const write = options.write ?? true;
+  const publish = write && (options.publish ?? true);
+  const now = ctx.now();
+  const store = openConfiguredStore(config, ctx);
+  const run = (lockedStore: CollectionStore) =>
+    collectWithStore(config, ctx, { ...options, write, publish, now, store: lockedStore });
+
+  return write && store.withWriteLock !== undefined ? store.withWriteLock(run) : run(store);
 }

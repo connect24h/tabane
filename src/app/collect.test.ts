@@ -26,10 +26,15 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function runCollect() {
+function runCollect(overrides: Record<string, unknown> = {}) {
   const environment = { platform: process.platform, homeDir: root, variables: {} };
   const config = parseConfig(
-    { env: existing.env, encryption: { enabled: false }, storage: { type: 'folder', path: root } },
+    {
+      env: existing.env,
+      encryption: { enabled: false },
+      storage: { type: 'folder', path: root },
+      ...overrides,
+    },
     { ...environment, localTimeZone: 'UTC' },
   );
   const ctx: AppContext = {
@@ -68,6 +73,45 @@ async function writeClaudeLog(timestamps: readonly string[]) {
 }
 
 describe('collect heartbeat', () => {
+  const disabledSources = {
+    claude: { enabled: false },
+    codex: { enabled: false },
+    agy: { enabled: false },
+    grok: { enabled: false },
+  };
+
+  it('preserves the stored collection timestamp when every enabled source fails', async () => {
+    await storeMonth(existing);
+    const before = await readCurrentMonth();
+
+    const result = await runCollect({
+      sources: { ...disabledSources, openrouter: { enabled: true, keyEnv: 'SYNTHETIC_KEY' } },
+    });
+
+    expect(result.failures).toEqual([expect.objectContaining({ id: 'openrouter' })]);
+    expect(result.changed).toEqual([]);
+    expect(result.written).toEqual([]);
+    expect(await readCurrentMonth()).toBe(before);
+  });
+
+  it('skips an idle heartbeat when the only configured source cannot load', async () => {
+    const result = await runCollect({
+      sources: disabledSources,
+      customSources: [join(root, 'missing-source.json')],
+    });
+
+    expect(result.problems).toHaveLength(1);
+    expect(result.written).toEqual([]);
+    await expect(readCurrentMonth()).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('writes an idle heartbeat with zero enabled sources', async () => {
+    const result = await runCollect({ sources: disabledSources });
+
+    expect(result.written).toHaveLength(1);
+    expect(result.months['2026-12']?.lastCollectedAt).toBe(now.toISOString());
+  });
+
   it('stamps a changed current month even when its heartbeat is fresh, leaving backfilled months unstamped', async () => {
     await storeMonth({ ...existing, lastCollectedAt: '2026-12-03T11:00:00Z' });
     await writeClaudeLog(['2026-11-30T11:00:00Z', '2026-12-03T10:00:00Z']);

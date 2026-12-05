@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { TabaneError } from '../core/errors.ts';
 import { idSchema } from '../core/usage.ts';
 import { DASHBOARD_IDENTITY, gitBranchSchema } from '../core/rules.ts';
-import type { StorageConfig, Store, StoreDeps } from './store.ts';
+import type { CollectionStore, StorageConfig, Store, StoreDeps } from './store.ts';
 import { withGitLock } from './git-lock.ts';
 
 const outputSchema = z.object({ stdout: z.string() });
@@ -110,14 +110,33 @@ class GitStore implements Store {
     return false;
   }
 
+  private async syncEnv(env: string): Promise<void> {
+    try {
+      await this.pull(env);
+    } catch {
+      throw new TabaneError('STORAGE_FAILED', 'Cannot sync git storage');
+    }
+  }
+
+  private async publishEnv(env: string, message: string): Promise<boolean> {
+    try {
+      return await this.publishChanges(env, message);
+    } catch {
+      throw new TabaneError('STORAGE_FAILED', 'Cannot publish git storage');
+    }
+  }
+
+  async withWriteLock<T>(operation: (store: CollectionStore) => Promise<T>): Promise<T> {
+    return withGitLock(this.root, this.deps.gitLock, () =>
+      operation({
+        sync: (env) => this.syncEnv(env),
+        publish: (env, message) => this.publishEnv(env, message),
+      }),
+    );
+  }
+
   async sync(env: string): Promise<void> {
-    await withGitLock(this.root, this.deps.gitLock, async () => {
-      try {
-        await this.pull(env);
-      } catch {
-        throw new TabaneError('STORAGE_FAILED', 'Cannot sync git storage');
-      }
-    });
+    await this.withWriteLock((store) => store.sync(env));
   }
 
   async syncAll(): Promise<void> {
@@ -125,14 +144,8 @@ class GitStore implements Store {
   }
 
   // add -A records format changes, so git does not need the written filenames.
-  async publish(...[env, message]: Parameters<Store['publish']>): Promise<boolean> {
-    return withGitLock(this.root, this.deps.gitLock, async () => {
-      try {
-        return await this.publishChanges(env, message);
-      } catch {
-        throw new TabaneError('STORAGE_FAILED', 'Cannot publish git storage');
-      }
-    });
+  async publish(...args: Parameters<Store['publish']>): Promise<boolean> {
+    return this.withWriteLock((store) => store.publish(...args));
   }
 }
 
