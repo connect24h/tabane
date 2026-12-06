@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ageLabel, dayLabel, messages, resetLabel } from './i18n.ts';
+import { accountLabel, ageLabel, dayLabel, label, messages, resetLabel } from './i18n.ts';
 
 const now = '2026-12-04T12:00:00Z';
 describe('dashboard language', () => {
@@ -7,6 +7,15 @@ describe('dashboard language', () => {
     expect(Object.keys(messages('en')).sort()).toEqual(Object.keys(messages('ja')).sort());
     expect(messages('ja').locations).toBe('作業場所');
     expect(messages('en').locations).toBe('Work locations');
+  });
+  it('localizes quota readings and inferred account numbers while preserving explicit labels', () => {
+    expect(label(messages('en').remaining, { n: 90 })).toBe('90% left');
+    expect(label(messages('ja').remaining, { n: 90 })).toBe('残り 90%');
+    expect(label(messages('en').used, { n: 10 })).toBe('10% used');
+    expect(label(messages('ja').used, { n: 10 })).toBe('使用 10%');
+    expect(accountLabel({ account: 2, accounts: 2 }, 'en')).toBe('account 2/2');
+    expect(accountLabel({ account: 2, accounts: 2 }, 'ja')).toBe('アカウント2/2');
+    expect(accountLabel({ account: 1, accounts: 1, accountLabel: 'profile-a' }, 'ja')).toBe('profile-a');
   });
   it.each(['en', 'ja'] as const)('formats relative dates in %s', (lang) => {
     expect(ageLabel(null, now, lang)).toBe(messages(lang).unknown);

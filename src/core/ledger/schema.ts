@@ -10,7 +10,7 @@ export const LEDGER_VERSION = 1;
 
 const MAX_MODELS_PER_SOURCE_DAY = 500;
 /** Upper bound for rate-limit windows stored per source and day. */
-export const MAX_LIMIT_WINDOWS = 10;
+export const MAX_LIMIT_WINDOWS = 40;
 
 /** A real calendar day, "YYYY-MM-DD" (2026-02-31 is rejected). */
 export const daySchema = z
@@ -55,6 +55,7 @@ export const limitObservationSchema = z
     usedPercent: z.number().min(0).max(100).nullable(),
     resetsAt: isoTimestamp.nullable(),
     observedAt: isoTimestamp,
+    account: idSchema.optional(),
   })
   .readonly();
 export type LimitObservation = z.infer<typeof limitObservationSchema>;

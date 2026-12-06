@@ -1,15 +1,23 @@
 // `tabane hook <claude-statusline|agy-statusline>`: status-line commands receive JSON on stdin
-// that includes rate limits or quota buckets. This keeps only the rate-limit numbers (the input
-// also holds working directory, session id, email and model, which never leave the machine) in a
-// small snapshot that the matching source reads.
+// that includes rate limits or quota buckets. The matching source reads a small snapshot of
+// limit observations and optional configured pseudonyms.
 
-import { join } from 'node:path';
+import { mkdir, rmdir, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { stateDir } from '../config/paths.ts';
 import { parseAgyStatusInput } from '../sources/agy/quota.ts';
-import { parseClaudeStatusInput } from '../sources/claude/index.ts';
+import {
+  claudeStatusEntries,
+  claudeStatusFileSchema,
+  hasRecentClaudeWindow,
+  parseClaudeStatusInput,
+  type ClaudeStatusEntry,
+} from '../sources/claude/status.ts';
+import { RESET_TOLERANCE_MS, USAGE_DROP_TOLERANCE } from '../core/limit-cycles.ts';
+import { idSchema, type Id, type LimitSnapshot, type LimitWindow } from '../core/usage.ts';
 import type { AppContext } from './context.ts';
-import { writePrivateFile } from '../io/files.ts';
-import type { LimitSnapshot } from '../core/usage.ts';
+import { readBoundedTextFile, writePrivateFile } from '../io/files.ts';
 
 const CLAUDE_KEYS: Readonly<Record<string, string>> = { '5h': 'five_hour', '7d': 'seven_day' };
 const AGY_KEYS: Readonly<Record<string, string>> = { '5h': 'gemini-5h', '7d': 'gemini-weekly' };
@@ -48,30 +56,169 @@ export function agySnapshotPath(ctx: AppContext): string {
   return join(stateDir(ctx.environment), 'agy-status.json');
 }
 
-/**
- * Saves the rate limits from one Claude status line invocation. Returns false (and writes nothing)
- * when the input holds no rate limits, so a status line without them never erases a good snapshot.
- */
-export async function saveClaudeStatus(stdin: string, ctx: AppContext): Promise<boolean> {
-  const snapshot = parseStatus(stdin, parseClaudeStatusInput);
-  if (snapshot === null) return false;
-  const known = snapshot.windows.filter((w) => w.usedPercent !== null);
-  if (known.length === 0) return false;
+const MAX_CLAUDE_ACCOUNTS = 20;
+const BUCKET_MS = 10 * 60 * 1000;
+const SNAPSHOT_LOCK_STALE_MS = 60_000;
 
+function errorCode(error: unknown): unknown {
+  return error instanceof Error && 'code' in error ? error.code : undefined;
+}
+
+async function lockSnapshot(path: string): Promise<string> {
+  const lock = `${path}.lock`;
+  const deadline = Date.now() + 1000;
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  for (;;) {
+    try {
+      await mkdir(lock, { mode: 0o700 });
+      return lock;
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST' || Date.now() >= deadline) throw error;
+      const info = await stat(lock).catch(() => null);
+      if (info !== null && Date.now() - info.mtimeMs > SNAPSHOT_LOCK_STALE_MS) {
+        await rmdir(lock).catch(() => undefined);
+      }
+      await delay(10);
+    }
+  }
+}
+
+function currentCycle(entry: ClaudeStatusEntry, now: Date) {
+  const active = entry.windows.filter(
+    (w) => w.usedPercent !== null && w.resetsAt !== null && Date.parse(w.resetsAt) > now.getTime(),
+  );
+  const window = active.find((w) => w.name === '7d') ?? active.find((w) => w.name === '5h');
+  if (window?.resetsAt == null || window.usedPercent === null) return null;
+  return {
+    name: window.name,
+    used: window.usedPercent,
+    base: `cycle:${CLAUDE_KEYS[window.name]}:${Math.floor(Date.parse(window.resetsAt) / BUCKET_MS)}`,
+  };
+}
+
+function slotFor(entry: ClaudeStatusEntry, accounts: ReadonlyMap<string, ClaudeStatusEntry>, now: Date): string {
+  if (entry.account !== undefined) return `acct:${entry.account}`;
+  const cycle = currentCycle(entry, now);
+  if (cycle === null) return 'cycle:unknown';
+  const { name, used, base } = cycle;
+  const compatible = [...accounts]
+    .flatMap(([slot, previous]) => {
+      if (slot !== base && !slot.startsWith(`${base}#`)) return [];
+      const before = previous.windows.find((candidate) => candidate.name === name)?.usedPercent;
+      if (before == null) return [];
+      const observedLater = (entry.observedAt ?? '') >= (previous.observedAt ?? '');
+      const drop = observedLater ? before - used : used - before;
+      return drop <= USAGE_DROP_TOLERANCE ? [{ slot, distance: Math.abs(before - used) }] : [];
+    })
+    .sort((a, b) => a.distance - b.distance)[0];
+  if (compatible !== undefined) return compatible.slot;
+  if (!accounts.has(base)) return base;
+  let suffix = 2;
+  while (accounts.has(`${base}#${suffix}`)) suffix++;
+  return `${base}#${suffix}`;
+}
+
+function persistedStatus(entry: ClaudeStatusEntry) {
   const rateLimits = Object.fromEntries(
-    known.flatMap((w) => {
+    entry.windows.flatMap((w) => {
       const key = CLAUDE_KEYS[w.name];
-      return key === undefined ? [] : [[key, { used_percentage: w.usedPercent, resets_at: w.resetsAt }]];
+      return key === undefined || w.usedPercent === null
+        ? []
+        : [[key, { used_percentage: w.usedPercent, resets_at: w.resetsAt }]];
     }),
   );
-  const content = { observedAt: ctx.now().toISOString(), rate_limits: rateLimits };
-  await writePrivateFile(claudeSnapshotPath(ctx), `${JSON.stringify(content)}\n`);
+  return { observedAt: entry.observedAt, account: entry.account, rate_limits: rateLimits };
+}
+
+function readSnapshot(path: string, platform: string): Promise<string> {
+  return readBoundedTextFile(path, platform, 1024 * 1024).catch((error: unknown) => {
+    if (errorCode(error) === 'ENOENT') return '';
+    throw error;
+  });
+}
+
+async function previousAccounts(path: string, platform: string, now: Date): Promise<Map<string, ClaudeStatusEntry>> {
+  const text = await readSnapshot(path, platform);
+  const accounts = new Map<string, ClaudeStatusEntry>();
+  const file = parseStatusFile(text);
+  if (file === undefined) return accounts;
+  for (const [key, entry] of claudeStatusEntries(file)) {
+    if (entry.observedAt === null || !hasRecentClaudeWindow(entry, now)) continue;
+    // Only carry forward keys consistent with the saved reset and observation times.
+    const at = new Date(entry.observedAt);
+    const base = currentCycle(entry, at)?.base ?? 'cycle:unknown';
+    const suffix = key?.startsWith(`${base}#`) ? Number(key.slice(base.length + 1)) : 0;
+    const generated =
+      key === base ||
+      (base !== 'cycle:unknown' &&
+        Number.isInteger(suffix) &&
+        suffix >= 2 &&
+        suffix <= MAX_CLAUDE_ACCOUNTS + 1 &&
+        key === `${base}#${suffix}`);
+    const slot = entry.account === undefined && generated ? key : slotFor(entry, accounts, at);
+    const previous = accounts.get(slot)?.observedAt;
+    if (previous == null || previous < entry.observedAt) accounts.set(slot, entry);
+  }
+  return accounts;
+}
+
+function parseStatusFile(text: string) {
+  try {
+    return claudeStatusFileSchema.safeParse(JSON.parse(text)).data;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Saves the rate limits from one Claude status-line invocation. Input without rate limits
+ * leaves the previous snapshot intact.
+ */
+export async function saveClaudeStatus(
+  stdin: string,
+  ctx: AppContext,
+  options: { readonly account?: Id | undefined } = {},
+): Promise<boolean> {
+  const snapshot = parseStatus(stdin, parseClaudeStatusInput);
+  if (snapshot === null || snapshot.windows.every((w) => w.usedPercent === null)) return false;
+  const account =
+    idSchema.safeParse(options.account).data ?? idSchema.safeParse(ctx.environment.variables.TABANE_ACCOUNT).data;
+  const now = ctx.now();
+  const observedAt = now.toISOString();
+  const entry = { ...snapshot, ...(account === undefined ? {} : { account }), observedAt };
+  const path = claudeSnapshotPath(ctx);
+  const lock = await lockSnapshot(path);
+  try {
+    const accounts = await previousAccounts(path, ctx.environment.platform, now);
+    const slot = slotFor(entry, accounts, now);
+    const previous = accounts.get(slot)?.observedAt;
+    const retained = [...accounts].filter(([key]) => key !== slot || (previous ?? '') > observedAt);
+    if (hasRecentClaudeWindow(entry, now) && (previous ?? '') <= observedAt) retained.unshift([slot, entry]);
+    const stored = retained
+      .sort(([, a], [, b]) => (b.observedAt ?? '').localeCompare(a.observedAt ?? ''))
+      .slice(0, MAX_CLAUDE_ACCOUNTS)
+      .map(([key, value]) => [key, persistedStatus(value)] as const);
+    await writePrivateFile(
+      path,
+      `${JSON.stringify({ ...persistedStatus(entry), accounts: Object.fromEntries(stored) })}\n`,
+    );
+  } finally {
+    await rmdir(lock);
+  }
   return true;
+}
+
+function regressesAgyCycle(existing: LimitWindow, incoming: LimitWindow, nowMs: number): boolean {
+  const existingResetMs = Date.parse(existing.resetsAt ?? '');
+  const incomingResetMs = Date.parse(incoming.resetsAt ?? '');
+  return (
+    existingResetMs > incomingResetMs + RESET_TOLERANCE_MS || (incomingResetMs <= nowMs && existingResetMs > nowMs)
+  );
 }
 
 /**
  * Saves Antigravity quota buckets from one status-line or `agy usage --json` invocation.
- * Returns false (and writes nothing) when no quota buckets are present.
+ * Returns false when no quota bucket can update the snapshot.
  */
 export async function saveAgyStatus(stdin: string, ctx: AppContext): Promise<boolean> {
   const snapshot = parseStatus(stdin, parseAgyStatusInput);
@@ -79,15 +226,28 @@ export async function saveAgyStatus(stdin: string, ctx: AppContext): Promise<boo
   const known = snapshot.windows.filter((w) => w.usedPercent !== null);
   if (known.length === 0) return false;
 
-  const quota = Object.fromEntries(
-    known.flatMap((w) => {
-      const key = AGY_KEYS[w.name];
-      if (key === undefined || w.usedPercent === null) return [];
-      const remainingFraction = Math.round((1 - w.usedPercent / 100) * 10_000) / 10_000;
-      return [[key, { remaining_fraction: remainingFraction, reset_time: w.resetsAt }]];
-    }),
-  );
-  const content = { observedAt: ctx.now().toISOString(), quota };
-  await writePrivateFile(agySnapshotPath(ctx), `${JSON.stringify(content)}\n`);
-  return true;
+  const path = agySnapshotPath(ctx);
+  const lock = await lockSnapshot(path);
+  try {
+    const previous = parseStatus(await readSnapshot(path, ctx.environment.platform), parseAgyStatusInput);
+    const now = ctx.now();
+    const quota: Record<string, { remaining_fraction: number; reset_time: string | null }> = {};
+    let updated = false;
+    for (const incoming of known) {
+      const key = AGY_KEYS[incoming.name];
+      if (key === undefined) continue;
+      const existing = previous?.windows.find((w) => w.name === incoming.name);
+      const retained = existing !== undefined && regressesAgyCycle(existing, incoming, now.getTime());
+      const bucket = retained ? existing : incoming;
+      if (bucket.usedPercent === null) continue;
+      updated ||= !retained;
+      const remainingFraction = Math.round((1 - bucket.usedPercent / 100) * 10_000) / 10_000;
+      quota[key] = { remaining_fraction: remainingFraction, reset_time: bucket.resetsAt };
+    }
+    if (!updated) return false;
+    await writePrivateFile(path, `${JSON.stringify({ observedAt: now.toISOString(), quota })}\n`);
+    return true;
+  } finally {
+    await rmdir(lock);
+  }
 }

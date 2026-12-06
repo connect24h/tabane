@@ -4,27 +4,24 @@ The tabane dashboard is a single self-contained HTML page rendered by `tabane bu
 
 The interface language follows `dashboard.lang` (`"en"` or `"ja"`). Dates and day boundaries use `timeZone` from the dashboard machine's config.
 
-## Header controls
+## Dashboard controls
 
-The sticky top bar holds the generation metadata and view controls:
+The top bar shows when the page was generated, the ledger time zone, and the date range. Choose 7, 30, 90 days, or one year to update **Work locations**, the KPI cards, the token chart, and **Model share**. Use **Group by** in the token chart to switch between work location, CLI, and model.
 
-- **Generation stamp**: displays when the page was rendered and the IANA `timeZone` used for day boundaries (`Generated <at> · <zone>`).
-- **Date range** (`7d`, `30d`, `90d`, `1y`): defaults to `30d`. Switching the range updates the **Work locations** table, **KPI cards**, **Stacked bars**, and **Model share**. It does not change **Account limits**, **Weekly-window history**, or the **1-year calendar**.
-- **Group by** (`Environment`, `CLI`, `Model`): defaults to `Environment`. Changes how the stacked bar chart is segmented.
-- **Theme toggle**: switches between light and dark themes. By default, the page follows the system colour scheme (`prefers-color-scheme`).
+- `dashboard.defaultTheme` sets the initial theme to `"system"` (the default), `"dark"`, or `"light"`. The theme button switches between light and dark for the current view.
+- `dashboard.links` adds up to six links to the top bar. Each entry has a `label` of 1–40 characters and an `href` of 1–256 characters. Use a path starting with `/`, `./`, or `../`, or a valid `https://` URL. Whitespace, control characters, backslashes, and a leading `//` are rejected. Links are loaded only when followed.
 
-None of these selections are saved to cookies or `localStorage`; reloading returns to the default view (`30d`, `Environment`, system theme). The default view and all static sections also render cleanly with JavaScript disabled.
+Settings are kept for the current view. Reloading restores 30 days grouped by work location, the configured theme, and all providers. The initial view is available with JavaScript disabled.
 
 ## Account limits
 
-This section shows one tile per inferred subscription rate-limit window (such as Claude `5h` / `7d` or Codex windows) and one tile per configured pay-as-you-go monthly budget (`goals.monthlyBudgetUsd`).
+A card shows the remaining quota alongside the used percentage. When tabane can match the weekly and five-hour windows, it shows the weekly gauge first and the five-hour gauge below it. Unmatched windows get their own cards. The provider filter narrows the cards when multiple providers or accounts are present. The banner above the cards appears when an active account crosses a quota threshold, collection stops, or storage reports a problem.
 
-### Shared-account inference
+### Account labels and shared locations
 
-tabane never stores account IDs. Instead, it takes each machine's latest observation per CLI and window, and groups non-expired observations whose `resetsAt` timestamps fall within five minutes of each other. Those locations are treated as sharing one account:
+Set `sources.claude.account` or `sources.codex.account` for one account per collector, or use the corresponding `accounts` list for multiple profiles. Run Claude's status-line hook with `tabane hook claude-statusline --account <label>` or set `TABANE_ACCOUNT` for the hook process. Use the same pseudonym wherever a provider account is shared. See [multi-account setup](OPERATIONS.md#multiple-claude-or-codex-accounts).
 
-- The tile shows the newest observation (`Observed in <env> · <ago>`) and lists all participating machines under **Used at**.
-- When multiple accounts are detected for the same CLI and window, tiles are numbered (`account 1/2`, `account 2/2`).
+For readings without a label, tabane first tracks active cycles per work location. It then compares their latest readings within the same CLI and window, using reset times within five minutes and compatible usage to infer shared accounts. Multiple inferred accounts are numbered (`account 1/2`, `account 2/2`). Each card shows the primary observation's location and age alongside the locations using the quota.
 
 ### Bar colours and pace marker
 
@@ -39,15 +36,15 @@ Each tile contains a horizontal progress bar (`0%` to `100%`) with two visual cu
 ### Projections and status badges
 
 - **Projection**: when the observation was taken at least 5% into the window and the window length and reset time are known, the tile estimates usage at reset from the current pace (`Projected <n>%`).
-  - If projected usage exceeds `100%`, it shows amber text: `At this pace, the limit is reached before reset`.
+  - If projected usage exceeds `100%`, the projection turns amber and indicates that the quota may run out before reset.
   - If projected usage is below `100%`, it shows `On pace to leave <n>% unused`.
 - **`Stale` badge**: shown when the latest observation is older than 6 hours.
-- **`Reset` badge**: shown when the window's `resetsAt` timestamp has passed; usage is displayed as `0%`.
+- **`Reset` badge**: shown when the window's `resetsAt` timestamp has passed; the card shows `100% left` and `0% used`.
 - **`Unknown`**: shown when no machine has reported a numeric usage percentage (`The CLI has not reported a value`).
 
 ### Monthly budget tiles
 
-Sources listed in `goals.monthlyBudgetUsd` (for example OpenRouter) appear alongside rate-limit tiles. Each budget tile displays total spend across all machines for the current calendar month (`$spent / $budget`), percentage used, the same fill colour thresholds and elapsed-month pace marker, and projected end-of-month percentage.
+Sources listed in `goals.monthlyBudgetUsd` (for example OpenRouter) appear alongside rate-limit tiles. Each budget card leads with the amount left and displays total spend across all machines for the current calendar month (`$spent / $budget`), percentage used, the same fill colour thresholds and elapsed-month pace marker, and projected end-of-month percentage.
 
 ## Work locations
 
@@ -78,15 +75,15 @@ Shows token volume over time as stacked vertical bars:
   - **Environment**: sorted alphabetically with stable palette colours.
   - **CLI**: ordered as Claude, Codex, Gemini (agy), Grok, OpenRouter, then custom sources alphabetically, using fixed colours per built-in CLI.
   - **Model**: shows the top 6 models in the selected range and groups the rest into `Other`. Model colours are deterministic tints derived from their CLI's base colour.
-- **Tooltips**: hovering or inspecting a bar shows the date (or week span), total tokens, and each non-zero series in that bucket.
+- **Chart readout**: hover, focus, or tap a bar to see the date (or week span), total tokens, and each non-zero series in that bucket.
 
 ## Weekly-window history
 
-Plots the maximum observed `usedPercent` for up to the last 12 weekly (`7d`) reset cycles per inferred account:
+Plots the maximum observed `usedPercent` for up to the last 12 weekly (`7d`) reset cycles per account. Each account has a distinct shade of its CLI colour.
 
 - Completed cycles are drawn as solid bars; the current in-progress cycle is translucent (`opacity: 0.55`) and labelled `In progress`.
 - Horizontal grid lines mark `0%`, `50%`, and `100%` (dashed).
-- Hovering a bar shows the account label, reset timestamp, cycle status (`In progress` or `Completed`), and maximum percentage reached.
+- Hover, focus, or tap a bar to see the account label, reset timestamp, cycle status (`In progress` or `Completed`), and maximum percentage reached.
 
 This chart always shows the last 12 weekly cycles regardless of the header date range selector.
 
@@ -104,7 +101,7 @@ A 53-week heatmap (`Days used (1 year)`) ending on local today in the configured
 - **Grid**: columns are weeks, rows are days of the week (Sunday through Saturday, with Mon / Wed / Fri labelled).
 - **Intensity**: level `0` for unused days; levels `1` to `4` assigned by quartiles (25th, 50th, 75th percentiles) of all positive-usage days in the 53-week span.
 - **Summary counters**: **Days used**, **Current streak** (consecutive active days ending today), and **Longest streak**.
-- Hovering any cell shows the date and token total (or `No data`).
+- Hover, focus, or tap a cell to see the date and token total (or `No data`). The charts also provide native tooltips.
 
 ## Problems
 

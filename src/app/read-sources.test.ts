@@ -42,3 +42,22 @@ describe('readSources', () => {
     expect(signal?.aborted).toBe(false);
   });
 });
+
+it('retains per-window timestamps and labels alongside another source outcome', async () => {
+  const limits = {
+    observedAt: dates.now.toISOString(),
+    notes: [],
+    windows: [
+      { name: '7d', account: 'alpha', observedAt: dates.since.toISOString(), resetsAt: null, usedPercent: 10 },
+      { name: '7d', account: 'beta', observedAt: dates.now.toISOString(), resetsAt: null, usedPercent: 58 },
+    ],
+  };
+  const sources: readonly Source[] = [
+    { id: 'claude', read: () => Promise.resolve({ events: [], limits }) },
+    { id: 'codex', read: () => Promise.resolve({ events: [] }) },
+  ];
+  expect(await readSources(sources, dates)).toEqual([
+    { id: 'claude', ok: true, reading: { events: [], limits } },
+    { id: 'codex', ok: true, reading: { events: [] } },
+  ]);
+});

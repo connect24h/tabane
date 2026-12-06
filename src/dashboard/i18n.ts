@@ -6,6 +6,7 @@ const EN = {
   range: 'Date range',
   group: 'Group by',
   theme: 'Switch light and dark themes',
+  links: 'Related links',
   range7: '7d',
   range30: '30d',
   range90: '90d',
@@ -14,8 +15,13 @@ const EN = {
   source: 'CLI',
   model: 'Model',
   accountsTitle: 'Account limits',
-  accountsNote: 'Locations sharing an account share its quota. The newest observation is shown.',
   account: 'account {n}/{total}',
+  allProviders: 'All',
+  providers: 'Filter by provider',
+  remaining: '{n}% left',
+  used: '{n}% used',
+  budgetRemaining: '{amount} left',
+  resetIn: 'Resets {time}',
   budgets: 'Monthly budget',
   unknown: 'Unknown',
   noData: 'No data',
@@ -61,6 +67,11 @@ const EN = {
   maximum: 'Maximum',
   other: 'Other',
   problems: 'Problems',
+  attention: 'Needs attention',
+  accountAlerts: 'Accounts near a limit: {n}',
+  stoppedCollectors: 'Stopped collectors: {n}',
+  storageProblems: 'Storage problems: {n}',
+  chartHint: 'Point to, focus, or tap a chart item for details.',
   footerApi: 'API-equivalent cost is an estimate from public prices; actual subscription charges may differ.',
   footerNetwork: 'This page loads nothing from the network.',
   minutesAgo: '{n} min ago',
@@ -85,6 +96,7 @@ const JA: Record<keyof typeof EN, string> = {
   range: '期間',
   group: '集計軸',
   theme: 'ライトとダークを切り替え',
+  links: '関連リンク',
   range7: '7日',
   range30: '30日',
   range90: '90日',
@@ -93,8 +105,13 @@ const JA: Record<keyof typeof EN, string> = {
   source: 'CLI',
   model: 'モデル',
   accountsTitle: 'アカウントの残量',
-  accountsNote: '同じアカウントの枠は、どの作業場所から見ても同じ値です。いちばん新しい観測を出しています。',
   account: 'アカウント{n}/{total}',
+  allProviders: 'すべて',
+  providers: 'CLI で絞り込む',
+  remaining: '残り {n}%',
+  used: '使用 {n}%',
+  budgetRemaining: '残り {amount}',
+  resetIn: 'リセットまで {time}',
   budgets: '月の予算',
   unknown: '不明',
   noData: '記録なし',
@@ -140,6 +157,11 @@ const JA: Record<keyof typeof EN, string> = {
   maximum: '最大',
   other: 'その他',
   problems: '問題',
+  attention: '要確認',
+  accountAlerts: '上限に近いアカウント {n}件',
+  stoppedCollectors: '収集停止 {n}件',
+  storageProblems: 'ストレージの問題 {n}件',
+  chartHint: 'グラフの項目にポインターを合わせるか、フォーカスまたはタップすると詳細を表示します。',
   footerApi: 'API 換算額は公開価格からの見積もりで、サブスクリプションの実際の請求とは異なります。',
   footerNetwork: 'このページはネットワークから何も読み込みません。',
   minutesAgo: '{n}分前',
@@ -224,6 +246,16 @@ export function sourceLabel(source: string, lang: Lang): string {
     default:
       return source;
   }
+}
+
+export function accountLabel(
+  account: { readonly accountLabel?: string; readonly account: number; readonly accounts: number },
+  lang: Lang,
+): string | undefined {
+  return (
+    account.accountLabel ??
+    (account.accounts > 1 ? label(messages(lang).account, { n: account.account, total: account.accounts }) : undefined)
+  );
 }
 /** Displays a window in the vocabulary of the selected language. */
 export function windowLabel(window: string, lang: Lang): string {

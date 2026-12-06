@@ -1,5 +1,15 @@
 import { expect, it } from 'vitest';
-import { compareSources, modelColors, seriesColor } from './colors.ts';
+import { accountColor, compareSources, modelColors, seriesColor } from './colors.ts';
+
+it('keeps the base color and a distinct lighter and darker shade for the next two accounts', () => {
+  const sources = ['claude', 'codex', 'custom'];
+  for (const source of sources) {
+    const colors = [0, 1, 2].map((index) => accountColor(source, index, sources));
+    expect(colors[0]).toBe(seriesColor(source, sources, true));
+    expect(new Set(colors).size).toBe(3);
+    expect(colors).toEqual([0, 1, 2].map((index) => accountColor(source, index, sources.toReversed())));
+  }
+});
 
 it('keeps the CLI palette and fixed CLI order with alphabetical unknown sources', () => {
   const sources = ['zeta', 'grok', 'codex', 'openrouter', 'alpha', 'claude', 'agy'];

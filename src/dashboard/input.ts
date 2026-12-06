@@ -11,6 +11,8 @@ export interface DashboardInput {
   readonly timeZone: string;
   /** UI language; independent of the ledger's calendar zone. */
   readonly lang: 'en' | 'ja';
+  readonly defaultTheme?: 'system' | 'dark' | 'light';
+  readonly links?: readonly { readonly label: string; readonly href: string }[];
   /** Caution threshold in percent, or null when only the critical threshold applies. */
   readonly cautionPercent: number | null;
   /** Critical threshold in percent, e.g. 90 */

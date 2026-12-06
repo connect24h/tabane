@@ -22,6 +22,7 @@ interface Reading {
   readonly observedAt?: string;
   readonly name?: string;
   readonly usedPercent?: number;
+  readonly account?: string;
 }
 
 async function watchFixture(options: { desktop?: boolean; webhook?: boolean } = {}) {
@@ -68,8 +69,15 @@ async function watchFixture(options: { desktop?: boolean; webhook?: boolean } = 
       return typeof body === 'string' ? JSON.parse(body) : undefined;
     },
     check(readings: readonly Reading[], now = NOW, collection: ReturnType<typeof dashboardInput>['collection'] = []) {
-      const months = readings.map(({ env, resetsAt, observedAt = now, name = '5h', usedPercent = 93 }) =>
-        ledger({ env, limits: { '2026-12-05': { claude: [{ name, usedPercent, resetsAt, observedAt }] } } }),
+      const months = readings.map(({ env, resetsAt, observedAt = now, name = '5h', usedPercent = 93, account }) =>
+        ledger({
+          env,
+          limits: {
+            '2026-12-05': {
+              claude: [{ name, usedPercent, resetsAt, observedAt, ...(account === undefined ? {} : { account }) }],
+            },
+          },
+        }),
       );
       const windows = accountWindows(months, new Date(now), config.goals.warnPercent);
       vi.mocked(loadDashboardInput).mockResolvedValue(dashboardInput({ windows, collection }));
@@ -134,7 +142,7 @@ it('migrates a legacy observation day for one unknown-reset account', async () =
   const a = { env: 'machine-a', resetsAt: null };
   const b = { env: 'machine-b', resetsAt: null, usedPercent: 96 };
   await watch.writeState({ notified: ['slack|claude|5h|2026-12-05'] });
-  expect((await watch.check([a, b])).sent).toEqual(['tabane: claude 5h window 96% (critical)']);
+  expect((await watch.check([a, b])).sent).toEqual(['tabane: claude 5h window account 2/2 96% (critical)']);
   expect((await watch.check([{ ...a, usedPercent: 77 }, b])).sent).toEqual([]);
 });
 
@@ -263,3 +271,21 @@ it('strips controls, caps the environment name and escapes Slack text in stopped
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it.each(['2026-12-05T10:00:00Z', null])(
+  'alerts independently for named accounts with the same reset (%s)',
+  async (resetsAt) => {
+    const watch = await watchFixture({ desktop: true, webhook: true });
+    const alpha = { env: 'machine-a', account: 'alpha', resetsAt };
+    const beta = { env: 'machine-a', account: 'b'.repeat(32), resetsAt };
+    expect((await watch.check([alpha])).sent).toEqual([expect.stringContaining('[alpha] 93%')]);
+    expect((await watch.check([alpha, beta])).sent).toEqual([expect.stringContaining(`[${beta.account}] 93%`)]);
+    const state = savedState.parse(JSON.parse(await watch.readState()));
+    for (const channel of ['desktop', 'webhook', 'slack']) {
+      for (const account of [alpha.account, beta.account]) {
+        expect(state.notified).toContainEqual(expect.stringContaining(`${channel}|critical|claude|5h|${account}|`));
+      }
+    }
+    expect((await watch.check([beta, alpha], '2026-12-05T07:15:00Z')).sent).toEqual([]);
+  },
+);

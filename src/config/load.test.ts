@@ -68,7 +68,7 @@ describe('parseConfig', () => {
     expect(config.plugins).toEqual([]);
     expect(config.goals).toEqual({ cautionPercent: 70, warnPercent: 90, monthlyBudgetUsd: {} });
     expect(config.notify).toEqual({ desktop: false });
-    expect(config.dashboard).toEqual({ lang: 'en', staleCollectHours: 26 });
+    expect(config.dashboard).toEqual({ lang: 'en', defaultTheme: 'system', links: [], staleCollectHours: 26 });
   });
 
   it.each([90, 95])('rejects cautionPercent %i at or above warnPercent', (cautionPercent) => {

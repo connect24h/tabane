@@ -101,7 +101,43 @@ git 保存先への操作では、clone の `.git` ディレクトリにある�
 
 7. `examples/` のひな型を使って、1時間ごとの `tabane collect` を定期実行へ登録する。
 
+## Claude と Codex の複数アカウント
+
+1台で CLI ごとに1アカウントを収集する場合は、`sources.claude.account` または `sources.codex.account` に仮名を設定する。
+複数アカウントを収集する場合は、`account` の代わりに `accounts` を設定する。
+各項目に異なる `name` を付け、`dir` にそれぞれの Claude の projects ディレクトリまたは Codex の sessions ディレクトリを指定する。
+
+```json
+{
+  "sources": {
+    "claude": {
+      "accounts": [
+        { "name": "primary", "dir": "~/profiles/primary/projects" },
+        { "name": "secondary", "dir": "~/profiles/secondary/projects" }
+      ]
+    },
+    "codex": {
+      "accounts": [
+        { "name": "primary", "dir": "~/profiles/primary/sessions" },
+        { "name": "secondary", "dir": "~/profiles/secondary/sessions" }
+      ]
+    }
+  }
+}
+```
+
+Claude のステータスラインでは `tabane hook claude-statusline --account primary` のように、設定に対応する仮名を指定する。
+プロファイルの環境変数 `TABANE_ACCOUNT` でも設定できる。
+両方を指定した場合はフラグが優先される。
+Claude のプロファイルでは `snapshot` に専用のスナップショットを指定することもできる。
+同じ CLI アカウントを複数の機械で収集するときは、同じ仮名を使う。
+
 ## 認証付きでダッシュボード HTML を公開する
+
+周辺のページに配色を合わせる場合は、`dashboard.defaultTheme` に `"dark"` または `"light"` を指定できる。
+既定値は `"system"` である。
+関連ページへの導線は `dashboard.links` に `[{ "label": "概要", "href": "/overview" }]` のように最大6件指定する。
+初期表示ではすべてのアカウントを表示し、上限に近い枠や収集の停止、ストレージの問題があれば画面上部に件数を表示する。
 
 `tabane build -o <出力先>` が生成する HTML は外部通信を一切行わない1ファイル構成である。
 別の端末から閲覧する場合は、HTTPS と認証を備えた Web サーバーで静的配信し、ブラウザやプロキシへ古い画面が残らないよう `Cache-Control: no-store` を返す。

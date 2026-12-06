@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { LimitSnapshot, UsageEvent } from '../usage.ts';
+import type { LimitSnapshot, LimitWindow, UsageEvent } from '../usage.ts';
 import { aggregateDays } from './aggregate.ts';
 import { mergeLedger, recountStart, type MergeInput } from './merge.ts';
-import { ledgerMonthSchema, type LedgerDays, type LedgerMonth, type ModelDay } from './schema.ts';
+import { MAX_LIMIT_WINDOWS, ledgerMonthSchema, type LedgerDays, type LedgerMonth, type ModelDay } from './schema.ts';
 import { serializeMonth } from './serialize.ts';
 import { storableModelName } from '../rules.ts';
 
@@ -237,6 +237,83 @@ describe('mergeLedger', () => {
     expect(changed).toEqual([]);
   });
 
+  it('uses each window timestamp for local day and month, falling back to the snapshot timestamp', () => {
+    const result = merge({
+      limits: new Map([
+        [
+          'codex',
+          {
+            observedAt: '2026-12-01T02:00:00Z',
+            notes: [],
+            windows: [
+              { name: '7d', account: 'alpha', usedPercent: 21, resetsAt: null, observedAt: '2026-11-30T14:59:00Z' },
+              { name: '7d', account: 'beta', usedPercent: 34, resetsAt: null },
+              { name: '7d', account: 'gamma', usedPercent: 50, resetsAt: null, observedAt: '2026-02-31T00:00:00Z' },
+            ],
+          },
+        ],
+      ]),
+    });
+    expect(result.changed).toEqual(['2026-11', '2026-12']);
+    expect(result.months['2026-11']?.limits['2026-11-30']?.codex).toMatchObject([{ account: 'alpha' }]);
+    expect(result.months['2026-12']?.limits['2026-12-01']?.codex).toMatchObject([{ account: 'beta' }]);
+  });
+
+  it('merges only matching slots, tolerates reset jitter and protects newer observations', () => {
+    const reset = '2026-12-07T00:00:00Z';
+    const reading = (usedPercent: number, hour: string, overrides: Partial<LimitWindow> = {}): LimitWindow => ({
+      name: '7d',
+      resetsAt: reset,
+      usedPercent,
+      observedAt: `2026-12-03T${hour}:00Z`,
+      ...overrides,
+    });
+    const initial = [
+      reading(20, '08:00', { account: 'alpha', name: '週' }),
+      reading(80, '08:00', { account: 'beta' }),
+      reading(64, '08:00'),
+      reading(10, '10:00'),
+      reading(50, '09:00', { resetsAt: '2026-12-07T00:11:00Z' }),
+      reading(30, '08:00', { resetsAt: null }),
+    ];
+    const limits = (windows: readonly LimitWindow[]) => new Map([['claude', { observedAt: null, windows, notes: [] }]]);
+    const first = merge({ limits: limits(initial) });
+    const result = merge({
+      existing: first.months,
+      limits: limits([
+        reading(99, '07:00', { account: 'beta' }),
+        reading(10, '11:00', { account: 'alpha' }),
+        reading(15, '11:00', { resetsAt: '2026-12-07T00:05:00Z' }),
+        reading(42, '11:00', { resetsAt: null }),
+      ]),
+    });
+    const observations = result.months['2026-12']?.limits['2026-12-03']?.claude;
+    expect(observations?.map(({ account, usedPercent, resetsAt }) => [account ?? '', usedPercent, resetsAt])).toEqual([
+      ['', 42, null],
+      ['', 64, reset],
+      ['', 15, '2026-12-07T00:05:00Z'],
+      ['', 50, '2026-12-07T00:11:00Z'],
+      ['alpha', 10, reset],
+      ['beta', 80, reset],
+    ]);
+    expect(merge({ existing: first.months, limits: limits(initial.toReversed()) }).changed).toEqual([]);
+  });
+
+  it('retains the newest 40 windows before sorting the stored slots', () => {
+    const windows = Array.from({ length: MAX_LIMIT_WINDOWS + 3 }, (_, i): LimitWindow => ({
+      name: '7d',
+      resetsAt: null,
+      usedPercent: 25,
+      account: `slot-${String(MAX_LIMIT_WINDOWS + 2 - i).padStart(2, '0')}`,
+      observedAt: new Date(Date.parse('2026-12-03T00:00:00Z') + i * 60_000).toISOString(),
+    }));
+    const result = merge({ limits: new Map([['claude', { observedAt: null, notes: [], windows }]]) });
+    const stored = result.months['2026-12']?.limits['2026-12-03']?.claude ?? [];
+    expect(stored).toHaveLength(40);
+    expect(stored.at(0)?.account).toBe('slot-00');
+    expect(stored.at(-1)?.account).toBe('slot-39');
+  });
+
   it('rejects a limit observation that would produce an invalid month', () => {
     expect(() =>
       merge({
@@ -285,6 +362,19 @@ describe('serializeMonth and ledgerMonthSchema', () => {
   it.each([
     ['a wrong version', { ...month, version: 2 }],
     ['an invalid env', { ...month, env: 'My Laptop' }],
+    [
+      'an invalid account pseudonym',
+      {
+        ...month,
+        limits: {
+          '2026-12-01': {
+            claude: [
+              { name: '7d', usedPercent: 1, resetsAt: null, observedAt: NOW.toISOString(), account: 'not a label' },
+            ],
+          },
+        },
+      },
+    ],
     ['a day outside the month', { ...month, days: { '2026-11-30': {} } }],
     ['a negative count', { ...month, days: { '2026-12-01': { claude: { opus: { ...usage(1), input: -1 } } } } }],
     [
@@ -293,7 +383,12 @@ describe('serializeMonth and ledgerMonthSchema', () => {
         ...month,
         limits: {
           '2026-12-01': {
-            claude: Array.from({ length: 11 }, () => ({ name: '7d', usedPercent: 1, resetsAt: null, observedAt: 'x' })),
+            claude: Array.from({ length: MAX_LIMIT_WINDOWS + 1 }, () => ({
+              name: '7d',
+              usedPercent: 1,
+              resetsAt: null,
+              observedAt: NOW.toISOString(),
+            })),
           },
         },
       },

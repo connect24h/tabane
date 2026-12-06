@@ -27,7 +27,7 @@ function dataBlock(html: string): string {
 }
 
 describe('redesigned dashboard', () => {
-  it('renders the default range without JavaScript and keeps the prototype section order', () => {
+  it('renders the default range without JavaScript and keeps the dashboard section order', () => {
     const html = renderDashboard(populated());
     const staticHtml = html.replace(/<script[\s\S]*?<\/script>/g, '');
     const order = [
@@ -49,7 +49,10 @@ describe('redesigned dashboard', () => {
     expect(staticHtml).toContain('laptop');
     expect(staticHtml).toContain('data-range="30" aria-pressed="true"');
     expect(staticHtml).toContain('data-group="env" aria-pressed="true"');
-    expect(staticHtml).toContain('80');
+    expect(staticHtml).toContain('20% left');
+    expect(staticHtml).toContain('80% used');
+    expect(staticHtml).toMatch(/aria-labelledby="bars-title"[\s\S]*data-group="env"/);
+    expect(staticHtml.split('</header>')[0]).not.toContain('data-group');
     expect(staticHtml).toContain('role="img"');
     expect(staticHtml).not.toContain('id="problems"');
     expect(dataBlock(html)).not.toBe('');
@@ -136,7 +139,9 @@ describe('redesigned dashboard', () => {
     const script = executable(html);
     expect(script).not.toBe('');
     expect(executable(renderDashboard(populated('ja')))).toBe(script);
-    expect(script).not.toMatch(/innerHTML|insertAdjacentHTML|document\.write|fetch\(|localStorage|sessionStorage/);
+    expect(script).not.toMatch(
+      /innerHTML|insertAdjacentHTML|document\.write|fetch\(|localStorage|sessionStorage|cookie/i,
+    );
     expect(script).toContain('createElementNS');
     expect(script).toContain('textContent');
     const hash = createHash('sha256').update(script).digest('base64');
@@ -180,10 +185,10 @@ describe('redesigned dashboard', () => {
     expect(html).toContain('#d97757');
   });
   it.each([
-    [81, 90, ''],
+    [81, 90, 'ok'],
     [80, 90, 'warn'],
     [75, 80, 'crit'],
-    [null, 90, ''],
+    [null, 90, 'ok'],
     [null, 80, 'crit'],
   ])(
     'colours account and budget tiles with caution at %s and critical at %i',
@@ -207,4 +212,134 @@ describe('redesigned dashboard', () => {
       expect(html.split(`class="fill ${severity}" style="width:80%"`)).toHaveLength(3);
     },
   );
+
+  it.each(['system', 'dark', 'light'] as const)(
+    'renders the %s theme on initial load and safe escaped navigation',
+    (defaultTheme) => {
+      const html = renderDashboard(
+        dashboardInput({
+          defaultTheme,
+          links: [
+            { label: '<Overview> & "Reports"', href: '/overview?a=1&name="<report>"' },
+            { label: 'Help', href: 'https://example.invalid/help' },
+            { label: 'Unsafe', href: 'javascript:alert(1)' },
+            { label: 'Unsafe', href: '//example.invalid' },
+          ],
+        }),
+      );
+      expect(html).toContain(
+        defaultTheme === 'system' ? '<html lang="en">' : `<html lang="en" data-theme="${defaultTheme}">`,
+      );
+      expect(html).toContain('<nav aria-label="Related links">');
+      expect(html).toContain(
+        'href="/overview?a=1&amp;name=&quot;&lt;report&gt;&quot;">&lt;Overview&gt; &amp; &quot;Reports&quot;',
+      );
+      expect(html).toContain('href="https://example.invalid/help">Help');
+      expect(html).not.toContain('>Unsafe<');
+      expect(html).not.toMatch(/rel="(?:preconnect|prefetch|prerender)|<img|<iframe/i);
+    },
+  );
+
+  it('summarizes active alerts, stopped collectors and storage problems only when needed', () => {
+    const input = populated();
+    const base = input.windows[0]!;
+    const alertOnly = renderDashboard(input);
+    expect(alertOnly).toContain('Accounts near a limit: 1');
+    expect(alertOnly).not.toContain('href="#problems"');
+    const html = renderDashboard({
+      ...input,
+      windows: [base, { ...base, source: 'codex', usedPercent: 96, level: 'stale', stale: true }],
+      collection: [{ env: 'node-a', lastCollectedAt: '2026-12-01T12:00:00Z', stale: true, source: 'updatedAt' }],
+      problems: ['Storage warning'],
+    });
+    expect(html).toContain('<main><aside id="attention"');
+    expect(html).toContain('Accounts near a limit: 1');
+    expect(html).toContain('Stopped collectors: 1');
+    expect(html).toContain('Storage problems: 1');
+    expect(html).toContain('href="#problems"');
+    const healthy = renderDashboard({ ...input, windows: [{ ...base, usedPercent: 10 }] });
+    expect(healthy).not.toContain('id="attention"');
+    expect(healthy).not.toContain('<nav');
+  });
+});
+
+function quotaCards(html: string): string[] {
+  return [...html.matchAll(/<article class="card lim-card"[\s\S]*?<\/article>/g)].map(([card]) => card);
+}
+
+it('pairs named windows by source and label, counting the paired alert only once', () => {
+  const input = populated();
+  const base = input.windows[0]!;
+  const html = renderDashboard({
+    ...input,
+    windows: [
+      { ...base, source: 'codex', accountLabel: 'profile-a', window: '5h', usedPercent: 37 },
+      { ...base, accountLabel: 'profile-b', account: 1, accounts: 2, usedPercent: 41 },
+      { ...base, accountLabel: 'profile-a', window: '5h', usedPercent: 95, envs: ['node-a'] },
+      { ...base, accountLabel: 'profile-a', account: 2, accounts: 2, usedPercent: 91 },
+    ],
+  });
+  const cards = quotaCards(html);
+  expect(cards).toHaveLength(3);
+  expect(cards[0]).toContain('>profile-a</span>');
+  expect(cards[0]).toContain('9% left');
+  expect(cards[0]).toContain('91% used');
+  expect(cards[0]).toContain('5h</b>');
+  expect(cards[0]).toContain('5% left');
+  expect(cards[0]).toContain('95% used');
+  expect(cards[1]).toContain('>profile-b</span>');
+  expect(cards[1]).not.toContain('short-gauge');
+  expect(cards[2]).toContain('data-source="codex"');
+  expect(html).toContain('Accounts near a limit: 1');
+  expect(html).toContain('>All (3)</button>');
+  expect(html).toContain('data-source-filter="claude" aria-pressed="false">Claude (2)');
+  expect(html).toContain('data-source-filter="codex" aria-pressed="false">Codex (1)');
+});
+
+it('pairs unlabelled short windows only with a unique weekly account', () => {
+  const input = populated('ja');
+  const base = { ...input.windows[0]!, accounts: 2 };
+  const a = { ...base, account: 1, usedPercent: 10.2, envs: ['node-a', 'node-b'] };
+  const b = { ...base, account: 2, usedPercent: 64, envs: ['node-b', 'node-c'] };
+  const short = { ...base, window: '5h', account: 2, usedPercent: 5 };
+  const html = renderDashboard({
+    ...input,
+    windows: [
+      b,
+      { ...short, envs: ['node-a'] },
+      a,
+      { ...short, envs: ['node-b'], usedPercent: 32 },
+      { ...short, envs: ['node-a', 'node-c'], usedPercent: 42 },
+    ],
+  });
+  const cards = quotaCards(html);
+  expect(cards).toHaveLength(4);
+  expect(cards[0]).toContain('アカウント1/2');
+  expect(cards[0]).toContain('残り 89.8%');
+  expect(cards[0]).toContain('使用 10.2%');
+  expect(cards[0]).toContain('5時間</b>');
+  expect(cards[0]).toContain('使用 5%');
+  expect(cards[1]).toContain('アカウント2/2');
+  expect(cards.slice(1).every((card) => !card.includes('short-gauge'))).toBe(true);
+  expect(html).toContain('Claude (4)');
+
+  const single = quotaCards(
+    renderDashboard({ ...input, windows: [a, { ...short, envs: ['node-c'], level: 'reset', usedPercent: 0 }] }),
+  );
+  expect(single).toHaveLength(1);
+  expect(single[0]).toContain('リセット済み');
+});
+
+it('shows a provider filter for different named accounts even when they report different windows', () => {
+  const input = populated();
+  const base = input.windows[0]!;
+  const html = renderDashboard({
+    ...input,
+    windows: [
+      { ...base, accountLabel: 'profile-a' },
+      { ...base, accountLabel: 'profile-b', window: '5h' },
+    ],
+  });
+  expect(quotaCards(html)).toHaveLength(2);
+  expect(html).toContain('data-source-filter="claude" aria-pressed="false">Claude (2)');
 });

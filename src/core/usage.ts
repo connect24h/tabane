@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { RESERVED_OBJECT_KEYS, RESERVED_SOURCE_IDS } from './rules.ts';
 
-/** Ids of machines (envs) and usage sources: 1-32 characters of a-z, 0-9 and "-". */
+/** Ids of environments, usage sources and account pseudonyms: 1-32 characters of a-z, 0-9 and "-". */
 export const idSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9-]{0,31}$/, 'use 1-32 characters of a-z, 0-9 and "-"')
@@ -56,6 +56,8 @@ export interface LimitWindow {
   readonly name: string;
   readonly usedPercent: number | null;
   readonly resetsAt: string | null;
+  readonly account?: Id;
+  readonly observedAt?: string;
 }
 
 /** Rate-limit windows as the CLI last recorded them. */

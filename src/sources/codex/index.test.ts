@@ -68,8 +68,9 @@ it('selects the latest rate limits including secondary-only records', async () =
   expect(result.limits).toEqual({
     observedAt: ctx.now.toISOString(),
     windows: [
-      { name: '5h', usedPercent: 30, resetsAt: '1970-01-01T00:00:00.000Z' },
-      { name: '7d', usedPercent: 70, resetsAt: null },
+      { name: '5h', usedPercent: 30, resetsAt: '1970-01-01T00:00:00.000Z', observedAt: ctx.now.toISOString() },
+      { name: '7d', usedPercent: 70, resetsAt: null, observedAt: ctx.now.toISOString() },
+      { name: '1h', usedPercent: 10, resetsAt: null, observedAt: since.toISOString() },
     ],
     notes: ['Limit reached (weekly)'],
   });
@@ -78,7 +79,7 @@ it('selects the latest rate limits including secondary-only records', async () =
     record(ctx.now.toISOString(), { secondary: { used_percent: 11, window_minutes: 60 } }),
   );
   expect((await createCodexSource({ sessionsDir: root }).read(ctx)).limits?.windows).toEqual([
-    { name: '1h', usedPercent: 11, resetsAt: null },
+    { name: '1h', usedPercent: 11, resetsAt: null, observedAt: ctx.now.toISOString() },
   ]);
 });
 
@@ -102,7 +103,9 @@ it.each([
   );
   const result = await createCodexSource({ sessionsDir: root }).read(ctx);
   expect(result.events[0]?.tokens.input).toBe(10);
-  expect(result.limits?.windows).toEqual([{ name: 'window', usedPercent: 30, resetsAt }]);
+  expect(result.limits?.windows).toEqual([
+    { name: 'window', usedPercent: 30, resetsAt, observedAt: ctx.now.toISOString() },
+  ]);
 });
 
 it('returns empty results for missing directories and derives defaults without globals', async () => {
@@ -170,8 +173,8 @@ it('accepts null optional fields and clamps percentages without losing token rec
   const result = await createCodexSource({ sessionsDir: root }).read(ctx);
   expect(result.events[0]?.tokens).toEqual({ input: 10, cachedInput: 0, cacheWrite: 0, output: 0 });
   expect(result.limits?.windows).toEqual([
-    { name: 'window', usedPercent: 100, resetsAt: null },
-    { name: '1h', usedPercent: 0, resetsAt: null },
+    { name: 'window', usedPercent: 100, resetsAt: null, observedAt: since.toISOString() },
+    { name: '1h', usedPercent: 0, resetsAt: null, observedAt: since.toISOString() },
   ]);
   await writeFile(
     join(root, 'rollout-null.jsonl'),
@@ -185,7 +188,7 @@ it('accepts null optional fields and clamps percentages without losing token rec
     }),
   );
   expect((await createCodexSource({ sessionsDir: root }).read(ctx)).limits?.windows).toEqual([
-    { name: 'window', usedPercent: null, resetsAt: null },
+    { name: 'window', usedPercent: null, resetsAt: null, observedAt: since.toISOString() },
   ]);
 });
 
@@ -211,3 +214,81 @@ it.each(['\u001b[31mweekly', 'x'.repeat(41), 'private\ntext', '', 123, 'weekly!'
     expect(result.limits?.notes).toEqual([]);
   },
 );
+
+function rateLine(timestamp: string, used_percent: number, window_minutes: number, reset: string) {
+  return JSON.stringify({
+    timestamp,
+    payload: {
+      type: 'token_count',
+      rate_limits: { primary: { used_percent, window_minutes, resets_at: Date.parse(reset) / 1000 } },
+    },
+  });
+}
+
+it('keeps active reset cycles per window, splits cross-file drops and falls back to the newest expired cycle', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  const a = '2026-01-04T00:00:00Z';
+  const jitter = '2026-01-04T00:05:00Z';
+  const b = '2026-01-04T00:11:00Z';
+  const expired = '2026-01-02T21:00:00Z';
+  const t = (hour: number) => `2026-01-02T${String(hour).padStart(2, '0')}:00:00.000Z`;
+  await Promise.all([
+    writeFile(
+      join(root, 'rollout-a.jsonl'),
+      [
+        rateLine(t(3), 64, 10080, a),
+        rateLine(t(4), 57, 10080, a),
+        rateLine(t(7), 61, 10080, jitter),
+        rateLine(t(8), 94, 300, expired),
+      ].join('\n'),
+    ),
+    writeFile(
+      join(root, 'rollout-b.jsonl'),
+      [
+        rateLine(t(5), 10, 10080, jitter),
+        rateLine(t(6), 12, 10080, jitter),
+        rateLine(t(9), 83, 300, expired),
+        rateLine(t(10), 90, 10080, expired),
+        rateLine(t(11), 28, 10080, b),
+      ].join('\n'),
+    ),
+  ]);
+  const result = await createCodexSource({ sessionsDir: root }).read(ctx);
+  expect(result.limits?.observedAt).toBe(t(11));
+  expect(result.limits?.windows).toHaveLength(4);
+  expect(result.limits?.windows).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: '7d', usedPercent: 61, observedAt: t(7) }),
+      expect.objectContaining({ name: '7d', usedPercent: 12, observedAt: t(6) }),
+      expect.objectContaining({ name: '7d', usedPercent: 28, observedAt: t(11) }),
+      expect.objectContaining({ name: '5h', usedPercent: 83, observedAt: t(9) }),
+    ]),
+  );
+});
+
+it('tags configured profiles and counts the same rollout file only once', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  await writeFile(
+    join(root, 'rollout-a.jsonl'),
+    JSON.stringify({
+      timestamp: since.toISOString(),
+      payload: {
+        type: 'token_count',
+        info: { total_token_usage: { input_tokens: 10 } },
+        rate_limits: { secondary: { used_percent: 20, window_minutes: 10080 } },
+      },
+    }),
+  );
+  const result = await createCodexSource({
+    profiles: [
+      { name: 'alpha', sessionsDir: root },
+      { name: 'beta', sessionsDir: root },
+    ],
+  }).read(ctx);
+  expect(result.events.map(({ tokens }) => tokens.input)).toEqual([10]);
+  expect(result.limits?.windows.map(({ account }) => account)).toEqual(['alpha', 'beta']);
+  const single = await createCodexSource({ sessionsDir: root, account: 'primary-profile' }).read(ctx);
+  expect(single.limits?.windows[0]?.account).toBe('primary-profile');
+});

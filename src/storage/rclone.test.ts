@@ -1,9 +1,13 @@
-import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openStore } from './store.ts';
 import type { StoreDeps } from './store.ts';
+
+function listing(...files: string[]) {
+  return { stdout: JSON.stringify(files.map((Path) => ({ Path }))) };
+}
 
 describe('rclone storage', () => {
   let root: string;
@@ -93,8 +97,13 @@ describe('rclone storage', () => {
     await expect(store.publish('machine-a', 'synthetic', [])).rejects.toMatchObject({ code: 'STORAGE_FAILED' });
   });
 
-  it('uses a root remote without a leading slash and deletes only newly encrypted plaintext', async () => {
-    const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+  it('uses a root remote without a leading slash and deletes plaintext after confirming its encrypted replacement', async () => {
+    const run = vi
+      .fn<StoreDeps['run']>()
+      .mockResolvedValue({ stdout: '' })
+      .mockResolvedValueOnce({ stdout: '' })
+      .mockResolvedValueOnce({ stdout: '' })
+      .mockResolvedValueOnce(listing('2026-11.json', '2026-11.json.age', '2026-12.json'));
     const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
     await store.sync('machine-a');
     await store.publish('machine-a', 'synthetic', ['2026-11.json.age', '2026-12.json']);
@@ -117,15 +126,20 @@ describe('rclone storage', () => {
         ['copy', '--exclude', '.tabane-*.tmp', '--', join(root, 'data', 'machine-a'), 'synthetic:data/machine-a'],
         { env: {} },
       ],
+      ['rclone', ['lsjson', '--files-only', '--', 'synthetic:data/machine-a'], { env: {} }],
       ['rclone', ['deletefile', '--', 'synthetic:data/machine-a/2026-11.json'], { env: {} }],
     ]);
   });
 
   it.each(['object not found', 'file not found'])('ignores deletefile %s after a successful upload', async (stderr) => {
-    const run = vi.fn<StoreDeps['run']>().mockResolvedValueOnce({ stdout: '' }).mockRejectedValueOnce({ stderr });
+    const run = vi
+      .fn<StoreDeps['run']>()
+      .mockResolvedValueOnce({ stdout: '' })
+      .mockResolvedValueOnce(listing('2026-12.json', '2026-12.json.age'))
+      .mockRejectedValueOnce({ stderr });
     const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:ledger' }, { run });
     await expect(store.publish('machine-a', 'synthetic', ['2026-12.json.age'])).resolves.toBe(true);
-    expect(run.mock.calls[1]).toEqual([
+    expect(run.mock.calls[2]).toEqual([
       'rclone',
       ['deletefile', '--', 'synthetic:ledger/data/machine-a/2026-12.json'],
       { env: {} },
@@ -142,11 +156,78 @@ describe('rclone storage', () => {
   });
 
   it.each(['permission denied', 'directory not found'])('reports deletefile failure: %s', async (stderr) => {
-    const run = vi.fn<StoreDeps['run']>().mockResolvedValueOnce({ stdout: '' }).mockRejectedValueOnce({ stderr });
+    const run = vi
+      .fn<StoreDeps['run']>()
+      .mockResolvedValueOnce({ stdout: '' })
+      .mockResolvedValueOnce(listing('2026-12.json', '2026-12.json.age'))
+      .mockRejectedValueOnce({ stderr });
     const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
     await expect(store.publish('machine-a', 'synthetic', ['2026-12.json.age'])).rejects.toMatchObject({
       code: 'STORAGE_FAILED',
     });
+  });
+
+  it('retries deleting a past plaintext month after a fresh sync with no new writes', async () => {
+    const remote = 'synthetic:data/machine-a';
+    const local = join(root, 'data', 'machine-a');
+    const plain = '2026-10.json';
+    const encrypted = plain + '.age';
+    const remoteFiles = new Set([plain, '2026-11.json']);
+    let rejectDelete = true;
+    const run = vi.fn<StoreDeps['run']>().mockImplementation(async (_cmd, args) => {
+      if (args[0] === 'copy') {
+        if (args.at(-1) === remote) {
+          for (const file of await readdir(local)) {
+            if (!args.includes('/' + file)) remoteFiles.add(file);
+          }
+        } else {
+          for (const file of remoteFiles) await writeFile(join(local, file), 'synthetic ledger');
+        }
+        return { stdout: '' };
+      }
+      if (args[0] === 'lsjson') {
+        return listing(...remoteFiles);
+      }
+      expect(args).toEqual(['deletefile', '--', remote + '/' + plain]);
+      expect(remoteFiles.has(encrypted)).toBe(true);
+      if (rejectDelete) throw new Error('synthetic permission denied');
+      remoteFiles.delete(plain);
+      return { stdout: '' };
+    });
+    const config = { type: 'rclone', path: root, remote: 'synthetic:' } as const;
+    const first = openStore(config, { run });
+    await first.sync('machine-a');
+    await writeFile(join(local, encrypted), 'synthetic encrypted replacement');
+    await rm(join(local, plain));
+    await expect(first.publish('machine-a', 'migration', [encrypted])).rejects.toMatchObject({
+      code: 'STORAGE_FAILED',
+    });
+    expect(remoteFiles.has(plain)).toBe(true);
+
+    rejectDelete = false;
+    const next = openStore(config, { run });
+    await next.sync('machine-a');
+    await expect(next.publish('machine-a', 'normal collect', [])).resolves.toBe(true);
+    expect([...remoteFiles]).toEqual(['2026-11.json', encrypted]);
+
+    await next.sync('machine-a');
+    await next.publish('machine-a', 'another normal collect', []);
+    expect([...remoteFiles]).toEqual(['2026-11.json', encrypted]);
+  });
+
+  it('keeps the remote plaintext if a local encrypted replacement is missing on the remote after copying', async () => {
+    const local = join(root, 'data', 'machine-a');
+    await mkdir(local, { recursive: true });
+    await writeFile(join(local, '2026-10.json'), 'synthetic plaintext');
+    await writeFile(join(local, '2026-10.json.age'), 'synthetic encrypted replacement');
+    const run = vi
+      .fn<StoreDeps['run']>()
+      .mockResolvedValueOnce({ stdout: '' })
+      .mockResolvedValueOnce(listing('2026-10.json'));
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+
+    await expect(store.publish('machine-a', 'migration', ['2026-10.json.age'])).resolves.toBe(true);
+    expect(run.mock.calls.map(([, args]) => args[0])).toEqual(['copy', 'lsjson']);
   });
 
   it.each(['../2026-12.json.age', '/synthetic/2026-12.json.age', '2026-13.json.age'])(

@@ -168,3 +168,91 @@ it('accepts null window fields without dropping the other window', () => {
     { name: '7d', usedPercent: 20, resetsAt: null },
   ]);
 });
+
+it('reads all active saved accounts and uses their individual observation times', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const path = join(root, 'status.json');
+  const entry = (
+    used_percentage: number,
+    observedAt: string,
+    account?: string,
+    resets_at = '2026-01-04T00:00:00Z',
+  ) => ({
+    observedAt,
+    account,
+    rate_limits: { seven_day: { used_percentage, resets_at } },
+  });
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...entry(99, ctx.now.toISOString(), 'skipped'),
+      accounts: {
+        'acct:alpha': entry(74, since.toISOString(), 'alpha'),
+        'cycle:one': entry(10, ctx.now.toISOString()),
+        'cycle:two': entry(50, '2026-01-02T04:00:00Z', 'invalid@label'),
+        'acct:expired': entry(22, since.toISOString(), 'expired', '2026-01-01T23:59:00Z'),
+        invalid: entry(50, 'bad-date', 'invalid'),
+      },
+    }),
+  );
+  const reading = await createClaudeSource({ snapshotPaths: [path, path] }).read(ctx);
+  expect(reading.limits).toMatchObject({
+    observedAt: ctx.now.toISOString(),
+    windows: [
+      { name: '7d', usedPercent: 10, observedAt: ctx.now.toISOString() },
+      { name: '7d', usedPercent: 50, observedAt: '2026-01-02T04:00:00.000Z' },
+      { name: '7d', account: 'alpha', usedPercent: 74, observedAt: since.toISOString() },
+    ],
+  });
+  expect(reading.limits?.windows.map(({ account }) => account)).toEqual([undefined, undefined, 'alpha']);
+});
+
+it('labels dedicated legacy profiles, filters the shared file, and deduplicates profile events', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const dedicated = join(root, 'dedicated.json');
+  const shared = join(root, 'shared.json');
+  const payload = (used_percentage: number, observedAt: string, account?: string) => ({
+    account,
+    observedAt,
+    rate_limits: { five_hour: { used_percentage } },
+  });
+  await Promise.all([
+    writeFile(dedicated, JSON.stringify(payload(33, since.toISOString(), 'legacy-label'))),
+    writeFile(
+      shared,
+      JSON.stringify({
+        accounts: {
+          'acct:beta': payload(47, ctx.now.toISOString(), 'beta'),
+          'acct:alpha': payload(99, ctx.now.toISOString(), 'alpha'),
+          'acct:unconfigured': payload(80, ctx.now.toISOString(), 'unconfigured'),
+          'cycle:unknown': payload(10, ctx.now.toISOString()),
+        },
+      }),
+    ),
+    writeFile(
+      join(root, 'session.jsonl'),
+      JSON.stringify({
+        timestamp: since.toISOString(),
+        message: { role: 'assistant', id: 'synthetic-message', usage: { input_tokens: 5 } },
+      }),
+    ),
+  ]);
+  const result = await createClaudeSource({
+    profiles: [
+      { name: 'alpha', projectsDirs: [root], snapshotPaths: [dedicated] },
+      { name: 'beta', projectsDirs: [root], snapshotPaths: [] },
+      { name: 'missing', projectsDirs: [root], snapshotPaths: [] },
+    ],
+    snapshotPaths: [shared],
+  }).read(ctx);
+  expect(result.events.map(({ tokens }) => tokens.input)).toEqual([5]);
+  expect(result.limits?.windows).toMatchObject([
+    { name: '5h', account: 'beta', usedPercent: 47, observedAt: ctx.now.toISOString() },
+    { name: '5h', account: 'alpha', usedPercent: 33, observedAt: since.toISOString() },
+  ]);
+
+  const single = await createClaudeSource({ snapshotPaths: [dedicated], account: 'default-profile' }).read(ctx);
+  expect(single.limits?.windows[0]).toMatchObject({ account: 'default-profile', usedPercent: 33 });
+});

@@ -21,7 +21,7 @@ export async function findFiles(
   return files.map((file) => file.path);
 }
 
-/** Streams optional CLI logs; unreadable or concurrently removed files contribute no lines. */
+/** Streams optional CLI logs and propagates read errors so a partial recount cannot replace history. */
 export async function* readLines(path: string, signal?: AbortSignal): AsyncGenerator<string> {
   signal?.throwIfAborted();
   const input = createReadStream(path, { encoding: 'utf-8', ...(signal ? { signal } : {}) });
@@ -31,9 +31,10 @@ export async function* readLines(path: string, signal?: AbortSignal): AsyncGener
       signal?.throwIfAborted();
       yield line;
     }
-  } catch {
-    // Optional logs may be unavailable while their owning CLI rotates them.
+  } catch (error) {
     signal?.throwIfAborted();
+    // Optional logs may disappear while their owning CLI rotates them.
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
   } finally {
     lines.close();
     input.destroy();

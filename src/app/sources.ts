@@ -36,15 +36,26 @@ function builtinSources(config: Config, ctx: AppContext): Source[] {
       createClaudeSource({
         projectsDirs: claude.dir === undefined ? defaults.projectsDirs : [claude.dir],
         snapshotPaths:
-          claude.snapshot === undefined ? defaults.snapshotPaths : [claude.snapshot, ...defaults.snapshotPaths],
+          claude.snapshot === undefined || claude.accounts !== undefined
+            ? defaults.snapshotPaths
+            : [claude.snapshot, ...defaults.snapshotPaths],
+        account: claude.account,
+        profiles: claude.accounts?.map(({ name, dir, snapshot }) => ({
+          name,
+          projectsDirs: dir === undefined ? defaults.projectsDirs : [dir],
+          snapshotPaths: snapshot === undefined ? [] : [snapshot],
+        })),
       }),
     );
   }
   if (codex.enabled) {
+    const defaults = codexDefaults({ homeDir, env: variables });
     sources.push(
-      createCodexSource(
-        codex.dir === undefined ? codexDefaults({ homeDir, env: variables }) : { sessionsDir: codex.dir },
-      ),
+      createCodexSource({
+        sessionsDir: codex.dir ?? defaults.sessionsDir,
+        account: codex.account,
+        profiles: codex.accounts?.map(({ name, dir }) => ({ name, sessionsDir: dir ?? defaults.sessionsDir })),
+      }),
     );
   }
   if (agy.enabled) {

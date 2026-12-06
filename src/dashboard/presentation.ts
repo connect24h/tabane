@@ -3,13 +3,13 @@ import { modelColors, seriesColor } from './colors.ts';
 import { formatCollectionTime, formatNumber, formatUsd } from './format.ts';
 import { ageLabel, dayLabel, label, messages, sourceLabel } from './i18n.ts';
 import type { DashboardInput } from './input.ts';
-import { h } from './nodes.ts';
+import { h, nodeTuple } from './nodes.ts';
 import type { ViewNode } from './nodes.ts';
+import { RANGE_DAYS } from './types.ts';
 import type { DashboardView, Group, Metric, RangeView } from './types.ts';
 
-/** Preformatted range panels and their original numbers, shared by static and client rendering. */
+/** Preformatted range panels shared by static and client rendering. */
 export interface RangePresentation {
-  readonly numbers: RangeView;
   readonly matrix: ViewNode;
   readonly kpis: ViewNode;
   readonly share: ViewNode;
@@ -181,7 +181,6 @@ function chartPanels(range: RangeView, ctx: Context, group: Group) {
 
 function prepareRange(range: RangeView, ctx: Context): RangePresentation {
   return {
-    numbers: range,
     matrix: matrix(range, ctx),
     kpis: kpiPanels(range, ctx.input),
     share: share(range, ctx),
@@ -218,5 +217,31 @@ export function prepareDashboard(input: DashboardInput, view: DashboardView): Da
       90: prepareRange(view.ranges[90], ctx),
       365: prepareRange(view.ranges[365], ctx),
     },
+  };
+}
+
+/** Encodes the display trees for selection changes without exposing the aggregation model. */
+export function dashboardPayload(data: DashboardPresentation) {
+  return {
+    ranges: Object.fromEntries(
+      RANGE_DAYS.map((days) => {
+        const { matrix, kpis, share, charts, title } = data.ranges[days];
+        return [
+          days,
+          {
+            matrix: nodeTuple(matrix),
+            kpis: nodeTuple(kpis),
+            share: nodeTuple(share),
+            charts: Object.fromEntries(
+              Object.entries(charts).map(([group, chart]) => [
+                group,
+                { bars: nodeTuple(chart.bars), legend: nodeTuple(chart.legend) },
+              ]),
+            ),
+            title,
+          },
+        ];
+      }),
+    ),
   };
 }

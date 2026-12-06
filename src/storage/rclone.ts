@@ -1,13 +1,14 @@
 import { lstat, mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { TabaneError } from '../core/errors.ts';
 import { rcloneRemoteSchema } from '../core/rules.ts';
-import { envDir, monthFileNameSchema } from './month-files.ts';
+import { envDir, listMonthFiles, monthFileNameSchema } from './month-files.ts';
 import type { StorageConfig, Store, StoreDeps } from './store.ts';
 
 const failureSchema = z.object({ stderr: z.string() });
 const outputSchema = z.object({ stdout: z.string() });
+const listingSchema = z.array(z.object({ Path: z.string() }));
 
 function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
@@ -55,9 +56,10 @@ class RcloneStore implements Store {
     return `${this.remote}${this.remote.endsWith(':') ? '' : '/'}data/${env}`;
   }
 
-  private async command(args: readonly string[]): Promise<void> {
+  private async command(args: readonly string[]): Promise<string> {
     const parsed = outputSchema.safeParse(await this.deps.run('rclone', args, { env: this.deps.env ?? {} }));
     if (!parsed.success) throw new TabaneError('STORAGE_FAILED', 'Invalid rclone command response');
+    return parsed.data.stdout;
   }
 
   async sync(env: string): Promise<void> {
@@ -94,18 +96,36 @@ class RcloneStore implements Store {
   async publish(env: string, _message: string, written: readonly string[]): Promise<boolean> {
     try {
       const files = z.array(monthFileNameSchema).parse(written);
-      await this.command(['copy', '--exclude', '.tabane-*.tmp', '--', envDir(this.root, env), this.remoteDir(env)]);
-      for (const file of files.filter((name) => name.endsWith('.json.age'))) {
-        try {
-          await this.command(['deletefile', '--', `${this.remoteDir(env)}/${file.slice(0, -4)}`]);
-        } catch (error) {
-          const failure = failureSchema.safeParse(error);
-          if (!failure.success || !/(?:object|file) not found/.test(failure.data.stderr)) throw error;
-        }
-      }
+      const local = envDir(this.root, env);
+      const remote = this.remoteDir(env);
+      const duplicates = (await listMonthFiles(this.root, env)).filter((file) => file.duplicates !== undefined);
+      // Sync can pull stale plaintext back into the cache after a partial migration.
+      const exclude = duplicates.flatMap((file) => ['--exclude', `/${file.month}.json`]);
+      await this.command(['copy', '--exclude', '.tabane-*.tmp', ...exclude, '--', local, remote]);
+
+      const encrypted = new Set([
+        ...files.filter((name) => name.endsWith('.json.age')),
+        ...duplicates.map((file) => basename(file.path)),
+      ]);
+      if (encrypted.size > 0) await this.removeSupersededPlaintext(remote, encrypted);
       return true;
     } catch {
       throw new TabaneError('STORAGE_FAILED', 'Cannot publish rclone storage');
+    }
+  }
+
+  private async removeSupersededPlaintext(remote: string, encrypted: ReadonlySet<string>): Promise<void> {
+    const listing = await this.command(['lsjson', '--files-only', '--', remote]);
+    const present = new Set(listingSchema.parse(JSON.parse(listing)).map((file) => file.Path));
+    for (const file of encrypted) {
+      const plain = file.slice(0, -4);
+      if (!present.has(file) || !present.has(plain)) continue;
+      try {
+        await this.command(['deletefile', '--', `${remote}/${plain}`]);
+      } catch (error) {
+        const failure = failureSchema.safeParse(error);
+        if (!failure.success || !/(?:object|file) not found/.test(failure.data.stderr)) throw error;
+      }
     }
   }
 }

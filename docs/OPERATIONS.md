@@ -87,7 +87,34 @@ You need the dashboard machine's public key (`age1...`). It was printed when you
 
 7. Enable the hourly `tabane collect` timer or scheduled task using one of the templates in `examples/`.
 
+## Multiple Claude or Codex accounts
+
+Set `sources.claude.account` or `sources.codex.account` to a pseudonym if that collector reads one account for the CLI. For multiple accounts on one collector, use an `accounts` array in place of `account`. Give each profile a unique `name` and point `dir` at its Claude projects or Codex sessions directory so token logs stay distinct.
+
+```json
+{
+  "sources": {
+    "claude": {
+      "accounts": [
+        { "name": "primary", "dir": "~/profiles/primary/projects" },
+        { "name": "secondary", "dir": "~/profiles/secondary/projects" }
+      ]
+    },
+    "codex": {
+      "accounts": [
+        { "name": "primary", "dir": "~/profiles/primary/sessions" },
+        { "name": "secondary", "dir": "~/profiles/secondary/sessions" }
+      ]
+    }
+  }
+}
+```
+
+Set each Claude profile's status-line command to `tabane hook claude-statusline --account primary` or the matching profile name. You can alternatively set `TABANE_ACCOUNT` in that profile's environment. The flag takes precedence. A profile can also set `snapshot` to read a dedicated Claude status-line snapshot. Reuse the same pseudonym on collectors that read the same account for a given CLI.
+
 ## Serving the dashboard behind authentication
+
+Set `dashboard.defaultTheme` to `"dark"` or `"light"` to match surrounding pages, or use the default `"system"`. Use `dashboard.links` for up to six related pages, for example `[{ "label": "Overview", "href": "/overview" }]`. The dashboard keeps all account cards visible on initial load, and shows the attention banner when any active quota, collector, or storage issue needs review.
 
 `tabane build -o <path>` creates a single self-contained HTML file that makes no external network requests. To view it from another device, serve that static file through a web server with HTTPS and authentication, and disable caching so stale reports are not retained by browsers or proxies.
 

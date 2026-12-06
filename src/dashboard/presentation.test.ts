@@ -1,8 +1,7 @@
 import { expect, it } from 'vitest';
 import { sourceLabel } from './i18n.ts';
 import type { ViewNode } from './nodes.ts';
-import { prepareDashboard } from './presentation.ts';
-import { renderDashboard } from './render.ts';
+import { dashboardPayload, prepareDashboard } from './presentation.ts';
 import { dashboardInput, ledger, usage } from './test-fixtures.ts';
 import { buildDashboardView } from './view.ts';
 
@@ -50,7 +49,7 @@ it('uses stable source-derived model shades consistently in bars, legends and sh
       expect(segments[i]!.attrs.style).toContain(`background:${color}`);
     }
     const fills = descendants(panel.charts.model.bars)
-      .filter((node) => node.tag === 'rect' && node.attrs.fill !== 'transparent')
+      .filter((node) => node.tag === 'path')
       .map((node) => node.attrs.fill);
     expect(new Set(fills)).toEqual(new Set(colors.values()));
   }
@@ -81,16 +80,16 @@ it('orders source columns, their values and source legends by CLI order then unk
     ],
   });
   const panels = prepareDashboard(input, buildDashboardView(input));
+  const expectedCells = ['7.1k', '5.1k', '4.1k', '3.1k', '2.1k', '6.1k', '1.1k'];
   for (const panel of Object.values(panels.ranges)) {
     const headers = panel.matrix.children[0]!.children[0]!.children.slice(1, 8).map((node) => node.text);
     expect(headers).toEqual(expected.map((source) => sourceLabel(source, 'en')));
-    expect(panel.numbers.locations[0]!.sources.map((item) => item.source)).toEqual(expected);
+    expect(panel.matrix.children[1]!.children[0]!.children.slice(1, 8).map((node) => node.text)).toEqual(expectedCells);
     expect([...legendColors(panel.charts.source.legend).keys()]).toEqual(headers);
-    expect(panel.numbers.charts.source.series.map((series) => series.name)).toEqual(expected);
   }
 });
 
-it('keeps each work-location dot and name in a no-wrap row with a six-pixel gap', () => {
+it('keeps each work-location dot next to its name in the table', () => {
   const input = dashboardInput({
     months: [ledger({ env: 'long-work-location', days: { '2026-12-03': { claude: { model: usage } } } })],
   });
@@ -99,7 +98,16 @@ it('keeps each work-location dot and name in a no-wrap row with a six-pixel gap'
   expect(label.attrs.class).toBe('env-label');
   expect(label.children[0]!.attrs.class).toBe('env-dot');
   expect(label.children[1]!.text).toBe('long-work-location');
-  expect(renderDashboard(input)).toMatch(
-    /\.env-label\s*\{[^}]*display:\s*inline-flex;[^}]*gap:\s*6px;[^}]*white-space:\s*nowrap/,
-  );
+});
+
+it('encodes only display data and omits empty tuple slots', () => {
+  const input = dashboardInput();
+  const presentation = prepareDashboard(input, buildDashboardView(input));
+  const payload = dashboardPayload(presentation);
+  expect(payload.ranges[30]).not.toHaveProperty('numbers');
+  expect(payload.ranges[30]?.matrix).toEqual([
+    'table',
+    { class: 'matrix-table' },
+    expect.arrayContaining([['tbody', [['tr', [['td', { colspan: 5 }, 'No data']]]]]]),
+  ]);
 });

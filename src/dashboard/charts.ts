@@ -1,17 +1,21 @@
 import type { AccountWindow } from '../core/goals/accounts.ts';
-import { compareSources, seriesColor } from './colors.ts';
+import { accountColor, compareSources } from './colors.ts';
 import { formatNumber } from './format.ts';
-import { dateLabel, label, messages, sourceLabel } from './i18n.ts';
+import { accountLabel, dateLabel, messages, sourceLabel } from './i18n.ts';
 import type { Lang } from './i18n.ts';
 import { h } from './nodes.ts';
 import type { ViewNode } from './nodes.ts';
 import type { BarChart, CalendarView, Group } from './types.ts';
 
+// The native tooltip also supplies the live readout, so each detail string is stored once.
+const tip = { 'data-tip': '', tabindex: 0 };
+const coord = (value: number): number => Math.round(value * 100) / 100;
+
 /** A compact sparkline of the supplied daily KPI values. */
 export function sparkline(values: readonly (number | null)[], title: string): ViewNode {
   const max = Math.max(1, ...values.map((value) => value ?? 0));
   const points = values
-    .map((value, i) => `${(i / Math.max(1, values.length - 1)) * 96},${30 - ((value ?? 0) / max) * 28}`)
+    .map((value, i) => `${coord((i / Math.max(1, values.length - 1)) * 96)},${coord(30 - ((value ?? 0) / max) * 28)}`)
     .join(' ');
   return h('svg', { class: 'spark', viewBox: '0 0 96 32', role: 'img', 'aria-label': title }, [
     h('title', {}, title),
@@ -37,6 +41,9 @@ export function barChart(
   const step = (width - pad) / chart.buckets.length;
   const max = Math.max(1, ...chart.buckets.map((bucket) => bucket.total));
   const nodes: ViewNode[] = [];
+  // Each series shares one path, while a separate hit area keeps each bucket interactive.
+  const paths = chart.series.map(() => '');
+  const hitAreas: ViewNode[] = [];
   for (let grid = 0; grid <= 4; grid++) {
     const y = height - (grid / 4) * height;
     nodes.push(
@@ -46,58 +53,79 @@ export function barChart(
   }
   chart.buckets.forEach((bucket, i) => {
     let y = height;
-    const parts = chart.series
-      .filter((series) => (series.values[i] ?? 0) > 0)
-      .map((series) => {
-        const amount = series.values[i] ?? 0,
-          barHeight = (amount / max) * height;
-        y -= barHeight;
-        const color = series.other ? '#98a2b3' : options.color(series.name);
-        return h('rect', {
-          x: pad + i * step + step * 0.15,
-          y,
-          width: Math.max(1, step * 0.7),
-          height: Math.max(0.5, barHeight - 0.6),
-          rx: 1.5,
-          fill: color,
-        });
-      });
-    const values = chart.series
-      .filter((series) => (series.values[i] ?? 0) > 0)
-      .map(
-        (series) =>
-          `${series.other ? t.other : options.group === 'source' ? sourceLabel(series.name, options.lang) : series.name}: ${formatNumber(series.values[i] ?? 0)}`,
-      );
-    const title = `${bucket.start === bucket.end ? bucket.end : `${bucket.start} – ${bucket.end}`}\n${t.total}: ${formatNumber(bucket.total)}\n${values.join('\n')}`;
-    nodes.push(
-      h('g', {}, [
+    const x = coord(pad + i * step + step * 0.15);
+    const values = chart.series.flatMap((series, index) => {
+      const amount = series.values[i] ?? 0;
+      if (amount === 0) return [];
+      const barHeight = (amount / max) * height;
+      y -= barHeight;
+      paths[index] =
+        `${paths[index] ?? ''}M${x} ${coord(y)}h${coord(Math.max(1, step * 0.7))}v${coord(Math.max(0.5, barHeight - 0.6))}H${x}z`;
+      const name = series.other
+        ? t.other
+        : options.group === 'source'
+          ? sourceLabel(series.name, options.lang)
+          : series.name;
+      return [`${name}: ${formatNumber(amount)}`];
+    });
+    const title = [
+      bucket.start === bucket.end ? bucket.end : `${bucket.start} – ${bucket.end}`,
+      `${t.total}: ${formatNumber(bucket.total)}`,
+      ...values,
+    ].join('\n');
+    hitAreas.push(
+      h('g', tip, [
         h('title', {}, title),
-        h('rect', { x: pad + i * step, y: 0, width: step, height, fill: 'transparent' }),
-        ...parts,
+        h('rect', { x: coord(pad + i * step), y: 0, width: coord(step), height, fill: 'transparent' }),
       ]),
     );
     if (i % Math.ceil(chart.buckets.length / 6) === 0 || i === chart.buckets.length - 1)
       nodes.push(
         h(
           'text',
-          { x: Math.min(width - 32, pad + i * step + step / 2), y: height + 18, 'text-anchor': 'middle' },
+          { x: coord(Math.min(width - 32, pad + i * step + step / 2)), y: height + 18, 'text-anchor': 'middle' },
           bucket.end.slice(5),
         ),
       );
   });
+  const bars = chart.series.flatMap((series, index) =>
+    paths[index] ? [h('path', { d: paths[index], fill: series.other ? '#98a2b3' : options.color(series.name) })] : [],
+  );
   return h(
     'svg',
-    { viewBox: `0 -12 ${width} ${height + 34}`, width: '100%', role: 'img', 'aria-label': options.title },
-    [h('title', {}, options.title), ...nodes],
+    { viewBox: `0 -12 ${width} ${height + 34}`, width: '100%', role: 'group', 'aria-label': options.title },
+    [h('title', {}, options.title), ...nodes, ...bars, ...hitAreas],
   );
 }
 
-/** Weekly maximum usage for each inferred account; current cycles remain visibly translucent. */
+function historySeries(accounts: readonly AccountWindow[], lang: Lang) {
+  const sources = accounts.map(({ source }) => source);
+  const indices = new Map<string, number>();
+  return accounts
+    .filter(({ history }) => history.length > 0)
+    .toSorted((a, b) => compareSources(a.source, b.source) || a.account - b.account)
+    .map((account) => {
+      const index = indices.get(account.source) ?? 0;
+      indices.set(account.source, index + 1);
+      const name = [sourceLabel(account.source, lang), accountLabel(account, lang)].filter(Boolean).join(' · ');
+      return { account, name, color: accountColor(account.source, index, sources) };
+    });
+}
+
+export function historyLegend(accounts: readonly AccountWindow[], lang: Lang): ViewNode {
+  return h(
+    'ul',
+    { class: 'legend' },
+    historySeries(accounts, lang).map(({ name, color }) =>
+      h('li', {}, [h('i', { style: `background:${color}`, 'aria-hidden': 'true' }), h('span', {}, name)]),
+    ),
+  );
+}
+
+/** Weekly maximum usage for each account; current cycles remain visibly translucent. */
 export function historyChart(accounts: readonly AccountWindow[], lang: Lang, timeZone: string): ViewNode {
   const t = messages(lang),
-    series = accounts
-      .filter((account) => account.history.length > 0)
-      .sort((a, b) => compareSources(a.source, b.source));
+    series = historySeries(accounts, lang);
   if (series.length === 0) return h('p', { class: 'note' }, t.noData);
   const nodes: ViewNode[] = [];
   const width = 600,
@@ -118,34 +146,30 @@ export function historyChart(accounts: readonly AccountWindow[], lang: Lang, tim
       h('text', { x: pad - 6, y: y + 4, 'text-anchor': 'end' }, `${percentage}%`),
     );
   }
-  series.forEach((account, j) => {
+  series.forEach(({ account, name, color }, j) => {
     account.history.forEach((cycle, index) => {
       const column = index + 12 - account.history.length;
       const barWidth = (step * 0.7) / series.length;
-      const name = `${sourceLabel(account.source, lang)} ${account.accounts > 1 ? label(t.account, { n: account.account, total: account.accounts }) : ''}`;
       const title = `${name}\n${dateLabel(cycle.resetsAt, timeZone, lang)} · ${cycle.inProgress ? t.currentCycle : t.completedCycle}\n${t.maximum}: ${cycle.usedPercent}%`;
       nodes.push(
-        h('g', {}, [
+        h('g', tip, [
           h('title', {}, title),
           h('rect', {
             x: pad + column * step + step * 0.15 + j * barWidth,
-            y: height - (cycle.usedPercent / 100) * height,
+            y: height - Math.max(2, (cycle.usedPercent / 100) * height),
             width: Math.max(1, barWidth - 2),
-            height: (cycle.usedPercent / 100) * height,
+            height: Math.max(2, (cycle.usedPercent / 100) * height),
             rx: 1.5,
-            fill: seriesColor(
-              account.source,
-              series.map((item) => item.source),
-              true,
-            ),
+            fill: color,
             opacity: cycle.inProgress ? 0.55 : 1,
           }),
         ]),
       );
     });
   });
-  for (const [index, cycle] of (series[0]?.history ?? []).entries()) {
-    const column = index + 12 - (series[0]?.history.length ?? 0);
+  const firstHistory = series[0]?.account.history ?? [];
+  for (const [index, cycle] of firstHistory.entries()) {
+    const column = index + 12 - firstHistory.length;
     if (column % 3 !== 0 && column !== 11) continue;
     const day = new Intl.DateTimeFormat(lang === 'ja' ? 'ja-JP' : 'en-GB', {
       timeZone,
@@ -166,7 +190,7 @@ export function historyChart(accounts: readonly AccountWindow[], lang: Lang, tim
   }
   return h(
     'svg',
-    { viewBox: `0 -12 ${width} ${height + 34}`, width: '100%', role: 'img', 'aria-label': t.weeklyHistory },
+    { viewBox: `0 -12 ${width} ${height + 34}`, width: '100%', role: 'group', 'aria-label': t.weeklyHistory },
     [h('title', {}, t.weeklyHistory), ...nodes],
   );
 }
@@ -199,12 +223,12 @@ export function calendarChart(calendar: CalendarView, lang: Lang): ViewNode {
     nodes.push(
       h(
         'rect',
-        { x: 24 + column * 14, y: 18 + row * 14, width: 11, height: 11, rx: 2.5, fill: `var(--h${day.level})` },
+        { ...tip, x: 24 + column * 14, y: 18 + row * 14, width: 11, height: 11, rx: 2.5, fill: `var(--h${day.level})` },
         [h('title', {}, `${day.day}: ${day.tokens > 0 ? `${formatNumber(day.tokens)} ${t.tokens}` : t.noData}`)],
       ),
     );
   });
-  return h('svg', { width: 766, height: 116, role: 'img', 'aria-label': t.calendar }, [
+  return h('svg', { width: 788, height: 116, role: 'group', 'aria-label': t.calendar }, [
     h('title', {}, t.calendar),
     ...nodes,
   ]);

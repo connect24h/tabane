@@ -142,6 +142,8 @@ export function syntheticDashboardInput(lang: 'en' | 'ja' = 'en'): DashboardInpu
       }
     }
   }
+  // Each source shares one weekly account across the synthetic environments.
+  const weeklyPeaks = new Map<string, number>();
   for (const profile of profiles) {
     const observedAt = new Date(now.getTime() - profile.ageMinutes * 60000).toISOString();
     for (const source of profile.sources.filter((source) => source === 'claude' || source === 'codex')) {
@@ -150,6 +152,9 @@ export function syntheticDashboardInput(lang: 'en' | 'ja' = 'en'): DashboardInpu
         const resetsAt = new Date(
           currentReset - cycle * 7 * 86400000 + (source === 'codex' ? (profile.ageMinutes % 3) * 1000 : 0),
         ).toISOString();
+        const key = `${source}:${cycle}`;
+        const peak = weeklyPeaks.get(key) ?? Math.round(25 + random() * 55);
+        weeklyPeaks.set(key, peak);
         observe(profile.env, source, {
           name: cycle === 0 ? '週' : '7d',
           usedPercent:
@@ -161,7 +166,7 @@ export function syntheticDashboardInput(lang: 'en' | 'ja' = 'en'): DashboardInpu
                 : profile.env === 'lab'
                   ? 7
                   : 9
-              : Math.round(25 + random() * 55),
+              : peak,
           resetsAt,
           observedAt: cycle === 0 ? observedAt : new Date(Date.parse(resetsAt) - 3600000).toISOString(),
         });
@@ -175,6 +180,24 @@ export function syntheticDashboardInput(lang: 'en' | 'ja' = 'en'): DashboardInpu
         });
     }
   }
+  const otherReset = now.getTime() + 145 * 3600000;
+  for (let cycle = 11; cycle >= 0; cycle--) {
+    const resetsAt = new Date(otherReset - cycle * 7 * 86400000).toISOString();
+    observe('vps', 'claude', {
+      account: 'secondary',
+      name: '7d',
+      usedPercent: cycle === 0 ? 64 : Math.round(28 + random() * 60),
+      resetsAt,
+      observedAt: cycle === 0 ? now.toISOString() : new Date(Date.parse(resetsAt) - 3600000).toISOString(),
+    });
+  }
+  observe('vps', 'claude', {
+    account: 'secondary',
+    name: '5h',
+    usedPercent: 94,
+    resetsAt: new Date(now.getTime() + 2 * 3600000).toISOString(),
+    observedAt: now.toISOString(),
+  });
   const allMonths = [...months.values()].sort((a, b) => a.env.localeCompare(b.env) || a.month.localeCompare(b.month));
   return dashboardInput({
     generatedAt: now.toISOString(),

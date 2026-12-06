@@ -1,5 +1,6 @@
 import { loadAppConfig } from '../../app/config.ts';
 import { localStatus } from '../../app/status.ts';
+import { formatAccount } from '../../core/goals/accounts.ts';
 import { dayIn } from '../../core/time.ts';
 import { parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
@@ -38,7 +39,7 @@ export async function statusCommand(args: readonly string[], io: CliIO): Promise
       io.stderr.write('No rate-limit windows seen in the last 24 hours. For Claude, set up the status-line hook.\n');
     for (const window of status.windows) {
       const reset = formatReset(window.resetsAt, io.context.now(), config.timeZone);
-      const account = window.accounts > 1 ? ` account ${window.account}/${window.accounts}` : '';
+      const account = formatAccount(window);
       const usage = window.usedPercent === null ? 'unknown' : `${Math.round(window.usedPercent)}%`;
       io.stdout.write(`${window.source} ${window.window}${account}  ${usage}  ${window.level}  resets ${reset}\n`);
     }

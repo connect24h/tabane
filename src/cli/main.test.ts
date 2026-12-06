@@ -321,7 +321,7 @@ describe('CLI', () => {
     const command = vi.fn<AppContext['run']>().mockResolvedValue({ stdout: '' });
     ctx = { ...ctx, run: command };
     const observations = [
-      { env: 'lab', observedAt: '2026-12-03T11:50:00Z', resetsAt: '2026-12-07T12:01:00Z', usedPercent: 93 },
+      { env: 'lab', observedAt: '2026-12-03T11:50:00Z', resetsAt: '2026-12-07T12:01:00Z', usedPercent: 68 },
       { env: 'desk', observedAt: '2026-12-03T11:59:00Z', resetsAt: '2026-12-07T12:00:00Z', usedPercent: 72 },
       { env: 'travel', observedAt: '2026-12-03T11:58:00Z', resetsAt: '2026-12-07T12:06:00Z', usedPercent: 95 },
     ];
@@ -344,8 +344,8 @@ describe('CLI', () => {
     const result = await invoke(['watch', '--once', '--ledger']);
     expect(result).toMatchObject({ code: 0, stderr: '' });
     expect(result.stdout.trim().split('\n')).toEqual([
-      'tabane: codex weekly window 72% (caution, resets 2026-12-07 12:00, in 4 d)',
-      'tabane: codex weekly window 95% (critical, resets 2026-12-07 12:06, in 4 d)',
+      'tabane: codex weekly window account 1/2 72% (caution, resets 2026-12-07 12:00, in 4 d)',
+      'tabane: codex weekly window account 2/2 95% (critical, resets 2026-12-07 12:06, in 4 d)',
     ]);
     expect(command.mock.calls.map(([cmd]) => cmd)).toEqual(['rclone', 'notify-send', 'notify-send']);
     expect((await invoke(['watch', '--ledger', '--once'])).stdout).toBe('');

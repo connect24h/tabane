@@ -13,6 +13,7 @@ describe('screenshot fixture', () => {
     expect(
       input.windows.filter((window) => window.window === '7d').every((window) => window.history.length === 12),
     ).toBe(true);
+    expect(input.windows.filter((window) => window.window === '7d' && window.source === 'claude')).toHaveLength(2);
     const view = buildDashboardView(input);
     expect(view.ranges[30].kpis.tokens.value).toBeGreaterThan(1000000);
     expect(view.calendar.daysUsed).toBeGreaterThan(300);
@@ -24,5 +25,9 @@ describe('screenshot fixture', () => {
     expect(html).toContain('vps');
     expect(html).toContain('claude-opus-5-5');
     expect(html).toContain(lang === 'en' ? 'Monthly budget' : '月の予算');
+    expect(html).toContain('Claude (2)');
+    expect(html).toContain('id="attention"');
+    // Half the pre-redesign size of the original full-year synthetic HTML (833,550 bytes).
+    expect(Buffer.byteLength(html)).toBeLessThan(416_775);
   });
 });

@@ -8,7 +8,7 @@
 import { z } from 'zod';
 import { isValidTimeZone } from '../core/time.ts';
 import { idSchema } from '../core/usage.ts';
-import { ageRecipientSchema, gitBranchSchema, rcloneRemoteSchema } from '../core/rules.ts';
+import { ageRecipientSchema, gitBranchSchema, isSafeDashboardHref, rcloneRemoteSchema } from '../core/rules.ts';
 import { expandHome, pathModule } from '../io/paths.ts';
 
 /** What the config schema needs from the machine. */
@@ -57,15 +57,61 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
     .transform((value) => (typeof value === 'object' ? value : { enabled: value ?? true }))
     .readonly();
 
+  const uniqueAccountNames = (accounts: readonly { name: string }[]) =>
+    new Set(accounts.map(({ name }) => name)).size === accounts.length;
+  const exclusiveAccountOptions = ({ account, accounts }: { account?: string | undefined; accounts?: unknown }) =>
+    account === undefined || accounts === undefined;
+  const accountOptions = { path: ['accounts'], error: 'cannot be used together with account' };
+  const accountMetadata = { not: { required: ['account', 'accounts'] } };
+
+  const claudeAccountSchema = z.strictObject({
+    name: idSchema,
+    dir: pathSchema.optional(),
+    snapshot: pathSchema.optional(),
+  });
+  const codexAccountSchema = z.strictObject({ name: idSchema, dir: pathSchema.optional() });
+
   const claudeSourceSchema = z
     .union([
       z.boolean(),
-      z.strictObject({
-        enabled: z.boolean().default(true),
-        dir: pathSchema.optional(),
-        /** A rate-limit snapshot file written by a status-line script */
-        snapshot: pathSchema.optional(),
-      }),
+      z
+        .strictObject({
+          enabled: z.boolean().default(true),
+          dir: pathSchema.optional(),
+          /** A rate-limit snapshot file written by a status-line script */
+          snapshot: pathSchema.optional(),
+          account: idSchema.optional(),
+          accounts: z
+            .array(claudeAccountSchema)
+            .min(1)
+            .max(20)
+            .refine(uniqueAccountNames, 'account names must be unique')
+            .optional(),
+        })
+        .refine(exclusiveAccountOptions, accountOptions)
+        .meta(accountMetadata),
+    ])
+    .optional()
+    .transform((value) => (typeof value === 'object' ? value : { enabled: value ?? true }))
+    .readonly();
+
+  const codexSourceSchema = z
+    .union([
+      z.boolean(),
+      z
+        .strictObject({
+          enabled: z.boolean().default(true),
+          dir: pathSchema.optional(),
+          account: idSchema.optional(),
+          accounts: z
+            .array(codexAccountSchema)
+            .min(1)
+            .max(20)
+            .refine(uniqueAccountNames, 'account names must be unique')
+            .optional(),
+        })
+        .refine(exclusiveAccountOptions, accountOptions)
+        .meta(accountMetadata),
     ])
     .optional()
     .transform((value) => (typeof value === 'object' ? value : { enabled: value ?? true }))
@@ -147,7 +193,7 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
       sources: z
         .strictObject({
           claude: claudeSourceSchema,
-          codex: builtinSourceSchema,
+          codex: codexSourceSchema,
           agy: builtinSourceSchema,
           grok: builtinSourceSchema,
           openrouter: openRouterSchema,
@@ -199,6 +245,17 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
       dashboard: z
         .strictObject({
           lang: z.enum(['en', 'ja']).default('en'),
+          defaultTheme: z.enum(['system', 'dark', 'light']).default('system'),
+          links: z
+            .array(
+              z.strictObject({
+                label: z.string().min(1).max(40),
+                href: z.string().min(1).max(256).refine(isSafeDashboardHref, 'must be a relative path or HTTPS URL'),
+              }),
+            )
+            .max(6)
+            .readonly()
+            .default([]),
           staleCollectHours: z
             .number()
             .min(1)

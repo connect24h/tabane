@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Config } from '../config/schema.ts';
 import { stateDir } from '../config/paths.ts';
 import { errorMessage, TabaneError } from '../core/errors.ts';
-import { ACCOUNT_STALE_MS, RESET_TOLERANCE_MS, type AccountWindow } from '../core/goals/accounts.ts';
+import { ACCOUNT_STALE_MS, formatAccount, RESET_TOLERANCE_MS, type AccountWindow } from '../core/goals/accounts.ts';
 import type { CollectionHealth } from '../core/goals/collection.ts';
 import { dayIn } from '../core/time.ts';
 import { label, messages } from '../dashboard/i18n.ts';
@@ -36,7 +36,7 @@ interface NotificationChannel {
 const MAX_STATE_BYTES = 1024 * 1024;
 const MAX_NOTIFICATIONS = 1000;
 const STATE_HORIZON_MS = 90 * 24 * 60 * 60 * 1000;
-const MAX_WINDOW_PREFIX_LENGTH = 32 + 1 + 50; // Source id, separator and ledger window name.
+const MAX_WINDOW_PREFIX_LENGTH = 32 + 1 + 50 + 1 + 32; // Source id, ledger window name and optional account label.
 const notificationKey = /^(desktop|webhook|slack)\|(caution|critical|stopped)\|([\s\S]+)$/;
 const legacyKey = /^(desktop|webhook|slack)\|([\s\S]+)$/;
 const observationCycle = /^(\d{4}-\d{2}-\d{2})(?:@[a-z0-9-]{1,32})?$/;
@@ -57,7 +57,8 @@ interface WatchState {
 }
 
 function windowPrefix(window: AccountWindow): string {
-  return `${window.source}|${window.window}`;
+  const account = window.accountLabel === undefined ? '' : `|${window.accountLabel}`;
+  return `${window.source}|${window.window}${account}`;
 }
 
 function stoppedTimestamp(instant: number): string {
@@ -187,7 +188,10 @@ function alertMessage(window: AlertWindow, level: AlertLevel, settings: AlertSet
         ? '5時間'
         : notificationName(window.window);
   const severity = ja ? (level === 'critical' ? '警告' : '注意') : level;
-  const title = ja ? `${window.source} の${label}の枠が ${percent}%` : `${window.source} ${label} window ${percent}%`;
+  const account = formatAccount(window);
+  const title = ja
+    ? `${window.source}${account} の${label}の枠が ${percent}%`
+    : `${window.source} ${label} window${account} ${percent}%`;
   let reset = '';
   if (window.resetsAt !== null) {
     const instant = new Date(window.resetsAt);

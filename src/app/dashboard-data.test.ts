@@ -39,7 +39,12 @@ it('passes the configured language, caution threshold and shared-account observa
       env: 'laptop',
       storage: { type: 'folder', path: root },
       encryption: { enabled: false },
-      dashboard: { lang: 'ja', staleCollectHours: 2 },
+      dashboard: {
+        lang: 'ja',
+        staleCollectHours: 2,
+        defaultTheme: 'dark',
+        links: [{ label: 'Overview', href: '/overview' }],
+      },
       goals: { cautionPercent: 55 },
     },
     { platform: process.platform, homeDir: root, localTimeZone: 'UTC' },
@@ -52,7 +57,7 @@ it('passes the configured language, caution threshold and shared-account observa
     run: () => Promise.reject(new Error('Unexpected command execution')),
   };
   const input = await loadDashboardInput(config, ctx);
-  expect(input.lang).toBe('ja');
+  expect(input).toMatchObject({ lang: 'ja', defaultTheme: 'dark', links: [{ label: 'Overview', href: '/overview' }] });
   expect(input.cautionPercent).toBe(55);
   expect(input.collection).toEqual([
     { env: 'desktop', lastCollectedAt: now.toISOString(), stale: false, source: 'updatedAt' },

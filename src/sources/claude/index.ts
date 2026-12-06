@@ -3,11 +3,17 @@
 // Origin: Claude Code sessions and status-line input observed in local logs, checked 2026-12-03.
 import { join } from 'node:path';
 import { z } from 'zod';
-import { modelNameSchema } from '../../core/usage.ts';
-import type { LimitSnapshot, UsageEvent } from '../../core/usage.ts';
+import { idSchema, modelNameSchema } from '../../core/usage.ts';
+import type { Id, LimitSnapshot, LimitWindow, UsageEvent } from '../../core/usage.ts';
 import { findFiles, readJsonFile, readJsonLines } from '../files.ts';
 import type { Source, SourceContext } from '../source.ts';
 import { claudeCostUsd, claudeUsageSchema } from './pricing.ts';
+import {
+  claudeStatusEntries,
+  claudeStatusFileSchema,
+  hasRecentClaudeWindow,
+  type ClaudeStatusEntry,
+} from './status.ts';
 
 const lineSchema = z.object({
   timestamp: z.string().optional(),
@@ -23,63 +29,22 @@ const lineSchema = z.object({
     .optional(),
 });
 
-const windowSchema = z.object({
-  used_percentage: z.number().nullish(),
-  resets_at: z.union([z.string(), z.number()]).nullish(),
-});
-const statusSchema = z.object({
-  observedAt: z.string().optional(),
-  timestamp: z.number().optional(),
-  rate_limits: z
-    .object({
-      five_hour: windowSchema.nullish(),
-      seven_day: windowSchema.nullish(),
-    })
-    .nullish(),
-});
-const WINDOWS = [
-  { key: 'five_hour', name: '5h' },
-  { key: 'seven_day', name: '7d' },
-] as const;
+export { parseClaudeStatusInput } from './status.ts';
 
-function toIso(value: string | number | null | undefined): string | null {
-  if (value == null) return null;
-  const trimmed = typeof value === 'string' ? value.trim() : value;
-  if (trimmed === '') return null;
-  const numeric = Number(trimmed);
-  // Contemporary epochs in seconds have fewer than 12 digits; snapshots also use milliseconds.
-  const date = Number.isFinite(numeric)
-    ? new Date(numeric < 100_000_000_000 ? numeric * 1000 : numeric)
-    : new Date(trimmed);
-  const millis = date.getTime();
-  // Keep dates within the four-digit, post-epoch range supported by the ledger format.
-  return Number.isFinite(millis) && millis >= 0 && date.getUTCFullYear() <= 9999 ? date.toISOString() : null;
-}
-
-/** Parses Claude Code status-line stdin or a saved snapshot without retaining unrelated data. */
-export function parseClaudeStatusInput(json: unknown): LimitSnapshot {
-  const parsed = statusSchema.safeParse(json);
-  if (!parsed.success) return { windows: [], observedAt: null, notes: ['Invalid Claude status line snapshot'] };
-  const snapshot = parsed.data;
-  const windows = WINDOWS.map(({ key, name }) => {
-    const window = snapshot.rate_limits?.[key];
-    const percentage = window?.used_percentage;
-    const usedPercent = percentage != null && percentage >= 0 ? Math.min(100, percentage) : null;
-    return { name, usedPercent, resetsAt: usedPercent === null ? null : toIso(window?.resets_at) };
-  });
-  return {
-    windows,
-    observedAt: toIso(snapshot.observedAt) ?? toIso(snapshot.timestamp),
-    notes: windows.every((window) => window.usedPercent === null)
-      ? ['Claude Code has not passed rate limits to the status line yet']
-      : [],
-  };
+export interface ClaudeAccountProfile {
+  readonly name?: Id | undefined;
+  readonly projectsDirs: readonly string[];
+  /** Snapshots dedicated to this profile. A legacy snapshot can be labelled with its name. */
+  readonly snapshotPaths: readonly string[];
 }
 
 /** Explicit roots for Claude session logs and status-line snapshots. */
 export interface ClaudeSourceOptions {
-  readonly projectsDirs: readonly string[];
-  readonly snapshotPaths: readonly string[];
+  readonly projectsDirs?: readonly string[] | undefined;
+  /** Legacy paths, or shared snapshots to be matched by account when profiles are supplied. */
+  readonly snapshotPaths?: readonly string[] | undefined;
+  readonly account?: Id | undefined;
+  readonly profiles?: readonly ClaudeAccountProfile[] | undefined;
 }
 
 /** Computes Claude paths from the caller's home, environment and application state directory. */
@@ -87,7 +52,7 @@ export function claudeDefaults(options: {
   readonly homeDir: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly stateDir: string;
-}): ClaudeSourceOptions {
+}): Pick<ClaudeAccountProfile, 'projectsDirs' | 'snapshotPaths'> {
   const configured = options.env.CLAUDE_CONFIG_DIR;
   return {
     projectsDirs: configured
@@ -99,9 +64,12 @@ export function claudeDefaults(options: {
 
 async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): Promise<readonly UsageEvent[]> {
   const byId = new Map<string, UsageEvent>();
-  for (const dir of projectsDirs) {
+  const seen = new Set<string>();
+  for (const dir of new Set(projectsDirs)) {
     const files = await findFiles(dir, (name) => name.endsWith('.jsonl'), ctx.since, { signal: ctx.signal });
     for (const file of files) {
+      if (seen.has(file)) continue;
+      seen.add(file);
       let lineNumber = 0;
       for await (const line of readJsonLines(file, lineSchema, ctx.signal)) {
         lineNumber++;
@@ -131,33 +99,121 @@ async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): 
   return [...byId.values()].filter((event) => event.at >= ctx.since);
 }
 
-async function readLimits(paths: readonly string[], signal: AbortSignal): Promise<LimitSnapshot> {
-  let best: LimitSnapshot | null = null;
-  for (const path of paths) {
-    const snapshot = await readJsonFile(path, statusSchema, signal);
-    if (!snapshot) continue;
-    const limits = parseClaudeStatusInput(snapshot);
-    if (!best || (limits.observedAt ?? '') > (best.observedAt ?? '')) best = limits;
-  }
-  return (
-    best ?? {
-      windows: [],
-      observedAt: null,
-      notes: ['No status line snapshot found; run `tabane hook claude-statusline` from your status line'],
+function newestEntry(entries: readonly ClaudeStatusEntry[]): ClaudeStatusEntry | undefined {
+  return entries.toSorted((a, b) => (b.observedAt ?? '').localeCompare(a.observedAt ?? ''))[0];
+}
+
+function profileEntries(
+  entries: readonly ClaudeStatusEntry[],
+  name: Id | undefined,
+  shared: boolean,
+): readonly ClaudeStatusEntry[] {
+  if (name === undefined) return entries;
+  const matching = entries.filter((entry) => entry.account === name);
+  if (shared || matching.length > 0) return matching;
+  const legacy =
+    entries.length === 1 ? entries[0] : newestEntry(entries.filter((entry) => entry.account === undefined));
+  return legacy === undefined ? [] : [{ ...legacy, account: name }];
+}
+
+function combineLimits(entries: readonly ClaudeStatusEntry[]): LimitSnapshot {
+  const windows = new Map<string, LimitWindow>();
+  const ordered = entries.toSorted((a, b) => (b.observedAt ?? '').localeCompare(a.observedAt ?? ''));
+  const latest = ordered[0];
+  for (const { windows: readings, observedAt, account } of ordered) {
+    if (observedAt === null && ordered.length > 1) continue;
+    for (const window of readings) {
+      if (ordered.length > 1 && window.usedPercent === null) continue;
+      const slot =
+        account === undefined
+          ? JSON.stringify([window.name, window.usedPercent, window.resetsAt, observedAt])
+          : JSON.stringify([window.name, account]);
+      if (windows.has(slot)) continue;
+      windows.set(slot, {
+        ...window,
+        ...(account === undefined ? {} : { account }),
+        ...(observedAt === null ? {} : { observedAt }),
+      });
     }
+  }
+  const values = [...windows.values()];
+  const observedAt = values.reduce<string | null>(
+    (newest, window) =>
+      window.observedAt !== undefined && (newest === null || window.observedAt > newest) ? window.observedAt : newest,
+    null,
   );
+  return {
+    windows: values,
+    observedAt,
+    notes: latest?.notes ?? [
+      'No status line snapshot found; run `tabane hook claude-statusline` from your status line',
+    ],
+  };
+}
+
+async function readLimits(
+  profiles: readonly ClaudeAccountProfile[],
+  sharedPaths: readonly string[],
+  ctx: SourceContext,
+): Promise<LimitSnapshot> {
+  const files = new Map<string, ReadonlyMap<string | null, ClaudeStatusEntry>>();
+  for (const path of new Set([...sharedPaths, ...profiles.flatMap((profile) => profile.snapshotPaths)])) {
+    const json = await readJsonFile(path, claudeStatusFileSchema, ctx.signal);
+    if (json === null) continue;
+    files.set(
+      path,
+      new Map(
+        [...claudeStatusEntries(json)].filter(
+          ([key, entry]) => key === null || (entry.observedAt !== null && hasRecentClaudeWindow(entry, ctx.now)),
+        ),
+      ),
+    );
+  }
+  const entries = profiles.flatMap(({ name, snapshotPaths }) => {
+    const multi: ClaudeStatusEntry[] = [];
+    const legacy: ClaudeStatusEntry[] = [];
+    for (const path of snapshotPaths) {
+      const file = files.get(path);
+      if (file === undefined) continue;
+      const matching = profileEntries([...file.values()], name, false);
+      (file.has(null) ? legacy : multi).push(...matching);
+    }
+    const fallback = newestEntry(legacy);
+    if (snapshotPaths.length === 0) {
+      for (const path of sharedPaths) {
+        const file = files.get(path);
+        if (file !== undefined) multi.push(...profileEntries([...file.values()], name, true));
+      }
+    }
+    return fallback === undefined ? multi : [...multi, fallback];
+  });
+  return combineLimits(entries);
 }
 
 /** Creates a Claude Code source with no implicit home-directory or environment reads. */
 export function createClaudeSource(options: ClaudeSourceOptions): Source {
-  const projectsDirs = [...options.projectsDirs];
-  const snapshotPaths = [...options.snapshotPaths];
+  const profiles = (
+    options.profiles ?? [
+      {
+        name: options.account,
+        projectsDirs: options.projectsDirs ?? [],
+        snapshotPaths: options.snapshotPaths ?? [],
+      },
+    ]
+  ).map((profile) => ({
+    ...profile,
+    name: idSchema.safeParse(profile.name).data,
+    projectsDirs: [...profile.projectsDirs],
+    snapshotPaths: [...profile.snapshotPaths],
+  }));
+  const sharedPaths = options.profiles === undefined ? [] : [...(options.snapshotPaths ?? [])];
+  const projectsDirs = profiles.flatMap((profile) => profile.projectsDirs);
   return {
     id: 'claude',
     async read(ctx) {
       ctx.signal.throwIfAborted();
       const events = await readEvents(projectsDirs, ctx);
-      const limits = await readLimits(snapshotPaths, ctx.signal);
+      const limits = await readLimits(profiles, sharedPaths, ctx);
       return { events, limits };
     },
   };

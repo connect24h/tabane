@@ -1,4 +1,5 @@
 import { agyStatusText, claudeStatusText, saveAgyStatus, saveClaudeStatus } from '../../app/hook.ts';
+import { idSchema } from '../../core/usage.ts';
 import { TabaneError } from '../../core/errors.ts';
 import { parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
@@ -42,13 +43,40 @@ async function installCommand(args: readonly string[], io: CliIO): Promise<numbe
   return 0;
 }
 
+function statusArgs(args: readonly string[]): string[] {
+  const normalized: string[] = [];
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === undefined) break;
+    if (arg === '--') return [...normalized, ...args.slice(index)];
+    if (arg !== '--account') {
+      normalized.push(arg);
+      continue;
+    }
+    const next = args[index + 1];
+    if (next === undefined || /^(?:--|--account(?:=.*)?|--print|--rich|--help|-h)$/.test(next)) {
+      normalized.push('--account=');
+      continue;
+    }
+    // Inline form lets the validator ignore invalid values that begin with a dash.
+    normalized.push(`--account=${next}`);
+    index++;
+  }
+  return normalized;
+}
+
 /** Saves status-line limits, keeping failures silent so the host program can keep rendering. */
 export async function hookCommand(args: readonly string[], io: CliIO): Promise<number> {
   if (args[0] === 'install') return installCommand(args.slice(1), io);
-  const { values, positionals } = parseOptions(args, { print: { type: 'boolean' }, rich: { type: 'boolean' } }, true);
+  const { values, positionals } = parseOptions(
+    statusArgs(args),
+    { print: { type: 'boolean' }, rich: { type: 'boolean' }, account: { type: 'string' } },
+    true,
+  );
   if (values.help) {
     io.stdout.write(
-      'Usage: tabane hook <claude-statusline|agy-statusline> [--print|--rich]\n' +
+      'Usage: tabane hook claude-statusline [--account <id>] [--print|--rich]\n' +
+        '       tabane hook agy-statusline [--print|--rich]\n' +
         'Read status or usage JSON from stdin. --print shows window percentages and --rich adds session metrics.\n' +
         INSTALL_USAGE +
         '\n',
@@ -61,8 +89,10 @@ export async function hookCommand(args: readonly string[], io: CliIO): Promise<n
   try {
     const input = await readStdin(io);
     const provider = target === 'agy-statusline' ? 'agy' : 'claude';
-    const save = provider === 'agy' ? saveAgyStatus : saveClaudeStatus;
-    const saved = await save(input, io.context).catch(() => false);
+    const account = idSchema.safeParse(values.account).data;
+    const saved = await (
+      provider === 'agy' ? saveAgyStatus(input, io.context) : saveClaudeStatus(input, io.context, { account })
+    ).catch(() => false);
     if (values.rich) {
       const { richStatusline } = await import('../../app/statusline.ts');
       const text = await richStatusline(input, provider, io.context);

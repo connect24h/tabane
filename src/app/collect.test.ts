@@ -1,12 +1,18 @@
+import * as fs from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../config/load.ts';
-import type { LedgerMonth } from '../core/ledger/schema.ts';
+import { ledgerMonthSchema, type LedgerMonth } from '../core/ledger/schema.ts';
 import { writeMonths } from '../storage/month-files.ts';
 import { collect } from './collect.ts';
 import type { AppContext } from './context.ts';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof fs>();
+  return { ...actual, createReadStream: vi.fn(actual.createReadStream) };
+});
 
 const now = new Date('2026-12-03T12:00:00Z');
 const existing: LedgerMonth = {
@@ -23,11 +29,16 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'tabane-heartbeat-'));
 });
 afterEach(async () => {
+  vi.mocked(fs.createReadStream).mockReset();
   await rm(root, { recursive: true, force: true });
 });
 
 function runCollect(overrides: Record<string, unknown> = {}) {
-  const environment = { platform: process.platform, homeDir: root, variables: {} };
+  const environment = {
+    platform: process.platform,
+    homeDir: root,
+    variables: { TABANE_STATE_DIR: join(root, 'state') },
+  };
   const config = parseConfig(
     {
       env: existing.env,
@@ -176,5 +187,122 @@ describe('collect heartbeat', () => {
 
     expect(result.changed).toEqual(['2026-11']);
     expect(result.months['2026-11']?.days['2026-11-01']?.claude?.['synthetic-model']?.input).toBe(1);
+  });
+});
+
+it.each(['EIO', 'ENOENT'])('preserves Claude usage and recounts Codex when a Claude log reports %s', async (code) => {
+  const timestamp = '2026-12-03T10:00:00Z';
+  await writeClaudeLog([timestamp, timestamp]);
+  const codex = join(root, '.codex', 'sessions');
+  await mkdir(codex, { recursive: true });
+  const writeRollout = (input_tokens: number) =>
+    writeFile(
+      join(codex, 'rollout-synthetic.jsonl'),
+      JSON.stringify({ timestamp, payload: { type: 'token_count', info: { total_token_usage: { input_tokens } } } }),
+    );
+  await writeRollout(4);
+  await runCollect();
+  const before = ledgerMonthSchema.parse(JSON.parse(await readCurrentMonth()));
+  const day = '2026-12-03';
+  expect(before.days[day]?.claude?.['synthetic-model']?.input).toBe(2);
+
+  const log = join(root, '.claude', 'projects', 'synthetic', 'session.jsonl');
+  const firstLineBytes = (await readFile(log)).indexOf(10) + 1;
+  const { createReadStream } = await vi.importActual<typeof fs>('node:fs');
+  const injectedError = Object.assign(new Error('synthetic log read error'), { code });
+  let reads = 0;
+  vi.mocked(fs.createReadStream).mockImplementation((path, options) => {
+    if (path !== log) return createReadStream(path, options);
+    if (code === 'ENOENT') return createReadStream(join(root, 'rotated.jsonl'), options);
+    return createReadStream(path, {
+      ...(typeof options === 'string' ? { encoding: options } : options),
+      highWaterMark: firstLineBytes,
+      fs: {
+        open: fs.open,
+        close: fs.close,
+        read: (
+          fd: number,
+          buffer: Buffer,
+          offset: number,
+          length: number,
+          position: number | undefined,
+          callback: (error: NodeJS.ErrnoException | null, bytesRead: number, buffer: Buffer) => void,
+        ) => {
+          if (reads++ === 0) fs.read(fd, buffer, offset, length, position ?? null, callback);
+          else callback(injectedError, 0, buffer);
+        },
+      },
+    });
+  });
+  await writeRollout(8);
+
+  const result = await runCollect();
+
+  const after = ledgerMonthSchema.parse(JSON.parse(await readCurrentMonth()));
+  expect(after.days[day]?.claude).toEqual(before.days[day]?.claude);
+  expect(after.days[day]?.codex?.codex?.input).toBe(8);
+  expect(result.failures).toEqual(code === 'EIO' ? [{ id: 'claude', error: injectedError.message }] : []);
+});
+
+it('collects named Claude and Codex profiles from configured and default paths into version 1', async () => {
+  const dedicated = join(root, 'claude-profile.json');
+  const codex = join(root, 'codex-profile');
+  const defaultCodex = join(root, '.codex', 'sessions');
+  const state = join(root, 'state');
+  const snapshot = (observedAt: string, used_percentage: number) => ({
+    observedAt,
+    rate_limits: { seven_day: { used_percentage, resets_at: '2026-12-08T00:00:00Z' } },
+  });
+  const rollout = (timestamp: string, used_percent: number) =>
+    JSON.stringify({
+      timestamp,
+      payload: {
+        type: 'token_count',
+        info: { total_token_usage: { input_tokens: 4 } },
+        rate_limits: { secondary: { used_percent, window_minutes: 10080 } },
+      },
+    });
+  await Promise.all([state, codex, defaultCodex].map((dir) => mkdir(dir, { recursive: true })));
+  await Promise.all([
+    writeFile(dedicated, JSON.stringify(snapshot('2026-12-02T11:00:00Z', 21))),
+    writeFile(
+      join(state, 'claude-status.json'),
+      JSON.stringify({
+        accounts: {
+          'acct:beta': { ...snapshot('2026-12-03T11:00:00Z', 35), account: 'beta' },
+          'acct:other': { ...snapshot('2026-12-03T11:00:00Z', 99), account: 'other' },
+        },
+      }),
+    ),
+    writeFile(join(codex, 'rollout-one.jsonl'), rollout('2026-12-03T11:00:00Z', 55)),
+    writeFile(join(defaultCodex, 'rollout-two.jsonl'), rollout('2026-12-03T11:30:00Z', 70)),
+    writeClaudeLog(['2026-12-03T11:00:00Z']),
+  ]);
+  await runCollect({
+    sources: {
+      claude: { accounts: [{ name: 'alpha', snapshot: dedicated }, { name: 'beta' }] },
+      codex: { accounts: [{ name: 'alpha', dir: codex }, { name: 'beta' }] },
+      agy: false,
+      grok: false,
+    },
+  });
+  expect(JSON.parse(await readCurrentMonth())).toMatchObject({
+    version: 1,
+    days: {
+      '2026-12-03': {
+        claude: { 'synthetic-model': { input: 1, events: 1 } },
+        codex: { codex: { input: 8, events: 2 } },
+      },
+    },
+    limits: {
+      '2026-12-02': { claude: [{ account: 'alpha', usedPercent: 21, observedAt: '2026-12-02T11:00:00.000Z' }] },
+      '2026-12-03': {
+        claude: [{ account: 'beta', usedPercent: 35, observedAt: '2026-12-03T11:00:00.000Z' }],
+        codex: [
+          { account: 'alpha', usedPercent: 55, observedAt: '2026-12-03T11:00:00.000Z' },
+          { account: 'beta', usedPercent: 70, observedAt: '2026-12-03T11:30:00.000Z' },
+        ],
+      },
+    },
   });
 });

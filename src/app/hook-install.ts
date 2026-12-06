@@ -38,10 +38,19 @@ async function planChange(client: HookClient, bin: string, ctx: AppContext): Pro
   const path = join(homeDir, SETTINGS_PATHS[client]);
   const before = await readSettings(path, platform);
   if (client === 'codex') {
+    const after = updateCodexStatusLine(before ?? '');
+    if (after === null) {
+      throw new TabaneError(
+        'CONFIG_INVALID',
+        'Cannot safely edit Codex tui settings defined by a top-level key in ' +
+          path +
+          '. Configure tui.status_line manually.',
+      );
+    }
     return {
       path,
       before,
-      after: updateCodexStatusLine(before ?? ''),
+      after,
       details: '[tui]\n' + codexStatusLineDefinition(),
     };
   }

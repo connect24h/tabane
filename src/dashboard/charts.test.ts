@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest';
-import { historyChart } from './charts.ts';
+import { barChart, calendarChart, historyChart } from './charts.ts';
 import { renderNode } from './nodes.ts';
 import { renderDashboard } from './render.ts';
 import { sourceLabel } from './i18n.ts';
 import { syntheticDashboardInput } from './test-fixtures.ts';
+import { buildDashboardView } from './view.ts';
 
 it('formats weekly history reset timestamps in the selected zone and shows cycle labels', () => {
   const input = syntheticDashboardInput('ja');
@@ -25,11 +26,46 @@ it('keeps weekly chart bars and their legend in the same fixed source order', ()
   const chart = historyChart(windows, input.lang, input.timeZone);
   const titles = chart.children.filter((node) => node.tag === 'g').map((node) => node.children[0]!.text!);
   expect(
-    expected.map((source) => titles.findIndex((title) => title.startsWith(`${sourceLabel(source, 'en')} `))),
+    expected.map((source) =>
+      titles.findIndex((title) => title.split('\n')[0]?.split(' · ')[0] === sourceLabel(source, 'en')),
+    ),
   ).toEqual([0, 12, 24, 36, 48, 60, 72]);
   const html = renderDashboard({ ...input, windows });
   const legend = html.slice(html.indexOf('Weekly-window history'), html.indexOf('id="cycles"'));
   const indices = expected.map((source) => legend.indexOf(`<span>${sourceLabel(source, 'en')}`));
   expect(indices.every((index) => index >= 0)).toBe(true);
   expect(indices).toEqual([...indices].sort((a, b) => a - b));
+});
+
+it('shares distinguishable account colors and labels across weekly bars and the legend', () => {
+  const input = syntheticDashboardInput('ja');
+  const accounts = input.windows.filter(({ source, window }) => source === 'claude' && window === '7d');
+  const chart = historyChart(accounts, input.lang, input.timeZone);
+  const bars = chart.children.filter(({ tag }) => tag === 'g');
+  expect(new Set(bars.map((bar) => bar.children[1]?.attrs.fill)).size).toBe(2);
+  const labels = bars.map((bar) => bar.children[0]?.text);
+  expect(labels.some((text) => /^Claude · アカウント\d\/2/.test(text ?? ''))).toBe(true);
+  expect(labels.some((text) => text?.startsWith('Claude · secondary'))).toBe(true);
+  const legend = renderDashboard(input).split('id="cycles"')[0]?.split('id="cycles-title"')[1];
+  expect(legend).toContain('Claude · secondary');
+  for (const bar of bars) expect(legend).toContain(`background:${String(bar.children[1]?.attrs.fill)}`);
+});
+
+it('exposes focusable items and native titles in token, history and calendar charts', () => {
+  const input = syntheticDashboardInput();
+  const view = buildDashboardView(input);
+  const charts = [
+    barChart(view.ranges[30].charts.env, { lang: 'en', group: 'env', color: () => '#000000', title: 'Daily tokens' }),
+    historyChart(input.windows, input.lang, input.timeZone),
+    calendarChart(view.calendar, input.lang),
+  ];
+  for (const chart of charts) {
+    const items = chart.children.filter(({ attrs }) => Object.hasOwn(attrs, 'data-tip'));
+    expect(items.length).toBeGreaterThan(0);
+    for (const item of items) {
+      expect(item.attrs.tabindex).toBe(0);
+      expect(item.children[0]?.tag).toBe('title');
+      expect(item.children[0]?.text).toBeTruthy();
+    }
+  }
 });

@@ -69,3 +69,14 @@ export function storableModelName(name: string): string {
 
 /** Identity used for operations that read every machine rather than publish one machine's data. */
 export const DASHBOARD_IDENTITY = 'tabane-dashboard';
+
+/** Accepts only dashboard-relative navigation and valid HTTPS destinations. */
+export function isSafeDashboardHref(href: string): boolean {
+  if (href.startsWith('//') || /[\s\p{Cc}\\]/u.test(href)) return false;
+  return (
+    href.startsWith('/') ||
+    href.startsWith('./') ||
+    href.startsWith('../') ||
+    (href.startsWith('https://') && URL.canParse(href))
+  );
+}

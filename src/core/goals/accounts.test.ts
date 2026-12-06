@@ -142,11 +142,11 @@ describe('accountWindows', () => {
   it('keeps the maximum per weekly cycle, tolerates jitter and limits history to 12 cycles', () => {
     const observations = Array.from({ length: 14 }, (_, i) => ({
       resetsAt: new Date(now.getTime() - (12 - i) * 7 * 86400000).toISOString(),
-      observedAt: new Date(now.getTime() - (13 - i) * 7 * 86400000).toISOString(),
-      usedPercent: i + 10,
+      observedAt: new Date(now.getTime() - (13 - i) * 7 * 86400000 - 3600000).toISOString(),
+      usedPercent: Math.min(20, i + 10),
     }));
     const current = {
-      usedPercent: 20,
+      usedPercent: 80,
       observedAt: '2026-12-04T11:59:00Z',
       resetsAt: observations.at(-1)?.resetsAt ?? reset,
     };
@@ -159,7 +159,7 @@ describe('accountWindows', () => {
             ...current,
             resetsAt: new Date(Date.parse(current.resetsAt) + 1000).toISOString(),
             observedAt: '2026-12-04T11:58:00Z',
-            usedPercent: 80,
+            usedPercent: 20,
           },
         ]),
       ],
@@ -169,6 +169,142 @@ describe('accountWindows', () => {
     expect(result[0]?.history).toHaveLength(12);
     expect(result[0]?.history.at(-1)).toMatchObject({ usedPercent: 80, inProgress: true });
   });
+  it('replaces the live Antigravity weekly cycle after an early reset and keeps both cycles in history', () => {
+    const oldReset = '2026-12-08T00:00:00Z';
+    const newReset = '2026-12-12T00:00:00Z';
+    const laptop = month(
+      'laptop',
+      [
+        { usedPercent: 58.2, resetsAt: oldReset, observedAt: '2026-12-04T10:00:00Z' },
+        { usedPercent: 5.7, resetsAt: newReset },
+      ],
+      'agy',
+    );
+    const current = {
+      source: 'agy',
+      window: '7d',
+      envs: ['laptop'],
+      usedPercent: 5.7,
+      resetsAt: newReset,
+      history: [
+        { usedPercent: 58.2, resetsAt: oldReset },
+        { usedPercent: 5.7, resetsAt: newReset },
+      ],
+    };
+    expect(accountWindows([laptop], now, 90)).toMatchObject([{ ...current, accounts: 1 }]);
+
+    const desktop = month(
+      'desktop',
+      [{ usedPercent: 70, resetsAt: oldReset, observedAt: '2026-12-04T10:30:00Z' }],
+      'agy',
+    );
+    expect(accountWindows([laptop, desktop], now, 90)).toMatchObject([
+      { ...current, accounts: 2 },
+      { envs: ['desktop'], usedPercent: 70, accounts: 2, history: [{ usedPercent: 70, resetsAt: oldReset }] },
+    ]);
+  });
+
+  it.each(['claude', 'codex'])('keeps same-env %s accounts with distinct resets or a usage drop', (source) => {
+    const result = accountWindows(
+      [
+        month(
+          'one',
+          [
+            { usedPercent: 64, observedAt: '2026-12-04T09:55:00Z' },
+            { usedPercent: 10, observedAt: '2026-12-04T11:45:00Z' },
+            { usedPercent: 12, observedAt: '2026-12-04T11:50:00Z' },
+            { usedPercent: 20, observedAt: '2026-12-04T11:55:00Z', resetsAt: '2026-12-07T00:06:00Z' },
+          ],
+          source,
+        ),
+      ],
+      now,
+      90,
+    );
+    expect(result.map(({ usedPercent, accounts, envs }) => [usedPercent, accounts, envs])).toEqual([
+      [20, 3, ['one']],
+      [12, 3, ['one']],
+      [64, 3, ['one']],
+    ]);
+    expect(result.map(({ history }) => history.map(({ usedPercent }) => usedPercent))).toEqual([[20], [12], [64]]);
+  });
+
+  it.each(['10:55', '11:00'])('attributes active tracks to their own envs with overlapping resets (%s)', (time) => {
+    const result = accountWindows(
+      [
+        month('env-a', [{ usedPercent: 6, observedAt: '2026-12-03T11:00:00Z' }, { usedPercent: 10 }]),
+        month('env-b', [{ usedPercent: 64, observedAt: `2026-12-04T${time}:00Z` }]),
+      ],
+      now,
+      90,
+    );
+    expect(result).toMatchObject([
+      { usedPercent: 10, envs: ['env-a'], history: [{ usedPercent: 10 }] },
+      { usedPercent: 64, envs: ['env-b'], history: [{ usedPercent: 64 }] },
+    ]);
+  });
+
+  it('compares drops against the maximum of earlier observations within the reset cycle', () => {
+    const result = accountWindows(
+      [
+        month('one', [
+          { usedPercent: 64, observedAt: '2026-12-04T10:00:00Z' },
+          { usedPercent: 59, observedAt: '2026-12-04T11:00:00Z' },
+          { usedPercent: 58, observedAt: '2026-12-04T11:30:00Z' },
+        ]),
+      ],
+      now,
+      90,
+    );
+    expect(result.map(({ usedPercent, history }) => [usedPercent, history[0]?.usedPercent])).toEqual([
+      [58, 58],
+      [59, 64],
+    ]);
+  });
+
+  it('does not add a second history bar when reset jitter straddles the current instant', () => {
+    const result = accountWindows(
+      [
+        month('env-a', [
+          { usedPercent: 9, observedAt: '2026-12-04T10:30:00Z', resetsAt: '2026-12-04T12:00:00Z' },
+          { usedPercent: 10, resetsAt: '2026-12-04T12:03:00Z' },
+        ]),
+      ],
+      now,
+      90,
+    );
+    expect(result).toMatchObject([{ history: [{ usedPercent: 10, inProgress: true }] }]);
+  });
+
+  it('matches labels across envs and filters weekly history by label', () => {
+    const result = accountWindows(
+      [
+        month('one', [
+          { account: 'alpha', usedPercent: 24 },
+          { account: 'beta', usedPercent: 92 },
+          { usedPercent: 40 },
+        ]),
+        month('two', [
+          { account: 'alpha', usedPercent: 55, observedAt: '2026-12-04T11:10:00Z' },
+          { account: 'alpha', usedPercent: 75, resetsAt: '2026-11-30T00:00:00Z', observedAt: '2026-11-29T23:00:00Z' },
+        ]),
+      ],
+      now,
+      90,
+    );
+    expect(result).toHaveLength(3);
+    expect(result.find(({ accountLabel }) => accountLabel === 'alpha')).toMatchObject({
+      envs: ['two', 'one'],
+      usedPercent: 55,
+      history: [
+        { usedPercent: 75, inProgress: false },
+        { usedPercent: 55, inProgress: true },
+      ],
+    });
+    expect(result.find(({ accountLabel }) => accountLabel === 'beta')?.history).toMatchObject([{ usedPercent: 92 }]);
+    expect(result.find(({ accountLabel }) => accountLabel === undefined)?.history).toMatchObject([{ usedPercent: 40 }]);
+  });
+
   it('ignores future observations and returns no accounts for empty ledgers', () => {
     expect(accountWindows([], now, 90)).toEqual([]);
     expect(accountWindows([month('one', [{ observedAt: '2026-12-05T00:00:00Z' }])], now, 90)).toEqual([]);

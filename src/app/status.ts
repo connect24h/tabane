@@ -4,6 +4,7 @@
 
 import type { Config } from '../config/schema.ts';
 import { accountWindows, type AccountWindow } from '../core/goals/accounts.ts';
+import { observationDate } from '../core/limit-cycles.ts';
 import { LEDGER_VERSION, type LedgerMonth } from '../core/ledger/schema.ts';
 import { dayIn, monthOf } from '../core/time.ts';
 import type { AppContext } from './context.ts';
@@ -37,32 +38,28 @@ export async function localStatus(config: Config, ctx: AppContext): Promise<Loca
       continue;
     }
     const snapshot = outcome.reading.limits;
-    if (snapshot === undefined || snapshot.observedAt === null) continue;
-    const { observedAt } = snapshot;
-    const instant = new Date(observedAt);
-    if (!Number.isFinite(instant.getTime())) {
-      failures.push(`${outcome.id}: invalid limit snapshot observedAt`);
-      continue;
-    }
-    const day = dayIn(instant, config.timeZone);
-    for (const [index, window] of snapshot.windows.entries()) {
-      if (window.usedPercent === null) continue;
-      // A single local snapshot can contain several accounts for the same normalized window.
-      // Give each simultaneous window a separate slot through the ledger's latest-per-env step.
+    if (snapshot === undefined) continue;
+    let invalidTimestamp = false;
+    for (const { observedAt: perWindow, ...window } of snapshot.windows) {
+      const observedAt = perWindow ?? snapshot.observedAt;
+      if (observedAt === null || window.usedPercent === null) continue;
+      const instant = observationDate(observedAt);
+      if (instant === null) {
+        invalidTimestamp = true;
+        continue;
+      }
+      const day = dayIn(instant, config.timeZone);
       months.push({
         version: LEDGER_VERSION,
-        env: `local-${String(index).padStart(2, '0')}`,
+        env: config.env,
         month: monthOf(day),
         updatedAt: observedAt,
         days: {},
         limits: { [day]: { [outcome.id]: [{ ...window, observedAt }] } },
       });
     }
+    if (invalidTimestamp) failures.push(`${outcome.id}: invalid limit snapshot observedAt`);
   }
-  const windows = accountWindows(months, now, config.goals.warnPercent).map((window) => ({
-    ...window,
-    envs: [config.env],
-    observingEnv: config.env,
-  }));
+  const windows = accountWindows(months, now, config.goals.warnPercent);
   return { windows, failures, warning: windows.some((w) => w.level === 'warning') };
 }

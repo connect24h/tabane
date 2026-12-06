@@ -1,11 +1,21 @@
 import type { LedgerMonth } from '../ledger/schema.ts';
+import {
+  clusterLimitCycles,
+  newestReading,
+  RESET_TOLERANCE_MS,
+  resetDistance,
+  USAGE_DROP_TOLERANCE,
+  usageDistance,
+} from '../limit-cycles.ts';
+import type { Id } from '../usage.ts';
 import { evaluateWindow, normalizeWindowName, windowMinutes } from './windows.ts';
 import type { SourceObservation, WindowStatus } from './windows.ts';
 
+export { RESET_TOLERANCE_MS } from '../limit-cycles.ts';
+
 /** Account observations older than six hours are no longer considered fresh. */
 export const ACCOUNT_STALE_MS = 6 * 60 * 60 * 1000;
-/** Reset timestamps reported by one account may differ slightly between machines. */
-export const RESET_TOLERANCE_MS = 5 * 60 * 1000;
+const WEEK_MINUTES = 7 * 24 * 60;
 
 /** The largest observed usage in a reset cycle, including whether that cycle is still running. */
 export interface WeeklyCycle {
@@ -14,22 +24,36 @@ export interface WeeklyCycle {
   readonly inProgress: boolean;
 }
 
-/** A numbered, inferred account; no account identifiers are recorded or exposed. */
+/** A rate-limit window for a named or inferred account. */
 export interface AccountWindow extends Omit<WindowStatus, 'usedPercent'> {
   readonly usedPercent: number | null;
   readonly account: number;
   readonly accounts: number;
+  readonly accountLabel?: Id;
   readonly envs: readonly string[];
   readonly observingEnv: string;
   readonly stale: boolean;
   readonly history: readonly WeeklyCycle[];
 }
 
+type Group = readonly SourceObservation[];
+
 function newestFirst(a: SourceObservation, b: SourceObservation): number {
-  return Date.parse(b.observedAt) - Date.parse(a.observedAt) || a.env.localeCompare(b.env);
+  return newestReading(a, b) || a.env.localeCompare(b.env);
 }
 
-function observationsOf(months: readonly LedgerMonth[], now: Date): readonly SourceObservation[] {
+function byKey<T>(values: readonly T[], keyOf: (value: T) => string): Map<string, T[]> {
+  const by = new Map<string, T[]>();
+  for (const value of values) {
+    const key = keyOf(value);
+    const group = by.get(key) ?? [];
+    group.push(value);
+    by.set(key, group);
+  }
+  return by;
+}
+
+function observationsOf(months: readonly LedgerMonth[], now: Date): Group {
   return months.flatMap((month) =>
     Object.values(month.limits).flatMap((sources) =>
       Object.entries(sources).flatMap(([source, observations]) =>
@@ -46,63 +70,36 @@ function observationsOf(months: readonly LedgerMonth[], now: Date): readonly Sou
   );
 }
 
-function latestPerEnv(observations: readonly SourceObservation[]): readonly SourceObservation[] {
-  const latest = new Map<string, SourceObservation>();
-  for (const observation of observations.toSorted(newestFirst)) {
-    const key = JSON.stringify([observation.env, observation.source, observation.name]);
-    if (!latest.has(key)) latest.set(key, observation);
-  }
-  return [...latest.values()];
+function latestPerEnv(observations: Group): Group {
+  return [...byKey(observations.toSorted(newestFirst), (obs) => obs.env).values()].flatMap((group) =>
+    group.slice(0, 1),
+  );
 }
 
-function cluster(observations: readonly SourceObservation[]): SourceObservation[][] {
-  const groups: SourceObservation[][] = [];
-  const sorted = observations.toSorted(
-    (a, b) => Date.parse(a.resetsAt ?? '9999-12-31') - Date.parse(b.resetsAt ?? '9999-12-31') || newestFirst(a, b),
-  );
-  for (const observation of sorted) {
-    const previous = groups.at(-1);
-    const anchor = previous?.[0]?.resetsAt;
-    if (
-      observation.resetsAt !== null &&
-      anchor != null &&
-      Math.abs(Date.parse(observation.resetsAt) - Date.parse(anchor)) <= RESET_TOLERANCE_MS
-    ) {
-      previous?.push(observation);
-    } else groups.push([observation]);
-  }
-  return groups.map((group) => group.sort(newestFirst));
+function timedValues(observations: Group): Group {
+  return observations.filter((obs) => obs.usedPercent !== null && obs.resetsAt !== null);
 }
 
-function weeklyHistory(
-  observations: readonly SourceObservation[],
-  group: readonly SourceObservation[],
-  now: Date,
-): readonly WeeklyCycle[] {
-  const winner = group[0];
-  if (!winner || windowMinutes(winner.name) !== 7 * 24 * 60) return [];
-  const envs = new Set(group.map((observation) => observation.env));
-  const records = observations.filter(
-    (observation) =>
-      observation.source === winner.source &&
-      observation.name === winner.name &&
-      envs.has(observation.env) &&
-      observation.usedPercent !== null &&
-      observation.resetsAt !== null,
-  );
-  return cluster(records)
-    .map((cycle) => ({
-      resetsAt: cycle[0]?.resetsAt ?? '',
-      usedPercent: Math.max(...cycle.map((observation) => observation.usedPercent ?? 0)),
-      inProgress: Date.parse(cycle[0]?.resetsAt ?? '') > now.getTime(),
-    }))
-    .toSorted((a, b) => Date.parse(a.resetsAt) - Date.parse(b.resetsAt))
+function weeklyHistory(cycles: readonly Group[], now: Date): readonly WeeklyCycle[] {
+  return cycles
+    .flatMap((cycle) => {
+      const reset = (cycle.find((obs) => isLive(obs, now)) ?? cycle[0])?.resetsAt;
+      if (reset == null) return [];
+      return [
+        {
+          resetsAt: reset,
+          usedPercent: cycle.reduce((max, obs) => Math.max(max, obs.usedPercent ?? 0), 0),
+          inProgress: Date.parse(reset) > now.getTime(),
+        },
+      ];
+    })
+    .sort((a, b) => Date.parse(a.resetsAt) - Date.parse(b.resetsAt))
     .slice(-12);
 }
 
 function evaluateGroup(
-  group: readonly SourceObservation[],
-  observations: readonly SourceObservation[],
+  group: Group,
+  cycles: readonly Group[],
   now: Date,
   warnPercent: number,
 ): Omit<AccountWindow, 'account' | 'accounts'> {
@@ -113,49 +110,161 @@ function evaluateGroup(
   const unknown = winner.usedPercent === null;
   return {
     ...status,
+    ...(winner.account === undefined ? {} : { accountLabel: winner.account }),
     usedPercent: unknown ? null : status.usedPercent,
     projectedPercent: unknown ? null : status.projectedPercent,
     unusedPercent: unknown ? null : status.unusedPercent,
     level: status.level === 'reset' ? 'reset' : stale ? 'stale' : status.level,
     stale,
-    envs: [...new Set(group.map((observation) => observation.env))],
+    envs: group.map((obs) => obs.env),
     observingEnv: winner.env,
-    history: weeklyHistory(observations, group, now),
+    history: weeklyHistory(cycles, now),
   };
 }
 
-/** Infers accounts from each machine's newest reset timestamps and evaluates shared usage. */
+function isLive(obs: SourceObservation, now: Date): boolean {
+  return obs.resetsAt === null || Date.parse(obs.resetsAt) > now.getTime();
+}
+
+interface AccountGroup {
+  readonly latest: Group;
+  readonly history: readonly Group[];
+}
+
+function inferredHistory(
+  current: AccountGroup,
+  live: readonly AccountGroup[],
+  cycles: readonly Group[],
+  now: Date,
+): readonly Group[] {
+  const envs = new Set(current.latest.map((obs) => obs.env));
+  const competingEnvs = new Set(
+    live.filter((group) => group !== current).flatMap(({ latest }) => latest.map((obs) => obs.env)),
+  );
+  const active = current.latest.filter((obs) => isLive(obs, now));
+  const candidates = cycles.flatMap((cycle) => {
+    if (current.history.includes(cycle)) return [];
+    // Once this environment shows multiple accounts, a previous cycle alone cannot identify one.
+    const scoped = cycle.filter((obs) => envs.has(obs.env) && !competingEnvs.has(obs.env));
+    // Reset jitter can put readings from the active cycle on either side of the current time.
+    if (active.some((reading) => scoped.some((obs) => resetDistance(reading, obs) <= RESET_TOLERANCE_MS))) return [];
+    return scoped.length > 0 ? [scoped] : [];
+  });
+  return [
+    ...current.history.map((cycle) => cycle.filter((obs) => envs.has(obs.env))),
+    ...candidates.filter(
+      (cycle) =>
+        !candidates.some(
+          (other) => other !== cycle && cycle.some((a) => other.some((b) => resetDistance(a, b) <= RESET_TOLERANCE_MS)),
+        ),
+    ),
+  ];
+}
+
+function liveTimedGroups(observations: Group, weekly: boolean): AccountGroup[] {
+  const tracks = [...byKey(observations, (obs) => obs.env).values()].flatMap((records) =>
+    clusterLimitCycles(records, { splitDrops: true }),
+  );
+  const byWinner = new Map(
+    tracks.flatMap((track) => {
+      const winner = track.toSorted(newestFirst)[0];
+      return winner === undefined ? [] : [[winner, track] as const];
+    }),
+  );
+  return clusterLimitCycles([...byWinner.keys()], {
+    splitDrops: true,
+    // A second track on the same env already indicates a distinct account. Simultaneous
+    // readings cannot establish a rise or drop, so their usage needs to agree within tolerance.
+    compatible: (a, b) => a.env !== b.env && (newestReading(a, b) !== 0 || usageDistance(a, b) <= USAGE_DROP_TOLERANCE),
+  }).map((winners) => ({
+    latest: winners.sort(newestFirst),
+    history: weekly ? [winners.flatMap((winner) => byWinner.get(winner) ?? [])] : [],
+  }));
+}
+
+function inferredGroups(observations: Group, now: Date): AccountGroup[] {
+  const first = observations[0];
+  if (first === undefined) return [];
+  const weekly = windowMinutes(first.name) === WEEK_MINUTES;
+  // Plugins can report multiple accounts for one window, as Claude and Codex can.
+  const singleAccount = first.source === 'agy' || first.source === 'openrouter';
+  const liveValues = observations.filter((obs) => obs.usedPercent !== null && isLive(obs, now));
+  const candidates = singleAccount ? latestPerEnv(liveValues) : liveValues;
+  const live = liveTimedGroups(timedValues(candidates), weekly && !singleAccount);
+  for (const obs of latestPerEnv(candidates.filter((obs) => obs.resetsAt === null))) {
+    live.push({ latest: [obs], history: [] });
+  }
+  if (live.length > 0 && !weekly) return live;
+
+  const timed = timedValues(observations);
+  if (live.length > 0 && singleAccount) {
+    return live.map((group) => {
+      const envs = new Set(group.latest.map((obs) => obs.env));
+      // An early reset can supersede a cycle whose reported reset is still in the future.
+      const history = clusterLimitCycles(
+        timed.filter((obs) => envs.has(obs.env)),
+        { splitDrops: false },
+      );
+      return { ...group, history };
+    });
+  }
+  const cycles = weekly
+    ? clusterLimitCycles(
+        timed.filter((obs) => !isLive(obs, now)),
+        { splitDrops: true },
+      )
+    : [];
+  if (live.length > 0) return live.map((group) => ({ ...group, history: inferredHistory(group, live, cycles, now) }));
+
+  const newest = observations.toSorted(newestFirst);
+  const expired = newest.find((obs) => obs.usedPercent !== null);
+  const fallback = {
+    latest: expired === undefined ? latestPerEnv(newest) : [expired],
+    history: weekly ? cycles.filter((cycle) => expired !== undefined && cycle.includes(expired)) : [],
+  };
+  return [{ ...fallback, history: weekly ? inferredHistory(fallback, [], cycles, now) : [] }];
+}
+
+/** Evaluates named accounts and infers unlabelled accounts from their reset cycles. */
 export function accountWindows(
   months: readonly LedgerMonth[],
   now: Date,
   warnPercent: number,
 ): readonly AccountWindow[] {
-  const observations = observationsOf(months, now);
-  const byWindow = new Map<string, SourceObservation[]>();
-  for (const observation of latestPerEnv(observations)) {
-    const key = JSON.stringify([observation.source, observation.name]);
-    byWindow.set(key, [...(byWindow.get(key) ?? []), observation]);
-  }
+  const byWindow = byKey(observationsOf(months, now), (obs) => JSON.stringify([obs.source, obs.name]));
   return [...byWindow.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
-    .flatMap(([, latest]) => {
-      const valued = latest.filter((observation) => observation.usedPercent !== null);
-      const live = valued.filter(
-        (observation) => observation.resetsAt === null || Date.parse(observation.resetsAt) > now.getTime(),
+    .flatMap(([, observations]) => {
+      const named = byKey(
+        observations.filter((obs) => obs.account !== undefined),
+        (obs) => obs.account ?? '',
       );
-      const groups =
-        live.length > 0
-          ? cluster(live)
-          : [valued.length > 0 ? valued.toSorted(newestFirst).slice(0, 1) : latest.toSorted(newestFirst)];
-      const ordered = groups.sort(
-        (a, b) =>
-          Date.parse(b[0]?.observedAt ?? '') - Date.parse(a[0]?.observedAt ?? '') ||
-          (a[0]?.env ?? '').localeCompare(b[0]?.env ?? ''),
+      const inferred = inferredGroups(
+        observations.filter((obs) => obs.account === undefined),
+        now,
       );
-      return ordered.map((group, index) => ({
-        ...evaluateGroup(group, observations, now, warnPercent),
-        account: index + 1,
-        accounts: ordered.length,
+      const groups = [...named.values()].map((records): AccountGroup => ({
+        latest: latestPerEnv(records),
+        history:
+          windowMinutes(records[0]?.name ?? '') === WEEK_MINUTES
+            ? clusterLimitCycles(timedValues(records), { splitDrops: false })
+            : [],
       }));
+      const ordered = [...groups, ...inferred]
+        .map(({ latest, history }) => evaluateGroup(latest, history, now, warnPercent))
+        .sort(
+          (a, b) =>
+            Date.parse(b.observedAt) - Date.parse(a.observedAt) ||
+            a.observingEnv.localeCompare(b.observingEnv) ||
+            (a.accountLabel ?? '').localeCompare(b.accountLabel ?? '') ||
+            (a.resetsAt ?? '').localeCompare(b.resetsAt ?? '') ||
+            (a.usedPercent ?? 0) - (b.usedPercent ?? 0),
+        );
+      return ordered.map((window, index) => ({ ...window, account: index + 1, accounts: ordered.length }));
     });
+}
+
+export function formatAccount(window: AccountWindow): string {
+  if (window.accountLabel !== undefined) return ` [${window.accountLabel}]`;
+  return window.accounts > 1 ? ` account ${window.account}/${window.accounts}` : '';
 }

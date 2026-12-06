@@ -1,4 +1,13 @@
 import { TabaneError } from '../errors.ts';
+import { normalizeWindowName } from '../goals/windows.ts';
+import {
+  newestReading,
+  observationDate,
+  RESET_TOLERANCE_MS,
+  resetDistance,
+  usageDistance,
+  usageDropped,
+} from '../limit-cycles.ts';
 import { describeIssues } from '../issues.ts';
 import { addDays, dayIn, monthOf, type Day } from '../time.ts';
 import type { Id, LimitSnapshot } from '../usage.ts';
@@ -59,20 +68,61 @@ function mergeDay(existing: SourceDays | undefined, counted: SourceDays, inWindo
   return { ...current, ...Object.fromEntries(fresh) };
 }
 
-function observationsOf(snapshot: LimitSnapshot): { day: Date; list: readonly LimitObservation[] } | null {
-  if (!snapshot.observedAt) return null;
-  const observedAt = new Date(snapshot.observedAt);
-  if (!Number.isFinite(observedAt.getTime())) return null;
-  const list = snapshot.windows
-    .filter((w) => w.usedPercent !== null)
+function observationsByDay(snapshot: LimitSnapshot, timeZone: string): Map<Day, LimitObservation[]> {
+  const days = new Map<Day, LimitObservation[]>();
+  for (const { observedAt, ...window } of snapshot.windows) {
+    const date = observationDate(observedAt ?? snapshot.observedAt);
+    if (date === null || window.usedPercent === null) continue;
+    const day = dayIn(date, timeZone);
+    const observations = days.get(day) ?? [];
+    observations.push({ ...window, observedAt: date.toISOString() });
+    days.set(day, observations);
+  }
+  return days;
+}
+
+function compareSlots(a: LimitObservation, b: LimitObservation): number {
+  return (
+    a.name.localeCompare(b.name) ||
+    (a.account ?? '').localeCompare(b.account ?? '') ||
+    (a.resetsAt ?? '').localeCompare(b.resetsAt ?? '') ||
+    a.observedAt.localeCompare(b.observedAt)
+  );
+}
+
+function mergeSlots(
+  previous: readonly LimitObservation[],
+  incoming: readonly LimitObservation[],
+): readonly LimitObservation[] {
+  const slots = [...previous];
+  for (const observation of incoming.toSorted((a, b) => newestReading(b, a) || compareSlots(a, b))) {
+    const name = normalizeWindowName(observation.name);
+    const match = slots
+      .map((slot, index) => ({ slot, index }))
+      .filter(({ slot }) => {
+        if (normalizeWindowName(slot.name) !== name || slot.account !== observation.account) return false;
+        if (observation.account !== undefined) return true;
+        if (observation.resetsAt === null) return slot.resetsAt === null;
+        return (
+          resetDistance(slot, observation) <= RESET_TOLERANCE_MS &&
+          !usageDropped(slot, observation) &&
+          !usageDropped(observation, slot)
+        );
+      })
+      .sort(
+        (a, b) =>
+          (observation.account === undefined && observation.resetsAt !== null
+            ? usageDistance(a.slot, observation) - usageDistance(b.slot, observation) ||
+              resetDistance(a.slot, observation) - resetDistance(b.slot, observation)
+            : 0) || newestReading(a.slot, b.slot),
+      )[0];
+    if (match === undefined) slots.push(observation);
+    else if (newestReading(match.slot, observation) > 0) slots[match.index] = observation;
+  }
+  return slots
+    .sort((a, b) => newestReading(a, b) || compareSlots(a, b))
     .slice(0, MAX_LIMIT_WINDOWS)
-    .map((w) => ({
-      name: w.name,
-      usedPercent: w.usedPercent,
-      resetsAt: w.resetsAt,
-      observedAt: observedAt.toISOString(),
-    }));
-  return list.length > 0 ? { day: observedAt, list } : null;
+    .sort(compareSlots);
 }
 
 /**
@@ -99,14 +149,12 @@ export function mergeLedger(input: MergeInput): MergeResult {
   }
 
   for (const [source, snapshot] of limits) {
-    const observed = observationsOf(snapshot);
-    if (!observed) continue;
-    const day = dayIn(observed.day, timeZone);
-    const month = monthFor(day);
-    const dayLimits = month.limits[day] ?? {};
-    const previous = Math.max(...(dayLimits[source] ?? []).map((o) => Date.parse(o.observedAt)));
-    if (previous >= observed.day.getTime()) continue;
-    months[month.month] = { ...month, limits: { ...month.limits, [day]: { ...dayLimits, [source]: observed.list } } };
+    for (const [day, observations] of observationsByDay(snapshot, timeZone)) {
+      const month = monthFor(day);
+      const dayLimits = month.limits[day] ?? {};
+      const merged = mergeSlots(dayLimits[source] ?? [], observations);
+      months[month.month] = { ...month, limits: { ...month.limits, [day]: { ...dayLimits, [source]: merged } } };
+    }
   }
 
   const changed: string[] = [];

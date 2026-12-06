@@ -8,7 +8,7 @@ import type { Id } from '../usage.ts';
 const LEGACY_NAMES: Readonly<Record<string, string>> = { 週: '7d', '5時間': '5h' };
 
 export function normalizeWindowName(name: string): string {
-  return LEGACY_NAMES[name] ?? name;
+  return Object.hasOwn(LEGACY_NAMES, name) ? (LEGACY_NAMES[name] ?? name) : name;
 }
 
 /** Length of a window in minutes, from names such as "5h" and "7d"; null when unknown. */

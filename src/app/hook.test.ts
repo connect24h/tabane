@@ -1,5 +1,18 @@
-import { expect, it } from 'vitest';
-import { agyStatusText, claudeStatusText } from './hook.ts';
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, onTestFinished } from 'vitest';
+import { RESET_TOLERANCE_MS } from '../core/limit-cycles.ts';
+import { claudeStatusFileSchema } from '../sources/claude/status.ts';
+import type { AppContext } from './context.ts';
+import {
+  agySnapshotPath,
+  agyStatusText,
+  claudeSnapshotPath,
+  claudeStatusText,
+  saveAgyStatus,
+  saveClaudeStatus,
+} from './hook.ts';
 
 it('prints the same normalized limits the Claude parser stores', () => {
   expect(
@@ -45,4 +58,192 @@ it('prints normalized Antigravity limits from statusline and usage payloads', ()
   ).toBe('7d 25%');
   expect(agyStatusText('{invalid')).toBe('');
   expect(agyStatusText('{}')).toBe('');
+});
+
+async function snapshotFixture(snapshotPath = claudeSnapshotPath) {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-snapshot-'));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  let now = new Date('2026-12-03T12:00:00Z');
+  const ctx: AppContext = {
+    environment: { platform: process.platform, homeDir: root, variables: { TABANE_STATE_DIR: root } },
+    localTimeZone: 'UTC',
+    now: () => now,
+    fetch: () => Promise.reject(new Error('Unexpected network request')),
+    run: () => Promise.reject(new Error('Unexpected command')),
+  };
+  const path = snapshotPath(ctx);
+  return {
+    ctx,
+    path,
+    advance: () => {
+      now = new Date(now.getTime() + 60_000);
+    },
+    read: () => readFile(path, 'utf8'),
+  };
+}
+
+function agyBucket(remaining_fraction: number, reset_time: string) {
+  return { remaining_fraction, reset_time: new Date(reset_time).toISOString() };
+}
+
+it('saves an early Antigravity reset and rejects the old weekly cycle without rewriting the file', async () => {
+  const fixture = await snapshotFixture(agySnapshotPath);
+  const oldQuota = { 'gemini-weekly': agyBucket(0.418, '2026-12-08T00:00:00Z') };
+  const newQuota = { 'gemini-weekly': agyBucket(0.943, '2026-12-12T00:00:00Z') };
+  expect(await saveAgyStatus(JSON.stringify({ quota: oldQuota }), fixture.ctx)).toBe(true);
+  fixture.advance();
+  expect(await saveAgyStatus(JSON.stringify({ quota: newQuota }), fixture.ctx)).toBe(true);
+  const saved = await fixture.read();
+  expect(JSON.parse(saved)).toEqual({ observedAt: fixture.ctx.now().toISOString(), quota: newQuota });
+
+  fixture.advance();
+  expect(await saveAgyStatus(JSON.stringify({ quota: oldQuota }), fixture.ctx)).toBe(false);
+  expect(await fixture.read()).toBe(saved);
+});
+
+it('keeps the active Antigravity 5h bucket when an expired 5h reading arrives with new weekly usage', async () => {
+  const fixture = await snapshotFixture(agySnapshotPath);
+  const active = agyBucket(0.9, '2026-12-03T12:03:00Z');
+  const weekly = agyBucket(0.943, '2026-12-12T00:00:00Z');
+  await saveAgyStatus(JSON.stringify({ quota: { 'gemini-5h': active, 'gemini-weekly': weekly } }), fixture.ctx);
+
+  fixture.advance();
+  const updatedWeekly = { ...weekly, remaining_fraction: 0.9 };
+  const expired = agyBucket(0.4, fixture.ctx.now().toISOString());
+  const quota = { 'gemini-5h': expired, 'gemini-weekly': updatedWeekly };
+  expect(await saveAgyStatus(JSON.stringify({ quota }), fixture.ctx)).toBe(true);
+  const saved = await fixture.read();
+  expect(JSON.parse(saved)).toEqual({
+    observedAt: fixture.ctx.now().toISOString(),
+    quota: { 'gemini-5h': active, 'gemini-weekly': updatedWeekly },
+  });
+
+  expect(await saveAgyStatus(JSON.stringify({ quota: { 'gemini-5h': expired } }), fixture.ctx)).toBe(false);
+  expect(await fixture.read()).toBe(saved);
+});
+
+it('updates Antigravity usage when the reset moves backward within the same cycle', async () => {
+  const fixture = await snapshotFixture(agySnapshotPath);
+  const previous = agyBucket(0.943, '2026-12-12T00:00:00Z');
+  await saveAgyStatus(JSON.stringify({ quota: { 'gemini-weekly': previous } }), fixture.ctx);
+
+  fixture.advance();
+  const reset = new Date(Date.parse(previous.reset_time) - RESET_TOLERANCE_MS).toISOString();
+  const quota = { 'gemini-weekly': agyBucket(0.9, reset) };
+  expect(await saveAgyStatus(JSON.stringify({ quota }), fixture.ctx)).toBe(true);
+  expect(JSON.parse(await fixture.read())).toEqual({ observedAt: fixture.ctx.now().toISOString(), quota });
+});
+
+function input(used: number, reset = '2026-12-07T00:02:00Z') {
+  return JSON.stringify({
+    email: 'private email field',
+    organization_id: 'private organization field',
+    session_id: 'private session field',
+    workspace: { current_dir: 'private path field' },
+    account: 'ignored-input',
+    rate_limits: {
+      seven_day: { used_percentage: used, resets_at: reset },
+      five_hour: { used_percentage: used + 1, resets_at: '2026-12-03T15:00:00Z' },
+    },
+  });
+}
+
+it('serializes concurrent named hooks with private file permissions and a legacy top-level snapshot', async () => {
+  const fixture = await snapshotFixture();
+  await Promise.all(['alpha', 'beta'].map((account) => saveClaudeStatus(input(60), fixture.ctx, { account })));
+  fixture.advance();
+  await saveClaudeStatus(input(23), fixture.ctx, { account: 'beta' });
+  const text = await fixture.read();
+  expect(JSON.parse(text)).toMatchObject({
+    observedAt: '2026-12-03T12:01:00.000Z',
+    account: 'beta',
+    rate_limits: { seven_day: { used_percentage: 23 } },
+    accounts: {
+      'acct:alpha': {
+        account: 'alpha',
+        observedAt: '2026-12-03T12:00:00.000Z',
+        rate_limits: { seven_day: { used_percentage: 60 } },
+      },
+      'acct:beta': {
+        account: 'beta',
+        observedAt: '2026-12-03T12:01:00.000Z',
+        rate_limits: { seven_day: { used_percentage: 23 } },
+      },
+    },
+  });
+  expect(text).not.toMatch(/private|session_id|organization_id|ignored-input/);
+  if (process.platform !== 'win32') expect((await stat(fixture.path)).mode & 0o777).toBe(0o600);
+  expect(await saveClaudeStatus('{}', fixture.ctx)).toBe(false);
+  expect(await fixture.read()).toBe(text);
+});
+
+it('splits usage drops within a reset bucket and picks the compatible slot on the next reading', async () => {
+  const fixture = await snapshotFixture();
+  const bucket = Math.floor(Date.parse('2026-12-07T00:02:00Z') / 600_000);
+  const base = `cycle:seven_day:${bucket}`;
+  for (const [used, reset] of [
+    [64, '2026-12-07T00:02:00Z'],
+    [59, '2026-12-07T00:03:00Z'],
+    [10, '2026-12-07T00:09:00Z'],
+    [18, '2026-12-07T00:01:00Z'],
+    [72, '2026-12-07T00:04:00Z'],
+    [8, '2026-12-07T00:04:00Z'],
+  ] as const) {
+    await saveClaudeStatus(input(used, reset), fixture.ctx);
+    fixture.advance();
+  }
+  expect(JSON.parse(await fixture.read())).toMatchObject({
+    accounts: {
+      [base]: { rate_limits: { seven_day: { used_percentage: 72 } } },
+      [`${base}#2`]: { rate_limits: { seven_day: { used_percentage: 18 } } },
+      [`${base}#3`]: { rate_limits: { seven_day: { used_percentage: 8 } } },
+    },
+  });
+});
+
+it('migrates legacy snapshots, prunes fully expired entries, and keeps the newest 20', async () => {
+  const fixture = await snapshotFixture();
+  const rate_limits = { five_hour: { used_percentage: 32, resets_at: '2026-12-03T15:00:00.000Z' } };
+  await writeFile(fixture.path, JSON.stringify({ observedAt: '2026-12-03T11:55:00Z', rate_limits }));
+  await saveClaudeStatus(input(20), fixture.ctx, { account: 'alpha' });
+  expect(JSON.parse(await fixture.read())).toMatchObject({
+    accounts: {
+      [`cycle:five_hour:${Math.floor(Date.parse(rate_limits.five_hour.resets_at) / 600_000)}`]: { rate_limits },
+      'acct:alpha': { account: 'alpha' },
+    },
+  });
+  const entries = Array.from({ length: 20 }, (_, i): readonly [string, object] => {
+    const account = `profile-${i}`;
+    return [
+      `acct:${account}`,
+      { account, rate_limits, observedAt: new Date(Date.parse('2026-12-03T11:00:00Z') + i * 60_000).toISOString() },
+    ];
+  });
+  entries.push([
+    'acct:expired',
+    {
+      account: 'expired',
+      observedAt: '2026-12-03T11:59:00Z',
+      rate_limits: { five_hour: { used_percentage: 40, resets_at: '2026-12-02T11:59:00Z' } },
+    },
+  ]);
+  await writeFile(fixture.path, JSON.stringify({ accounts: Object.fromEntries(entries) }));
+  await saveClaudeStatus(input(20), fixture.ctx, { account: 'alpha' });
+  const text = await fixture.read();
+  expect(JSON.parse(text)).toMatchObject({
+    accounts: { 'acct:alpha': { account: 'alpha' }, 'acct:profile-19': { account: 'profile-19' } },
+  });
+  expect(Object.keys(claudeStatusFileSchema.parse(JSON.parse(text)).accounts ?? {})).toHaveLength(20);
+  expect(text).not.toMatch(/acct:profile-0|acct:expired/);
+});
+
+it('recovers the snapshot lock after an interrupted hook and skips invalid snapshots', async () => {
+  const { ctx, path, read } = await snapshotFixture();
+  const lock = `${path}.lock`;
+  await mkdir(lock);
+  await utimes(lock, new Date(0), new Date(0));
+  await writeFile(path, '{invalid previous snapshot');
+  expect(await saveClaudeStatus(input(63), ctx, { account: 'alpha' })).toBe(true);
+  expect(JSON.parse(await read())).toMatchObject({ accounts: { 'acct:alpha': { account: 'alpha' } } });
+  await expect(stat(lock)).rejects.toMatchObject({ code: 'ENOENT' });
 });

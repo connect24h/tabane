@@ -1,3 +1,5 @@
+import type { AccountWindow } from '../core/goals/accounts.ts';
+
 /** Fixed series palette, separate from warning and critical status colours. */
 export const PALETTE = [
   '#0ea5e9',
@@ -27,6 +29,32 @@ export function compareSources(a: string, b: string): number {
   return rank(a) - rank(b) || a.localeCompare(b);
 }
 
+export function compareAccounts(a: AccountWindow, b: AccountWindow): number {
+  return (
+    compareSources(a.source, b.source) ||
+    (a.accountLabel ?? '').localeCompare(b.accountLabel ?? '') ||
+    a.account - b.account
+  );
+}
+
+function mix(base: string, target: number, amount: number): string {
+  const channels = [1, 3, 5].map((offset) => {
+    const channel = parseInt(base.slice(offset, offset + 2), 16);
+    return Math.round(channel + (target - channel) * amount)
+      .toString(16)
+      .padStart(2, '0');
+  });
+  return `#${channels.join('')}`;
+}
+
+/** Uses the CLI base colour for the first account, with lighter and darker shades after it. */
+export function accountColor(source: string, indexInSource: number, sources: readonly string[]): string {
+  const base = seriesColor(source, sources, true);
+  if (indexInSource === 0) return base;
+  const amount = 0.35 + 0.5 * (1 - 1 / Math.ceil(indexInSource / 2));
+  return mix(base, indexInSource % 2 === 1 ? 255 : 0, amount);
+}
+
 /** Derives stable model tints from their ledger source, independent of model rank or selected range. */
 export function modelColors(
   entries: readonly { readonly source: string; readonly model: string }[],
@@ -40,15 +68,7 @@ export function modelColors(
     for (const char of model) hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 16777619) >>> 0;
     const tint = (hash % 501) / 1000;
     const base = seriesColor(source, sources, true);
-    const color = [1, 3, 5]
-      .map((offset) => {
-        const channel = parseInt(base.slice(offset, offset + 2), 16);
-        return Math.round(channel + (255 - channel) * tint)
-          .toString(16)
-          .padStart(2, '0');
-      })
-      .join('');
-    colors.set(model, `#${color}`);
+    colors.set(model, mix(base, 255, tint));
   }
   return colors;
 }

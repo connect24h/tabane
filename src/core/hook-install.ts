@@ -61,18 +61,24 @@ function* statements(input: string): Generator<Statement> {
   if (start !== undefined) yield { start, end };
 }
 
-const TUI_HEADER = /^\[[ \t]*(?:tui|"tui"|'tui')[ \t]*\]$/;
+// Basic quoted keys can spell each letter of tui with a Unicode escape.
+const TUI_KEY = String.raw`(?:tui|'tui'|"(?:t|\\u0074|\\U00000074)(?:u|\\u0075|\\U00000075)(?:i|\\u0069|\\U00000069)")`;
+const TUI_HEADER = new RegExp(String.raw`^\[[ \t]*${TUI_KEY}[ \t]*\]$`, 'u');
+const TUI_ASSIGNMENT = new RegExp(String.raw`^${TUI_KEY}[ \t]*[.=]`, 'u');
 const STATUS_LINE_KEY = /^(?:status_line|"status_line"|'status_line')[ \t]*=[ \t]*/;
 
-/** Edit just the [tui] assignment so unrelated TOML, ordering, and comments are preserved. */
-export function updateCodexStatusLine(input: string): string {
+/** Edit the [tui] assignment in place, or return null for a top-level tui key. */
+export function updateCodexStatusLine(input: string): string | null {
   const newline = input.includes('\r\n') ? '\r\n' : '\n';
   const definition = codexStatusLineDefinition(newline);
   let header: Statement | undefined;
+  let atRoot = true;
   for (const statement of statements(input)) {
     const text = input.slice(statement.start, statement.end);
     if (header === undefined) {
       if (TUI_HEADER.test(text)) header = statement;
+      if (text.startsWith('[')) atRoot = false;
+      if (atRoot && TUI_ASSIGNMENT.test(text)) return null;
       continue;
     }
     if (text.startsWith('[')) break;

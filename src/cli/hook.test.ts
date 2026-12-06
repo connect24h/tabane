@@ -77,6 +77,49 @@ async function rich(target: 'claude' | 'agy', input: unknown) {
   return result.stdout;
 }
 
+it('accepts a Claude account flag, falls back to the environment, and ignores invalid labels', async () => {
+  const stdin = JSON.stringify(claudeStatus);
+  expect(
+    await invoke(['claude-statusline', '--account', 'alpha', '--print'], stdin, { TABANE_ACCOUNT: 'beta' }),
+  ).toEqual({ code: 0, stdout: '5h 80% · 7d 60%\n', stderr: '' });
+  expect(await invoke(['claude-statusline', '--account', 'invalid@label'], stdin, { TABANE_ACCOUNT: 'beta' })).toEqual({
+    code: 0,
+    stdout: '',
+    stderr: '',
+  });
+  expect(await invoke(['claude-statusline', '--account=INVALID'], stdin, { TABANE_ACCOUNT: 'also invalid' })).toEqual({
+    code: 0,
+    stdout: '',
+    stderr: '',
+  });
+  expect(await invoke(['claude-statusline', '--account', '-invalid', '--print'], stdin)).toEqual({
+    code: 0,
+    stdout: '5h 80% · 7d 60%\n',
+    stderr: '',
+  });
+  expect(await invoke(['claude-statusline', '--account', '--print'], stdin)).toEqual({
+    code: 0,
+    stdout: '5h 80% · 7d 60%\n',
+    stderr: '',
+  });
+  expect(await invoke(['claude-statusline', '--account', 'claude-statusline'], stdin)).toEqual({
+    code: 0,
+    stdout: '',
+    stderr: '',
+  });
+  await invoke(['claude-statusline'], stdin);
+  const text = await readFile(join(stateHome, 'tabane', 'claude-status.json'), 'utf-8');
+  expect(JSON.parse(text)).toMatchObject({
+    accounts: {
+      'acct:alpha': { account: 'alpha' },
+      'acct:beta': { account: 'beta' },
+      'acct:claude-statusline': { account: 'claude-statusline' },
+    },
+  });
+  expect(JSON.parse(text)).not.toHaveProperty('account');
+  expect(text).not.toMatch(/invalid@label|also invalid|INVALID/);
+});
+
 describe('rich status lines', () => {
   it('renders Claude metrics and only saves limits in the source snapshot', async () => {
     expect(await rich('claude', claudeStatus)).toBe(
@@ -84,7 +127,7 @@ describe('rich status lines', () => {
         'T:0m | Burn:--/min | Cost:$1.25 | +12/-3lines\n',
     );
     const source = join(stateHome, 'tabane', 'claude-status.json');
-    expect(JSON.parse(await readFile(source, 'utf-8'))).toEqual({
+    expect(JSON.parse(await readFile(source, 'utf-8'))).toMatchObject({
       observedAt: '2026-12-03T12:00:00.000Z',
       rate_limits: {
         five_hour: { used_percentage: 80, resets_at: '2026-12-03T15:00:00.000Z' },
@@ -265,6 +308,30 @@ describe('hook install', () => {
     expect(await readFile(path, 'utf-8')).toBe(
       ('# heading\n[other]\nstatus_line = ["keep"]\n\n[tui]\n' + codexDefinition + '\n').replaceAll('\n', '\r\n'),
     );
+  });
+
+  it.each([
+    ['dotted key', 'tui.notifications = true'],
+    ['quoted dotted key', String.raw`"t\u0075i" . notifications = true`],
+    ['inline table', '\'tui\' = { animations = false, status_line = ["old"] }'],
+  ])('preserves a Codex config with a top-level tui %s and reports manual setup', async (_format, setting) => {
+    const original = '# retain\n' + setting + ' # keep\n[other]\nstatus_line = ["unrelated"]\n';
+    const path = await put('.codex/config.toml', original);
+
+    for (const args of [[], ['--dry-run']]) {
+      const result = await invoke(['install', 'codex', ...args]);
+      expect(result).toMatchObject({ code: 1, stdout: '' });
+      expect(result.stderr).toContain(path);
+      expect(result.stderr).toContain('Configure tui.status_line manually');
+      expect(await readFile(path, 'utf-8')).toBe(original);
+    }
+  });
+
+  it('adds a root tui table when another table has its own tui settings', async () => {
+    const original = '[other]\ntui.notifications = true\n';
+    const path = await put('.codex/config.toml', original);
+    expect(await invoke(['install', 'codex'])).toMatchObject({ code: 0, stderr: '' });
+    expect(await readFile(path, 'utf-8')).toBe(original + '\n[tui]\n' + codexDefinition + '\n');
   });
 
   it('shows the dry-run changes without modifying or creating any files', async () => {

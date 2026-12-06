@@ -75,6 +75,8 @@ export async function loadDashboardInput(
     generatedAt: now.toISOString(),
     timeZone: config.timeZone,
     lang: config.dashboard.lang,
+    defaultTheme: config.dashboard.defaultTheme,
+    links: config.dashboard.links,
     cautionPercent,
     warnPercent,
     months,

@@ -22,6 +22,18 @@ export function renderNode(node: ViewNode): string {
     .join('');
   return `<${node.tag}${attrs}>${node.text === undefined ? node.children.map(renderNode).join('') : escapeHtml(node.text)}</${node.tag}>`;
 }
+
+type Attributes = ViewNode['attrs'];
+type Content = string | readonly NodeTuple[];
+type NodeTuple = [string] | [string, Attributes | Content] | [string, Attributes, Content];
+
+/** Omits empty slots and repeated object keys from the client tree. */
+export function nodeTuple({ tag, attrs, text, children }: ViewNode): NodeTuple {
+  const content = text ?? (children.length > 0 ? children.map(nodeTuple) : undefined);
+  if (Object.keys(attrs).length > 0) return content === undefined ? [tag, attrs] : [tag, attrs, content];
+  return content === undefined ? [tag] : [tag, content];
+}
+
 /** Embeds JSON safely inside a non-executable script data block. */
 export function serializeData(value: unknown): string {
   return JSON.stringify(value).replace(
