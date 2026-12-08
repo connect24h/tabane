@@ -135,7 +135,6 @@ describe('loadPlugin', () => {
 describe('parsePluginReading', () => {
   it.each([
     ['a non-object', 42],
-    ['a bad time', { events: [{ at: 'yesterday', model: 'm' }] }],
     ['negative tokens', { events: [{ at: 0, model: 'm', tokens: { input: -1 } }] }],
     ['a prototype model name', { events: [{ at: 0, model: '__proto__' }] }],
     ['too many limit windows', { events: [], limits: { windows: Array.from({ length: 11 }, () => ({ name: 'w' })) } }],
@@ -150,12 +149,23 @@ describe('parsePluginReading', () => {
       { events: [], limits: { windows: [], observedAt: '2026-12-03T00:00:00' } },
     ],
   ])('rejects %s', (_name, raw) => {
-    expect(() => parsePluginReading(raw, 'p', SINCE)).toThrow(TabaneError);
+    expect(() => parsePluginReading(raw, 'p', ctx)).toThrow(TabaneError);
+  });
+
+  it('drops only the event with an unparseable timestamp', () => {
+    const events = [
+      { at: 'yesterday', model: 'm' },
+      { at: ctx.now.toISOString(), model: 'm' },
+    ];
+    expect(parsePluginReading({ events }, 'p', ctx)).toMatchObject({
+      events: [{ at: ctx.now }],
+      droppedEvents: 1,
+    });
   });
 
   it('accepts epoch milliseconds and fills defaults', () => {
     const at = Date.parse('2026-12-02T00:00:00Z');
-    expect(parsePluginReading({ events: [{ at, model: 'm' }] }, 'p', SINCE)).toEqual({
+    expect(parsePluginReading({ events: [{ at, model: 'm' }] }, 'p', ctx)).toEqual({
       events: [
         { at: new Date(at), model: 'm', tokens: { input: 0, cachedInput: 0, cacheWrite: 0, output: 0 }, costUsd: null },
       ],
@@ -168,6 +178,6 @@ describe('parsePluginReading', () => {
       observedAt: '2026-12-03T00:00:00Z',
       notes: [],
     };
-    expect(parsePluginReading({ events: [], limits }, 'p', SINCE).limits).toEqual(limits);
+    expect(parsePluginReading({ events: [], limits }, 'p', ctx).limits).toEqual(limits);
   });
 });

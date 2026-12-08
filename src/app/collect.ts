@@ -48,6 +48,7 @@ export interface CollectResult {
   readonly written: readonly string[];
   readonly published: boolean;
   readonly failures: readonly SourceFailure[];
+  readonly droppedEvents: Readonly<Record<Id, number>>;
   readonly problems: readonly string[];
 }
 
@@ -102,6 +103,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const limits = new Map<Id, LimitSnapshot>();
   const aliases = config.accountAliases[config.env];
   const failures: SourceFailure[] = [];
+  const droppedEvents: Record<Id, number> = {};
   const problems = [...built.problems];
   for (const outcome of outcomes) {
     if (!outcome.ok) {
@@ -109,6 +111,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
       continue;
     }
     events.set(outcome.id, outcome.reading.events);
+    if (outcome.reading.droppedEvents !== undefined) droppedEvents[outcome.id] = outcome.reading.droppedEvents;
     if (outcome.reading.limits === undefined) continue;
     const snapshot = labelLimitSnapshot(outcome.reading.limits, aliases?.[outcome.id]);
     if (snapshot.windows.some((window) => window.account === undefined && window.usedPercent !== null)) {
@@ -142,7 +145,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
     { env: config.env, now, timeZone: config.timeZone },
     allowIdleHeartbeat,
   );
-  const result = { changed, months, failures, problems };
+  const result = { changed, months, failures, problems, droppedEvents };
   if (!write) return { ...result, written: [], published: false };
 
   const written =

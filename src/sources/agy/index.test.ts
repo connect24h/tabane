@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -63,7 +63,9 @@ it('reads synthetic SQLite protobuf usage using the earliest history timestamp',
 
 it('falls back to database mtime when history is missing', async () => {
   const root = await setup();
-  database(join(root, 'conversations/fallback.db'));
+  const path = join(root, 'conversations/fallback.db');
+  database(path);
+  await utimes(path, ctx.now, ctx.now);
   const result = await createAgySource({ baseDir: root }).read(ctx);
   expect(result.events).toHaveLength(1);
   expect(result.events[0]?.at.getTime()).toBeGreaterThanOrEqual(since.getTime());
@@ -132,7 +134,9 @@ it('labels single-account snapshots and combines multiple named Antigravity prof
   const rootA = await setup();
   const rootB = await setup();
   database(join(rootA, 'conversations/a.db'));
+  await utimes(join(rootA, 'conversations/a.db'), ctx.now, ctx.now);
   database(join(rootB, 'conversations/b.db'));
+  await utimes(join(rootB, 'conversations/b.db'), ctx.now, ctx.now);
   const legacyPath = join(rootA, 'legacy.json');
   await writeFile(
     legacyPath,

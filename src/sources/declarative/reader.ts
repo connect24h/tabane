@@ -5,7 +5,7 @@ import { createReadStream } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import type { UsageEvent } from '../../core/usage.ts';
-import type { Source, SourceContext, SourceReading } from '../source.ts';
+import { withDroppedEvents, type Source, type SourceContext, type SourceReading } from '../source.ts';
 import type { DeclarativeSourceDefinition } from './definition.ts';
 import { compilePathPattern, DEFAULT_FIND_LIMITS, findMatchingFiles, type FindLimits } from './path-pattern.ts';
 import { csvRecords, pick, recordToEvent, type RecordSkip, type SourceRecord } from './records.ts';
@@ -39,11 +39,12 @@ export interface DeclarativeScanStats {
 
 async function scan(
   definition: DeclarativeSourceDefinition,
-  since: Date,
+  time: { readonly since: Date; readonly now?: Date },
   deps: DeclarativeReaderDeps,
   signal: AbortSignal,
   onEvent: (event: UsageEvent) => void,
 ): Promise<DeclarativeScanStats> {
+  const { since, now } = time;
   const pattern = compilePathPattern(definition.path, deps.homeDir);
   const files = await findMatchingFiles(pattern, signal, deps.limits ?? DEFAULT_FIND_LIMITS);
   const skipped: Record<RecordSkip, number> = { 'no-time': 0, 'before-since': 0, 'no-usage': 0 };
@@ -55,7 +56,7 @@ async function scan(
 
   const add = (record: SourceRecord): void => {
     records++;
-    const result = recordToEvent(definition, record, since);
+    const result = recordToEvent(definition, record, since, now);
     if (typeof result === 'string') skipped[result]++;
     else {
       events++;
@@ -117,8 +118,8 @@ export function createDeclarativeSource(definition: DeclarativeSourceDefinition,
     id: definition.id,
     async read(ctx: SourceContext): Promise<SourceReading> {
       const events: UsageEvent[] = [];
-      await scan(definition, ctx.since, deps, ctx.signal, (event) => events.push(event));
-      return { events };
+      const stats = await scan(definition, ctx, deps, ctx.signal, (event) => events.push(event));
+      return withDroppedEvents({ events }, stats.skipped['no-time']);
     },
   };
 }
@@ -143,7 +144,7 @@ export async function testDeclarativeSource(
 ): Promise<DeclarativeTestResult> {
   const sampleSize = options.sampleSize ?? 5;
   const sample: UsageEvent[] = [];
-  const stats = await scan(definition, since, options, options.signal ?? new AbortController().signal, (event) => {
+  const stats = await scan(definition, { since }, options, options.signal ?? new AbortController().signal, (event) => {
     if (sample.length < sampleSize) sample.push(event);
   });
   return { stats, sample };

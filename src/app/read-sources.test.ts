@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ZERO_TOKENS } from '../core/usage.ts';
 import type { Source } from '../sources/source.ts';
 import { readSources } from './read-sources.ts';
 
@@ -21,6 +22,21 @@ describe('readSources', () => {
       { id: 'ok', ok: true, reading: { events: [] } },
       { id: 'failed', ok: false, error: 'synthetic failure' },
       { id: 'stuck', ok: false, error: 'timed out' },
+    ]);
+  });
+
+  it('counts out-of-range events and accepts both timestamp boundaries', async () => {
+    const start = new Date('2000-01-01T00:00:00Z');
+    const end = new Date('2026-12-05T00:00:00Z');
+    const events = [new Date(start.getTime() - 1), start, end, new Date(end.getTime() + 1), new Date(NaN)].map(
+      (at) => ({ at, model: 'synthetic-model', tokens: ZERO_TOKENS, costUsd: null }),
+    );
+    const outcomes = await readSources(
+      [{ id: 'fixture', read: () => Promise.resolve({ events, droppedEvents: 1 }) }],
+      dates,
+    );
+    expect(outcomes).toMatchObject([
+      { id: 'fixture', ok: true, reading: { events: [{ at: start }, { at: end }], droppedEvents: 4 } },
     ]);
   });
 

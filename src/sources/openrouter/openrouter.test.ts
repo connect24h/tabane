@@ -3,7 +3,7 @@ import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { activityToEvents } from './activity.ts';
+import { readActivity } from './activity.ts';
 import { activityRowSchema, getJson, keyResponseSchema, OPENROUTER_API } from './api.ts';
 import { readCredential, redact } from './credential.ts';
 import { creditEvents, keyLimit, readCreditsState, recordCredits, writeCreditsState } from './credits.ts';
@@ -44,15 +44,15 @@ const row = (patch: Record<string, unknown>) =>
     ...patch,
   });
 
-describe('activityToEvents', () => {
+describe('readActivity', () => {
   it('sums endpoint rows by date and model and places days at 12:00 UTC', () => {
-    const events = activityToEvents(
+    const { events } = readActivity(
       [
         row({}),
         row({ prompt_tokens: 100, cached_tokens: 0, usage: 0.25 }),
         row({ date: '2026-12-01', model: 'vendor/model-b' }),
       ],
-      new Date('2026-11-01T00:00:00Z'),
+      { since: new Date('2026-11-01T00:00:00Z'), now: new Date('2026-12-03T00:00:00Z') },
     );
     expect(events).toEqual([
       {
@@ -73,12 +73,21 @@ describe('activityToEvents', () => {
   });
 
   it('never makes input negative and drops days before since', () => {
-    const events = activityToEvents(
-      [row({ prompt_tokens: 10, cached_tokens: 50 }), row({ date: '2026-11-01' })],
-      new Date('2026-12-01T00:00:00Z'),
-    );
+    const { events } = readActivity([row({ prompt_tokens: 10, cached_tokens: 50 }), row({ date: '2026-11-01' })], {
+      since: new Date('2026-12-01T00:00:00Z'),
+      now: new Date('2026-12-03T00:00:00Z'),
+    });
     expect(events).toHaveLength(1);
     expect(events[0]?.tokens.input).toBe(0);
+  });
+
+  it('drops malformed dates without rejecting usable activity rows', () => {
+    const reading = readActivity([row({ date: '2026-11-31' }), row({ date: 'broken' }), row({})], {
+      since: new Date('2026-11-01T00:00:00Z'),
+      now: new Date('2026-12-03T00:00:00Z'),
+    });
+    expect(reading.droppedEvents).toBe(2);
+    expect(reading.events).toHaveLength(1);
   });
 
   it('tolerates null counts and extra fields', () => {

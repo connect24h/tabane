@@ -6,10 +6,10 @@ import { z } from 'zod';
 import { modelNameSchema, tokenCount } from '../../core/usage.ts';
 import type { UsageEvent } from '../../core/usage.ts';
 import { findFiles, readJsonFile } from '../files.ts';
-import type { Source } from '../source.ts';
+import { isValidEventTimestamp, parseEventTimestamp, withDroppedEvents, type Source } from '../source.ts';
 
 const turnSchema = z.object({
-  endedAt: z.string().optional(),
+  endedAt: z.unknown().optional(),
   modelUsage: z
     .record(
       modelNameSchema,
@@ -43,6 +43,7 @@ export function createGrokSource(options: GrokSourceOptions): Source {
     id: 'grok',
     async read(ctx) {
       const events: UsageEvent[] = [];
+      let droppedEvents = 0;
       const files = await findFiles(sessionsDir, (name) => name === 'usage.json', ctx.since, {
         maxDepth: 2,
         signal: ctx.signal,
@@ -53,9 +54,14 @@ export function createGrokSource(options: GrokSourceOptions): Source {
           const parsed = turnSchema.safeParse(rawTurn);
           if (!parsed.success) continue;
           const turn = parsed.data;
-          const at = new Date(turn.endedAt ?? '');
-          if (!Number.isFinite(at.getTime()) || at < ctx.since) continue;
-          for (const [model, usage] of Object.entries(turn.modelUsage ?? {})) {
+          const at = parseEventTimestamp(turn.endedAt);
+          const models = Object.entries(turn.modelUsage ?? {});
+          if (!isValidEventTimestamp(at, ctx.now)) {
+            droppedEvents += models.length;
+            continue;
+          }
+          if (at < ctx.since) continue;
+          for (const [model, usage] of models) {
             const cachedInput = usage.cachedReadTokens ?? 0;
             // inputTokens already includes cachedReadTokens in Grok's usage format.
             const tokens = {
@@ -68,14 +74,17 @@ export function createGrokSource(options: GrokSourceOptions): Source {
           }
         }
       }
-      return {
-        events,
-        limits: {
-          windows: [],
-          observedAt: null,
-          notes: ['Plan usage is only shown by /usage in the Grok interactive UI'],
+      return withDroppedEvents(
+        {
+          events,
+          limits: {
+            windows: [],
+            observedAt: null,
+            notes: ['Plan usage is only shown by /usage in the Grok interactive UI'],
+          },
         },
-      };
+        droppedEvents,
+      );
     },
   };
 }
