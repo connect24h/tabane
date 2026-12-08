@@ -133,7 +133,7 @@ it('sends the quota alert to herdr in argument order and deduplicates it on disk
   await watch.check([reading], NOW, [stopped]);
   expect(watch.run).toHaveBeenCalledExactlyOnceWith(
     'herdr',
-    ['notification', 'show', '--body=tabane: claude 5h window 93% (critical)', '--sound=request', 'tabane'],
+    ['notification', 'show', 'tabane', '--body=tabane: claude 5h window 93% (critical)', '--sound=request'],
     {},
   );
   expect((await watch.check([reading], NOW, [stopped])).sent).toEqual([]);
@@ -145,7 +145,7 @@ it('passes a dash-prefixed herdr body as one option value', async () => {
   await expect(notifyHerdr('-synthetic alert', 'herdr', run)).resolves.toEqual([]);
   expect(run).toHaveBeenCalledExactlyOnceWith(
     'herdr',
-    ['notification', 'show', '--body=-synthetic alert', '--sound=request', 'tabane'],
+    ['notification', 'show', 'tabane', '--body=-synthetic alert', '--sound=request'],
     {},
   );
 });

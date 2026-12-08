@@ -321,7 +321,8 @@ async function notifyAgmsg(
 /** Shows a herdr notification with the body bound to a single option. */
 export async function notifyHerdr(message: string, bin: string, run: AppContext['run']): Promise<readonly string[]> {
   try {
-    await run(bin, ['notification', 'show', `--body=${message}`, '--sound=request', 'tabane'], {});
+    // herdr 0.9 takes the first argument after `show` as TITLE even when it starts with `--`, so the title goes first.
+    await run(bin, ['notification', 'show', 'tabane', `--body=${message}`, '--sound=request'], {});
     return [];
   } catch {
     return ['herdr: command failed'];
