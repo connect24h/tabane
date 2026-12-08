@@ -47,11 +47,7 @@ If you use `tabane serve` instead of `tabane build`, `tabane serve` pulls storag
 
 You need the dashboard machine's public key (`age1...`). It was printed when you ran `tabane init` on the dashboard machine, and it is also stored in the header comment of `dashboard.key` and in `encryption.recipients` in the dashboard machine's `config.json`.
 
-1. Install tabane on the new machine (Node.js 22.5 or later):
-
-   ```sh
-   npm install -g tabane
-   ```
+1. Install tabane on the new machine with Node.js 22.5 or later. Follow the [Git installation steps](../README.md#install), or install a verified package archive built from the same revision.
 
 2. Prepare the shared storage on the new machine:
    - **git**: clone the private ledger repository locally and configure a deploy key (or SSH key) for this machine.
@@ -87,6 +83,19 @@ You need the dashboard machine's public key (`age1...`). It was printed when you
 
 7. Enable the hourly `tabane collect` timer or scheduled task using one of the templates in `examples/`.
 
+## Register account labels at setup
+
+Verify the account signed into each CLI and choose a pseudonym for it. Use the same pseudonym for the same account on every collector. A terminal `tabane init` prompts for Claude, Codex and Gemini (`agy`). Press Enter for an unused source. For scripts and additional sources, repeat `--account <source=label>`.
+
+```sh
+tabane init --env workstation --storage folder --path ~/ledger \
+  --account claude=personal --account codex=personal --account agy=work-gemini
+tabane status --json
+tabane collect
+```
+
+`status` shows names on the available local quotas. The first collection records those names in the encrypted ledger for the dashboard. Collection warns about quotas whose names still need to be set.
+
 ## Multiple Claude or Codex accounts
 
 Set `sources.claude.account` or `sources.codex.account` to a pseudonym if that collector reads one account for the CLI. For multiple accounts on one collector, use an `accounts` array in place of `account`. Give each profile a unique `name` and point `dir` at its Claude projects or Codex sessions directory so token logs stay distinct.
@@ -111,6 +120,12 @@ Set `sources.claude.account` or `sources.codex.account` to a pseudonym if that c
 ```
 
 Set each Claude profile's status-line command to `tabane hook claude-statusline --account primary` or the matching profile name. You can alternatively set `TABANE_ACCOUNT` in that profile's environment. The flag takes precedence. A profile can also set `snapshot` to read a dedicated Claude status-line snapshot. Reuse the same pseudonym on collectors that read the same account for a given CLI.
+
+To register profiles at setup, save the contents of `sources` as a JSON object and pass it to `tabane init --source-config sources.json`. Run `tabane status --json` on the collector to check the individual profile names.
+
+### Gemini profiles
+
+For multiple Gemini accounts, define `agy.accounts` in the same sources file. Each profile has a `name` and can set `dir` or `snapshot` to its dedicated Antigravity directory or quota snapshot. When using `agy.accounts`, put these paths on the profiles. The parent `agy.dir` and `agy.snapshot` cannot be combined with `agy.accounts`. If profiles share the status-line snapshot, run `tabane hook agy-statusline --account <name>` in each profile so its readings carry their own names. A shared log or snapshot without account names cannot identify the profiles.
 
 ## Serving the dashboard behind authentication
 
@@ -297,14 +312,51 @@ Set `"desktop": true` under `notify` in `config.json`:
 - **Linux**: uses `notify-send` (requires a desktop notification daemon and a session bus such as `DBUS_SESSION_BUS_ADDRESS`).
 - **Windows**: desktop notifications are not supported; use a webhook or Slack bot instead.
 
+### agmsg notifications
+
+Set `"notify": { "agmsg": { "team": "team-a", "from": "tabane", "to": "worker-1" } }` in `config.json`.
+Each name must start with an ASCII letter or digit and may contain up to 63 more ASCII letters,
+digits, periods, underscores or hyphens. The channel is off when the setting is omitted.
+
+tabane calls the agmsg send script with Bash to deliver quota alerts. The script defaults to
+`~/.agents/skills/agmsg/scripts/send.sh`. Set `notify.agmsg.sendScript` to an absolute path or a path
+starting with `~/` to use a different installation. Collection-stop alerts stay on the existing channels.
+
+### herdr notifications
+
+Set `"notify": { "herdr": true }` in `config.json` to show quota alerts in herdr with the request
+sound. By default, tabane finds `herdr` on the command search path. Set `notify.herdr` to an object
+with an absolute `bin` path to choose a different binary. Collection-stop alerts stay on the existing
+channels. Omit this setting to leave the channel off.
+
+## herdr workspace usage (experimental)
+
+On a collector with ledger encryption enabled, add this to the `sources` object in `config.json`.
+
+```json
+{ "herdr": { "enabled": true } }
+```
+
+tabane uses `herdr` on the command search path. An optional `bin` field selects an absolute executable
+path. `collect` and the Claude and Antigravity status-line hooks sample `herdr api snapshot` with a
+one-second timeout. A failed sample leaves the previous local cache available. The mode-600
+`herdr-workspaces.json` state file holds up to 5,000 mappings usable for 90 days after their last
+observation. tabane keeps this file outside ledger sync.
+
+Claude and Codex logs with a known native session ID contribute to the workspace card. All logs still
+contribute to the regular totals. During a recount, the latest known workspace label applies to the
+session. Labels are stripped of control characters and UUIDs and limited to 50 characters. Identical
+labels are grouped together in the dashboard. Workspace totals are written to encrypted month
+files and omitted from `tabane preview` and plaintext month files.
+
 ## Upgrading and rollback
 
 ### Upgrading
 
-1. Install the newer release on each machine:
+1. Build the intended Git revision following the [installation steps](../README.md#install) and install its archive on each machine:
 
    ```sh
-   npm install -g tabane@latest
+   npm install -g ./tabane.tgz
    ```
 
 2. Verify the configuration and local sources:
@@ -325,10 +377,10 @@ Ledger files use a versioned JSON schema (`version: 1`). Existing history is pre
 
 ### Rollback
 
-1. Reinstall the previous known-good version:
+1. Reinstall the archive from the previous known-good Git revision:
 
    ```sh
-   npm install -g tabane@<previous-version>
+   npm install -g ./tabane-previous.tgz
    ```
 
 2. Check `tabane doctor`. Because `config.json` uses strict schema validation, remove any configuration keys that were introduced in the newer release and are unknown to the older version.

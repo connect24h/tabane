@@ -2,7 +2,13 @@
 
 **複数の機械で使う AI CLI のトークン使用量を、手持ちの保存先を通して、暗号化した1冊の台帳に束ねる。**
 
+tabane は公開ベータ版（0.7）である。台帳の形式は 1.0 までに変わる可能性がある。変更点は [CHANGELOG.md](CHANGELOG.md) にある。
+
 [English](README.md)
+
+![2台分のダッシュボード：Claude と Codex の残量、作業場所、日別のトークン（架空のデータ）](docs/images/dashboard.ja.png)
+
+<sub>画面は、使い捨ての2台に置いた架空のログから作った。</sub>
 
 tabane（束ね）は、各機械の AI コーディング CLI からトークン使用量と上限の使用率を集める。
 集めた値は、小さな暗号化ファイルとして、git リポジトリ、同期フォルダ（Google ドライブ、OneDrive、Dropbox、Syncthing、NAS）、rclone の接続先のいずれかに置く。
@@ -18,12 +24,20 @@ tabane（束ね）は、各機械の AI コーディング CLI からトーク�
 - **契約した枠を使い切れる。**
   上限の枠ごとに、ペースと、今のペースで使い残しが出るかを示し、90% で警告する。
 - **残すデータを最小にする。**
-  日付、モデル名、トークン数、費用、上限の使用率だけを残す。
-  プロンプト、ファイルのパス、プロジェクト名、ホスト名、アカウント ID は残さない。
+  日付、モデル名、トークン数、費用、上限の使用率を残す。herdr の集計を有効にすると、作業場所の名前を暗号化台帳に追加する。
+  プロンプト、ログのパス、ホスト名、アカウント ID は残さない。
   `tabane preview` で台帳に反映する予定の変更を JSON で確認できる。
 
 読み取れる対象は、Claude Code、Codex CLI、Antigravity CLI（agy）、Grok Build CLI、OpenRouter である。
 これ以外のツールも、[宣言型の定義](#読み取り対象を足す)かローカルのプラグインで足せる。
+
+| CLI                    | トークン数                                      | 費用                                 | 使用枠の割合                                                  |
+| ---------------------- | ----------------------------------------------- | ------------------------------------ | ------------------------------------------------------------- |
+| Claude Code            | 入力、出力、キャッシュの読み取りと書き込み      | 価格表にあるモデルは API 価格で推定  | ステータスラインの5時間枠と週枠                               |
+| Codex CLI              | 入力、出力、キャッシュの読み取りと書き込み      | 取得不可                             | セッションログに記録された枠（5時間枠や週枠など）             |
+| Antigravity CLI（agy） | 入力、出力、キャッシュ読み取りの推定値          | 取得不可                             | 保存済みデータの5時間枠と週枠。ログで上限到達中と分かれば100% |
+| Grok Build CLI         | 入力、出力、キャッシュの読み取りと書き込み      | 取得不可                             | 取得不可                                                      |
+| OpenRouter             | activity モードで入力、出力、キャッシュ読み取り | 両モードで OpenRouter が報告する実額 | credits モードで API キーの支出上限に対する割合（上限設定時） |
 
 ## 仕組み
 
@@ -41,8 +55,18 @@ server      ─ tabane collect ─┘   (git, 同期フォルダ, rclone)       
 Node.js 22.5 以上が要る。
 
 ```sh
-npm install -g tabane
+git clone https://github.com/connect24h/tabane.git
+cd tabane
+pnpm install --frozen-lockfile
+pnpm pack --out ./tabane.tgz
+npm install -g ./tabane.tgz
+tabane --version
 ```
+
+Gitからビルドするにはpnpm 10とnpmが必要です。
+配布アーカイブにはCLIと依存コードが入っており、インストール後は元のチェックアウトの外でも動きます。
+収集とダッシュボードはtabaneだけで使えます。
+タスク管理や残量に応じたワーカー実行には、[tabane-work](https://github.com/connect24h/tabane-work)を追加できます。
 
 ## 使い始める
 
@@ -69,6 +93,11 @@ Linux と macOS での既定の設定ファイルは `~/.config/tabane/config.js
 ```sh
 tabane init --env workstation --storage folder --path ~/synced-folder/tabane --dashboard-key age1... --time-zone UTC
 ```
+
+対話端末では `tabane init` でClaude、Codex、Gemini（`agy`）のアカウント名を入力できる。
+スクリプトでは `--account claude=personal --account agy=work-gemini` のように指定する。
+同じアカウントを収集する機械では名前をそろえる。
+プロファイルを個別に命名する場合は `--source-config` を使う。[初期設定でのアカウント名の登録](docs/OPERATIONS.ja.md#初期設定でアカウント名を登録する)
 
 ### 3. 集める
 
@@ -157,11 +186,19 @@ Slack Bot には `chat:write` スコープを付け、投稿先のチャンネ�
 | --------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `goals.cautionPercent`      | `70`    | 「注意（caution）」通知を送る上限使用率（%）。                                                                                                        |
 | `goals.warnPercent`         | `90`    | 「警告（critical）」通知を送る上限使用率（%）。`tabane status` が終了コード 2 を返す閾値。                                                            |
+| `notify.agmsg`              | 未設定  | 使用枠の通知を agmsg に送る。`team`、`from`、`to` を指定し、必要に応じて `sendScript` を指定する。                                                    |
+| `notify.herdr`              | 未設定  | 使用枠の通知を herdr に表示する。`true` を指定するか、`bin` に絶対パスを指定する。                                                                    |
 | `notify.desktop`            | `false` | デスクトップ通知を送る（macOS は `osascript`、Linux は `notify-send`）。                                                                              |
 | `notify.webhookUrlFile`     | 未設定  | HTTPS の Incoming Webhook URL（Slack と Discord 互換）を収めた権限 600 のファイル。                                                                   |
 | `notify.slack.botTokenFile` | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を収めた権限 600 のファイル。                                                          |
 | `notify.slack.botTokenEnv`  | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を入れる環境変数名。                                                                   |
 | `notify.slack.channel`      | 未設定  | 投稿先。80文字以内で、`C`、`G`、`D` のいずれかに6文字以上の英大文字または数字が続く ID、または `#` に1文字以上の英小文字、数字、`_`、`-` が続く名前。 |
+
+### herdr の作業場所別の使用量（実験的）
+
+`sources.herdr.enabled` を `true` にすると、Claude と Codex の使用量を herdr の作業場所ごとに日別で集計し、暗号化台帳に記録する。
+既定は無効。実行ファイルを指定する場合は、`sources.herdr.bin` に絶対パスを書く。
+[設定と保存期間](docs/OPERATIONS.ja.md#herdr-の作業場所別の使用量実験的)を参照。
 
 ### ステータスライン
 
@@ -251,6 +288,11 @@ OpenRouter は設定で有効にする。
 - 鍵、設定、出力のファイルは権限 600 で作る。ほかの利用者が読める鍵ファイルと Webhook のファイルは、読み込みを拒否する。
 - ダッシュボードは外部のものを何も読み込まず、保存先から来た値はすべて無害化して表示する。
   ローカルのサーバーは、127.0.0.1 と localhost からの接続のうち、起動時に表示した乱数のトークンを含むものにだけ応える。
+
+tabane が**守らない**もの：
+
+- 共有の保存先に書き込める人は信頼する前提にしている。その人は、どのマシンの名前でも台帳を足したり差し替えたりできる。ダッシュボードを作る時にメモリを使い切らせることもできる（tabane にコードを実行させることはできない）。
+- `tabane build` が書き出す HTML は復号済みの平文である。人に見られない場所に置く。
 
 脆弱性の報告方法は [SECURITY.md](SECURITY.md)、脅威と対策の一覧は [docs/threat-model.md](docs/threat-model.md) にある。
 

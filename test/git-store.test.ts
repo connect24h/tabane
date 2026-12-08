@@ -385,6 +385,23 @@ describe('git storage with a local bare remote', () => {
     expect(await readFile(join(first, relative), 'utf8')).toBe('synthetic unfinished data');
   });
 
+  it('publishes only month files and leaves other files in the env folder untracked', async () => {
+    const store = openStore({ type: 'git', path: first }, { run });
+    await write(first, 'machine-a', 'synthetic');
+    await writeFile(join(first, 'data/machine-a/2026-11.json.age'), 'synthetic ciphertext');
+    await writeFile(join(first, 'data/machine-a/machine.key'), 'synthetic misplaced key');
+    await writeFile(join(first, 'data/machine-a/notes.txt'), 'synthetic notes');
+    expect(await store.publish('machine-a', 'synthetic', ['2026-12.json', '2026-11.json.age'])).toBe(true);
+    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: first })).stdout.trim()).toBe(
+      'data/machine-a/2026-11.json.age\ndata/machine-a/2026-12.json',
+    );
+    await unlink(join(first, 'data/machine-a/2026-11.json.age'));
+    expect(await store.publish('machine-a', 'synthetic', [])).toBe(true);
+    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: first })).stdout.trim()).toBe(
+      'data/machine-a/2026-12.json',
+    );
+  });
+
   it('does not include an already staged temporary file in a scoped commit', async () => {
     const store = openStore({ type: 'git', path: first }, { run });
     await write(first, 'machine-a', 'synthetic');

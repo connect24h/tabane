@@ -10,6 +10,7 @@ function sortKeys(value: unknown): unknown {
 }
 
 /** Canonical JSON: sorted keys and a trailing newline, so identical content gives identical bytes. */
-export function serializeMonth(month: LedgerMonth): string {
-  return `${JSON.stringify(sortKeys(month), null, 2)}\n`;
+export function serializeMonth(month: LedgerMonth, options: { readonly includeWorkspaces?: boolean } = {}): string {
+  const data = options.includeWorkspaces === false ? { ...month, workspaces: undefined } : month;
+  return `${JSON.stringify(sortKeys(data), null, 2)}\n`;
 }

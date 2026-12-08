@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, open, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 /** Reads a regular UTF-8 file through one handle, enforcing the cap even if it grows. */
@@ -43,8 +43,23 @@ export async function writePrivateFile(path: string, content: string | Uint8Arra
   }
 }
 
-/** Creates a private file exclusively, so existing keys and configuration are not overwritten. */
+/** Publishes a fully written private file atomically without replacing an existing destination. */
 export async function createPrivateFile(path: string, content: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(path, content, { mode: 0o600, flag: 'wx' });
+  const directory = dirname(path);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const staging = await mkdtemp(join(directory, '.tabane-'));
+  const temporary = join(staging, 'pending');
+  let linked = false;
+  try {
+    try {
+      await writeFile(temporary, content, { mode: 0o600, flag: 'wx' });
+      await link(temporary, path);
+      linked = true;
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
+  } catch (error) {
+    if (linked) await rm(path);
+    throw error;
+  }
 }

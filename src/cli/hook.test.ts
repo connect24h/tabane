@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -300,6 +300,40 @@ describe('hook install', () => {
     expect(await readFile(path, 'utf-8')).toBe(
       before + codexDefinition.replace('status_line = ', '  "status_line" = ') + ' # keep this\n' + after,
     );
+  });
+
+  it.each([String.raw`"st\u0061tus_line"`, String.raw`"status\U0000005Fline"`])(
+    'updates the Unicode-escaped Codex status-line key %s in place',
+    async (key) => {
+      const prefix = String.raw`["t\u0075i"]` + '\n';
+      const path = await put('.codex/config.toml', prefix + key + ' = ["old"] # retain\n');
+
+      expect(await invoke(['install', 'codex'])).toMatchObject({ code: 0, stderr: '' });
+      expect(await readFile(path, 'utf-8')).toBe(prefix + codexDefinition.replace('status_line', key) + ' # retain\n');
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')('writes through a symlinked settings file and keeps the link', async () => {
+    const target = join(home, 'dotfiles', 'claude-settings.json');
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, '{"model":"synthetic"}\n');
+    const link = join(home, '.claude', 'settings.json');
+    await mkdir(dirname(link), { recursive: true });
+    await symlink(target, link);
+
+    expect(await invoke(['install', 'claude'])).toMatchObject({ code: 0, stderr: '' });
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    const written: unknown = JSON.parse(await readFile(target, 'utf-8'));
+    expect(written).toHaveProperty('model', 'synthetic');
+    expect(written).toHaveProperty('statusLine');
+  });
+
+  it('leaves Codex settings untouched when the proposed TOML has conflicting keys', async () => {
+    const original = '[tui.status_line]\nsynthetic = true\n';
+    const path = await put('.codex/config.toml', original);
+
+    expect(await invoke(['install', 'codex'])).toMatchObject({ code: 1, stdout: '' });
+    expect(await readFile(path, 'utf-8')).toBe(original);
   });
 
   it('appends a Codex tui section and preserves line endings', async () => {

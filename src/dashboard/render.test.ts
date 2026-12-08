@@ -267,6 +267,50 @@ function quotaCards(html: string): string[] {
   return [...html.matchAll(/<article class="card lim-card"[\s\S]*?<\/article>/g)].map(([card]) => card);
 }
 
+it.each([
+  ['en', 'laptop (account name unreported)', 'All accounts'],
+  ['ja', 'laptop（アカウント名の報告なし）', 'アカウント合算'],
+] as const)(
+  'identifies every remaining resource in %s, including a lone unlabelled account',
+  (lang, unnamed, total) => {
+    const input = populated(lang);
+    const base = input.windows[0]!;
+    const cards = quotaCards(
+      renderDashboard({
+        ...input,
+        windows: [base, { ...base, source: 'codex', accountLabel: 'profile-a' }],
+        budgets: [
+          {
+            source: 'openrouter',
+            level: 'ok',
+            spentUsd: 1,
+            budgetUsd: 10,
+            usedPercent: 10,
+            elapsed: 0.5,
+            projectedPercent: 20,
+          },
+        ],
+      }),
+    );
+    expect(cards).toHaveLength(3);
+    for (const [index, name] of [unnamed, 'profile-a', total].entries()) {
+      expect(cards[index]).toContain(`<span class="limit-account">${name}</span></h3>`);
+    }
+  },
+);
+
+it('shows a candidate alongside its collection locations in both cards and history', () => {
+  const input = populated('ja');
+  const base = input.windows[0]!;
+  const html = renderDashboard({
+    ...input,
+    windows: [{ ...base, accountCandidate: 'profile-a', envs: ['laptop', 'workstation'] }],
+  });
+  const label = 'profile-a（候補、laptop / workstation）';
+  expect(quotaCards(html)[0]).toContain(`<span class="limit-account">${label}</span>`);
+  expect(html).toContain(`Claude · ${label}`);
+});
+
 it('pairs named windows by source and label, counting the paired alert only once', () => {
   const input = populated();
   const base = input.windows[0]!;
@@ -285,6 +329,7 @@ it('pairs named windows by source and label, counting the paired alert only once
   expect(cards[0]).toContain('9% left');
   expect(cards[0]).toContain('91% used');
   expect(cards[0]).toContain('5h</b>');
+  expect(cards[0]).toContain('<span class="short-account">profile-a</span>');
   expect(cards[0]).toContain('5% left');
   expect(cards[0]).toContain('95% used');
   expect(cards[1]).toContain('>profile-b</span>');
@@ -318,6 +363,7 @@ it('pairs unlabelled short windows only with a unique weekly account', () => {
   expect(cards[0]).toContain('残り 89.8%');
   expect(cards[0]).toContain('使用 10.2%');
   expect(cards[0]).toContain('5時間</b>');
+  expect(cards[0]).toContain('<span class="short-account">アカウント1/2（node-a / node-b、名前の報告なし）</span>');
   expect(cards[0]).toContain('使用 5%');
   expect(cards[1]).toContain('アカウント2/2');
   expect(cards.slice(1).every((card) => !card.includes('short-gauge'))).toBe(true);

@@ -110,6 +110,16 @@ function resetTime(window: AccountWindow, input: DashboardInput): ViewNode {
   );
 }
 
+function limitTitle(provider: string, name: string, color: string): ViewNode {
+  return h('h3', {}, [
+    h('span', { class: 'limit-provider' }, [
+      h('i', { class: 'cli-chip', style: `background:${color}`, 'aria-hidden': 'true' }),
+      h('span', {}, provider),
+    ]),
+    h('span', { class: 'limit-account' }, name),
+  ]);
+}
+
 function accountHeader(card: AccountCard, input: DashboardInput, color: string): ViewNode {
   const { primary, short } = card;
   const name = accountLabel(primary, input.lang);
@@ -117,20 +127,17 @@ function accountHeader(card: AccountCard, input: DashboardInput, color: string):
   const states = [primaryStatus, ...short.map((window) => status(window, input))];
   const state = states.includes('crit') ? 'crit' : states.includes('warn') ? 'warn' : primaryStatus;
   return h('div', { class: 'limit-head' }, [
-    h('h3', {}, [
-      h('i', { class: 'cli-chip', style: `background:${color}`, 'aria-hidden': 'true' }),
-      h('span', {}, sourceLabel(primary.source, input.lang)),
-    ]),
-    ...(name === undefined ? [] : [h('span', { class: 'badge account' }, name)]),
+    limitTitle(sourceLabel(primary.source, input.lang), name, color),
     statusPill(state, input),
   ]);
 }
 
-function shortGauge(window: AccountWindow, input: DashboardInput): ViewNode {
+function shortGauge(window: AccountWindow, name: string, input: DashboardInput): ViewNode {
   return h('div', { class: 'short-gauge' }, [
     h('div', { class: 'limit-meta' }, [
       h('div', { class: 'short-usage' }, [
         h('b', {}, windowLabel(window.window, input.lang)),
+        h('span', { class: 'short-account' }, name),
         ...usageLabels(window.usedPercent, input),
       ]),
       resetTime(window, input),
@@ -188,7 +195,7 @@ function accountTile(card: AccountCard, input: DashboardInput, color: string): V
           ]),
     ]),
     ...(unused !== null && unused > 0 ? [h('div', { class: 'note' }, label(t.unused, { n: Math.round(unused) }))] : []),
-    ...short.map((window) => shortGauge(window, input)),
+    ...short.map((window) => shortGauge(window, accountLabel(primary, input.lang), input)),
     locationFooter(card, input),
   ]);
 }
@@ -198,10 +205,7 @@ function budgetTile(budget: BudgetStatus, input: DashboardInput, color: string):
   const remaining = Math.max(0, budget.budgetUsd - budget.spentUsd);
   return h('article', { class: 'card lim-card', 'data-source': budget.source }, [
     h('div', { class: 'limit-head' }, [
-      h('h3', {}, [
-        h('i', { class: 'cli-chip', style: `background:${color}`, 'aria-hidden': 'true' }),
-        h('span', {}, sourceLabel(budget.source, input.lang)),
-      ]),
+      limitTitle(sourceLabel(budget.source, input.lang), t.allAccounts, color),
       statusPill(severity(budget.usedPercent, input), input),
     ]),
     h('div', { class: 'limit-window' }, t.budgets),

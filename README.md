@@ -3,7 +3,13 @@
 **Bundle your AI CLI token usage from every machine into one encrypted ledger — through storage you
 already own.**
 
+tabane is in public beta (0.7). The ledger format may still change before 1.0. See [CHANGELOG.md](CHANGELOG.md).
+
 [日本語](README.ja.md)
+
+![tabane dashboard with two machines: Claude and Codex quota cards, work locations and daily tokens (fictitious data)](docs/images/dashboard.png)
+
+<sub>Screenshot generated from fictitious logs on two throwaway machines.</sub>
 
 tabane (束ね, "to bundle") collects token usage and rate-limit usage from AI coding CLIs on each of your
 machines, keeps it as small encrypted files in a git repository, a synced folder (Google Drive, OneDrive,
@@ -16,10 +22,19 @@ Dropbox, Syncthing, a NAS) or an rclone remote, and renders one dashboard from a
 - **Use your plan fully.** See each rate-limit window's pace and whether you are on track to leave quota
   unused, with a warning at 90%.
 - **Minimal data.** Dates, model names, token counts, costs and rate-limit percentages. Never prompts,
-  file paths, project names, host names or account ids. `tabane preview` displays planned ledger changes as JSON.
+  log paths, host names or account ids. Optional herdr aggregation adds workspace labels to encrypted
+  months. `tabane preview` displays planned ledger changes as JSON.
 
 Supported sources: Claude Code, Codex CLI, Antigravity CLI (agy), Grok Build CLI, OpenRouter, and anything
 you describe with a [declarative source definition](#add-your-own-sources) or a local plugin.
+
+| CLI                   | Token counts                                   | Cost                                              | Quota used (%)                                                                    |
+| --------------------- | ---------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Claude Code           | Input, output, cache reads and writes          | Estimate at API prices for known models           | 5-hour and weekly windows from the status line                                    |
+| Codex CLI             | Input, output, cache reads and writes          | Unavailable                                       | Windows reported in session logs (e.g. 5-hour and weekly)                         |
+| Antigravity CLI (agy) | Estimated input, output and cache reads        | Unavailable                                       | 5-hour and weekly windows from snapshots, or 100% for an active quota hit in logs |
+| Grok Build CLI        | Input, output, cache reads and writes          | Unavailable                                       | Unavailable                                                                       |
+| OpenRouter            | Input, output and cache reads in activity mode | Actual spend reported by OpenRouter in both modes | API key spending limit in credits mode, if set                                    |
 
 ## How it works
 
@@ -34,11 +49,19 @@ Give each machine a distinct environment name so it writes to its own folder. De
 
 ## Install
 
-Requires Node.js 22.5 or later.
+Requires Node.js 22.5 or later. To build from Git, install pnpm 10 and npm.
 
 ```sh
-npm install -g tabane
+git clone https://github.com/connect24h/tabane.git
+cd tabane
+pnpm install --frozen-lockfile
+pnpm pack --out ./tabane.tgz
+npm install -g ./tabane.tgz
+tabane --version
 ```
+
+The installed archive contains the CLI and its bundled dependencies. It works outside the source checkout.
+Use tabane by itself for collection and dashboards, or add [tabane-work](https://github.com/connect24h/tabane-work) for local tasks and quota-aware workers.
 
 ## Quick start
 
@@ -64,6 +87,8 @@ Set the same time zone on all machines to align day boundaries.
 ```sh
 tabane init --env workstation --storage folder --path ~/synced-folder/tabane --dashboard-key age1... --time-zone UTC
 ```
+
+In a terminal, `tabane init` asks for Claude, Codex and Gemini (`agy`) account labels. In scripts, use `--account claude=personal --account agy=work-gemini`. Reuse the same label on machines that share an account. Use `--source-config` to name profiles individually. [Account setup](docs/OPERATIONS.md#register-account-labels-at-setup)
 
 ### 3. Collect
 
@@ -144,11 +169,19 @@ the target channel.
 | ----------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `goals.cautionPercent`              | `70`    | Rate-limit usage percentage for `"caution"` notifications.                                                                                                                                                                          |
 | `goals.warnPercent`                 | `90`    | Rate-limit usage percentage for `"critical"` notifications and `tabane status` exit code 2.                                                                                                                                         |
+| `notify.agmsg`                      | unset   | Send quota alerts to an agmsg team with `team`, `from`, `to` and optional `sendScript`.                                                                                                                                             |
+| `notify.herdr`                      | unset   | Show quota alerts in herdr. Set to `true` or supply an absolute `bin` path.                                                                                                                                                         |
 | `notify.desktop`                    | `false` | Send local desktop notifications (`osascript` on macOS, `notify-send` on Linux).                                                                                                                                                    |
 | `notify.webhookUrlFile`             | unset   | Mode-600 file holding an HTTPS incoming webhook URL (Slack- or Discord-compatible).                                                                                                                                                 |
 | `notify.slack.botTokenFile`         | unset   | Mode-600 file holding a Slack bot token (`chat:write` scope) for `chat.postMessage`.                                                                                                                                                |
 | `notify.slack.botTokenEnv`          | unset   | Environment variable name holding a Slack bot token (`chat:write` scope) for `chat.postMessage`.                                                                                                                                    |
 | `notify.slack.channel`              | unset   | Target channel, up to 80 characters. Use an ID beginning with `C`, `G`, or `D` followed by at least six uppercase ASCII letters or digits, or `#` followed by one or more lowercase ASCII letters, digits, underscores, or hyphens. |
+
+### herdr workspace usage (experimental)
+
+Set `sources.herdr.enabled` to `true` to record daily Claude and Codex usage by herdr workspace
+in the encrypted ledger. The default is off. `sources.herdr.bin` accepts an absolute path to the
+binary. [Setup and retention](docs/OPERATIONS.md#herdr-workspace-usage-experimental).
 
 ### Status lines
 
@@ -237,6 +270,12 @@ OpenRouter is opt-in. This configuration enables it in `credits` mode.
   read are refused.
 - The dashboard loads nothing external and escapes every value from storage. The local server only
   answers 127.0.0.1 / localhost requests that carry the random token it printed at start.
+
+What tabane does **not** protect against:
+
+- Anyone who can write to the shared storage is trusted. They can add or replace ledger files under
+  any machine name, or make a dashboard build run out of memory (they cannot make tabane run code).
+- The HTML that `tabane build` writes is decrypted plaintext. Keep it private.
 
 See [SECURITY.md](SECURITY.md) to report a vulnerability, and [docs/threat-model.md](docs/threat-model.md).
 

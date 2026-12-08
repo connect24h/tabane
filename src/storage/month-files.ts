@@ -10,7 +10,8 @@ import { writePrivateFile } from '../io/files.ts';
 
 const monthNameSchema = z.string().regex(/^\d{4}-(?:0[1-9]|1[0-2])$/);
 /** Allowed month filenames at the local and remote storage boundary. */
-export const monthFileNameSchema = z.string().regex(/^\d{4}-(?:0[1-9]|1[0-2])\.json(?:\.age)?$/);
+export const MONTH_FILE_NAME_PATTERN = /^\d{4}-(?:0[1-9]|1[0-2])\.json(?:\.age)?$/;
+export const monthFileNameSchema = z.string().regex(MONTH_FILE_NAME_PATTERN);
 
 /** Maximum ciphertext or plaintext month file size: 8 MiB. */
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -194,8 +195,8 @@ export async function writeMonths(root: string, env: string, options: WriteMonth
     const written: string[] = [];
     for (const month of months) {
       const key = month.month;
-      const text = serializeMonth(month);
       const encrypted = options.recipients !== null;
+      const text = serializeMonth(month, { includeWorkspaces: encrypted });
       if (encrypted && options.recipients.length === 0) throw new Error('Missing recipients');
       const bytes = options.recipients === null ? text : await options.encrypt(text, options.recipients);
       if (Buffer.byteLength(text, 'utf8') > MAX_FILE_BYTES || Buffer.byteLength(bytes) > MAX_FILE_BYTES)

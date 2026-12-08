@@ -59,6 +59,7 @@ function client(html: string, dark = false) {
     [
       'tabane-data',
       'matrix',
+      'herdr-workspaces',
       'kpis',
       'share',
       'bars',
@@ -120,6 +121,30 @@ function client(html: string, dark = false) {
 }
 
 describe('fixed dashboard client', () => {
+  it('updates the workspace card with the selected range using text-only labels', () => {
+    const html = renderDashboard(
+      dashboardInput({
+        generatedAt: '2026-12-15T12:00:00Z',
+        months: [
+          ledger({
+            workspaces: {
+              '2026-12-01': { '<older>': { claude: 40 } },
+              '2026-12-15': { '<recent>': { codex: 12 } },
+            },
+          }),
+        ],
+      }),
+    );
+    const state = client(html);
+    const card = state.nodes.get('herdr-workspaces');
+    state.ranges[0]?.emit();
+    expect(card?.text()).toContain('<recent>');
+    expect(card?.text()).not.toContain('<older>');
+    expect(card?.count('recent')).toBe(0);
+    state.ranges[1]?.emit();
+    expect(card?.text()).toContain('<older>');
+  });
+
   it('draws all ranges and groups using precomputed values and accessible SVG nodes', () => {
     const state = client(
       renderDashboard(dashboardInput({ months: [ledger({ days: { '2026-12-03': { claude: { model: usage } } } })] })),

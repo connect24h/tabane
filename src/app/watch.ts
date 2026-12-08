@@ -29,7 +29,8 @@ interface Alert {
 }
 
 interface NotificationChannel {
-  readonly name: 'desktop' | 'webhook' | 'slack';
+  readonly name: 'desktop' | 'webhook' | 'slack' | 'agmsg' | 'herdr';
+  readonly quotaOnly?: true;
   send(message: string): Promise<readonly string[]>;
 }
 
@@ -37,7 +38,7 @@ const MAX_STATE_BYTES = 1024 * 1024;
 const MAX_NOTIFICATIONS = 1000;
 const STATE_HORIZON_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_WINDOW_PREFIX_LENGTH = 32 + 1 + 50 + 1 + 32; // Source id, ledger window name and optional account label.
-const notificationKey = /^(desktop|webhook|slack)\|(caution|critical|stopped)\|([\s\S]+)$/;
+const notificationKey = /^(desktop|webhook|slack|agmsg|herdr)\|(caution|critical|stopped)\|([\s\S]+)$/;
 const legacyKey = /^(desktop|webhook|slack)\|([\s\S]+)$/;
 const observationCycle = /^(\d{4}-\d{2}-\d{2})(?:@[a-z0-9-]{1,32})?$/;
 const timestampSchema = z.iso.datetime({ offset: true });
@@ -304,6 +305,30 @@ async function notifySlack(message: string, slack: SlackConfig, ctx: AppContext)
   }
 }
 
+async function notifyAgmsg(
+  message: string,
+  { sendScript, team, from, to }: NonNullable<Config['notify']['agmsg']>,
+  ctx: AppContext,
+): Promise<readonly string[]> {
+  try {
+    await ctx.run('bash', [sendScript, team, from, to, message], {});
+    return [];
+  } catch {
+    return ['agmsg: command failed'];
+  }
+}
+
+/** Shows a herdr notification with the body bound to a single option. */
+export async function notifyHerdr(message: string, bin: string, run: AppContext['run']): Promise<readonly string[]> {
+  try {
+    // herdr 0.9 takes the first argument after `show` as TITLE even when it starts with `--`, so the title goes first.
+    await run(bin, ['notification', 'show', 'tabane', `--body=${message}`, '--sound=request'], {});
+    return [];
+  } catch {
+    return ['herdr: command failed'];
+  }
+}
+
 function notificationChannels(config: Config, ctx: AppContext): readonly NotificationChannel[] {
   const channels: NotificationChannel[] = [];
   if (config.notify.desktop && (ctx.environment.platform === 'darwin' || ctx.environment.platform === 'linux')) {
@@ -314,6 +339,15 @@ function notificationChannels(config: Config, ctx: AppContext): readonly Notific
   }
   const slack = config.notify.slack;
   if (slack !== undefined) channels.push({ name: 'slack', send: (message) => notifySlack(message, slack, ctx) });
+  const agmsg = config.notify.agmsg;
+  if (agmsg !== undefined) {
+    channels.push({ name: 'agmsg', quotaOnly: true, send: (message) => notifyAgmsg(message, agmsg, ctx) });
+  }
+  const herdr = config.notify.herdr;
+  if (herdr !== undefined) {
+    const bin = (herdr === true ? undefined : herdr.bin) ?? 'herdr';
+    channels.push({ name: 'herdr', quotaOnly: true, send: (message) => notifyHerdr(message, bin, ctx.run) });
+  }
   return channels;
 }
 
@@ -326,6 +360,7 @@ async function deliverAlert(
   const errors: string[] = [];
   let delivered = false;
   for (const channel of channels) {
+    if (level === 'stopped' && channel.quotaOnly) continue;
     const key = `${channel.name}|${level}|${target}`;
     if (notified.has(key) || (level === 'caution' && notified.has(`${channel.name}|critical|${target}`))) continue;
     const failed = await channel.send(message);

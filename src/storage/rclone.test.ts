@@ -5,6 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openStore } from './store.ts';
 import type { StoreDeps } from './store.ts';
 
+async function createLocalMonth(root: string): Promise<void> {
+  const local = join(root, 'data', 'machine-a');
+  await mkdir(local, { recursive: true });
+  await writeFile(join(local, '2026-12.json.age'), 'synthetic ledger');
+}
+
 function listing(...files: string[]) {
   return { stdout: JSON.stringify(files.map((Path) => ({ Path }))) };
 }
@@ -19,7 +25,7 @@ describe('rclone storage', () => {
   });
 
   it.each(['synthetic:ledger/', 'synthetic:'])(
-    'syncs every environment from %s without temporary files',
+    'syncs only month files from every environment of %s',
     async (remote) => {
       const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
       await openStore({ type: 'rclone', path: root, remote }, { run }).syncAll();
@@ -29,8 +35,14 @@ describe('rclone storage', () => {
           [
             'copy',
             '--update',
-            '--exclude',
-            '.tabane-*.tmp',
+            '--filter',
+            '- /constructor/**',
+            '--filter',
+            '- /prototype/**',
+            '--filter',
+            String.raw`+ /{{[a-z0-9][a-z0-9-]{0,31}}}/{{\d{4}-(?:0[1-9]|1[0-2])\.json(?:\.age)?}}`,
+            '--filter',
+            '- **',
             '--',
             remote === 'synthetic:' ? 'synthetic:data' : 'synthetic:ledger/data',
             join(root, 'data'),
@@ -53,11 +65,19 @@ describe('rclone storage', () => {
     });
   });
 
-  it('copies with exact argument arrays and excludes atomic-write temporary files', async () => {
+  it('uploads only regular monthly ledgers and prefers encrypted duplicates', async () => {
     const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
     const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:ledger/' }, { run });
     await store.sync('machine-a');
-    expect((await stat(join(root, 'data', 'machine-a'))).isDirectory()).toBe(true);
+    const local = join(root, 'data', 'machine-a');
+    await Promise.all(
+      ['2026-10.json', '2026-11.json', '2026-11.json.age', '2026-13.json', 'private.key', '.tabane-write.tmp'].map(
+        (file) => writeFile(join(local, file), 'synthetic fixture'),
+      ),
+    );
+    await mkdir(join(local, '2026-12.json'));
+    if (process.platform !== 'win32') await symlink(join(local, 'private.key'), join(local, '2026-09.json'));
+    run.mockResolvedValueOnce({ stdout: '' }).mockResolvedValueOnce(listing('2026-11.json.age'));
     expect(await store.publish('machine-a', 'synthetic', [])).toBe(true);
     expect(run.mock.calls).toEqual([
       [
@@ -65,8 +85,8 @@ describe('rclone storage', () => {
         [
           'copy',
           '--update',
-          '--exclude',
-          '.tabane-*.tmp',
+          '--include',
+          String.raw`/{{\d{4}-(?:0[1-9]|1[0-2])\.json(?:\.age)?}}`,
           '--',
           'synthetic:ledger/data/machine-a',
           join(root, 'data', 'machine-a'),
@@ -77,15 +97,26 @@ describe('rclone storage', () => {
         'rclone',
         [
           'copy',
-          '--exclude',
-          '.tabane-*.tmp',
+          '--include',
+          '/2026-10.json',
+          '--include',
+          '/2026-11.json.age',
           '--',
-          join(root, 'data', 'machine-a'),
+          local,
           'synthetic:ledger/data/machine-a',
         ],
         { env: {} },
       ],
+      ['rclone', ['lsjson', '--files-only', '--', 'synthetic:ledger/data/machine-a'], { env: {} }],
     ]);
+  });
+
+  it('skips uploads when the cache contains no monthly ledger', async () => {
+    const run = vi.fn<StoreDeps['run']>();
+    await expect(
+      openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run }).publish('machine-a', 'synthetic', []),
+    ).resolves.toBe(false);
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('ignores a missing remote directory on every sync but never on publish', async () => {
@@ -94,6 +125,7 @@ describe('rclone storage', () => {
     const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
     await store.sync('machine-a');
     await expect(store.sync('machine-a')).resolves.toBeUndefined();
+    await writeFile(join(root, 'data', 'machine-a', '2026-12.json.age'), 'synthetic ledger');
     await expect(store.publish('machine-a', 'synthetic', [])).rejects.toMatchObject({ code: 'STORAGE_FAILED' });
   });
 
@@ -106,6 +138,9 @@ describe('rclone storage', () => {
       .mockResolvedValueOnce(listing('2026-11.json', '2026-11.json.age', '2026-12.json'));
     const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
     await store.sync('machine-a');
+    const local = join(root, 'data', 'machine-a');
+    await writeFile(join(local, '2026-11.json.age'), 'synthetic ledger');
+    await writeFile(join(local, '2026-12.json'), 'synthetic ledger');
     await store.publish('machine-a', 'synthetic', ['2026-11.json.age', '2026-12.json']);
     expect(run.mock.calls).toEqual([
       [
@@ -113,8 +148,8 @@ describe('rclone storage', () => {
         [
           'copy',
           '--update',
-          '--exclude',
-          '.tabane-*.tmp',
+          '--include',
+          String.raw`/{{\d{4}-(?:0[1-9]|1[0-2])\.json(?:\.age)?}}`,
           '--',
           'synthetic:data/machine-a',
           join(root, 'data', 'machine-a'),
@@ -123,7 +158,16 @@ describe('rclone storage', () => {
       ],
       [
         'rclone',
-        ['copy', '--exclude', '.tabane-*.tmp', '--', join(root, 'data', 'machine-a'), 'synthetic:data/machine-a'],
+        [
+          'copy',
+          '--include',
+          '/2026-11.json.age',
+          '--include',
+          '/2026-12.json',
+          '--',
+          local,
+          'synthetic:data/machine-a',
+        ],
         { env: {} },
       ],
       ['rclone', ['lsjson', '--files-only', '--', 'synthetic:data/machine-a'], { env: {} }],
@@ -132,6 +176,7 @@ describe('rclone storage', () => {
   });
 
   it.each(['object not found', 'file not found'])('ignores deletefile %s after a successful upload', async (stderr) => {
+    await createLocalMonth(root);
     const run = vi
       .fn<StoreDeps['run']>()
       .mockResolvedValueOnce({ stdout: '' })
@@ -147,6 +192,7 @@ describe('rclone storage', () => {
   });
 
   it('does not delete plaintext after an upload failure', async () => {
+    await createLocalMonth(root);
     const run = vi.fn<StoreDeps['run']>().mockRejectedValue({ stderr: 'directory not found' });
     const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
     await expect(store.publish('machine-a', 'synthetic', ['2026-12.json.age'])).rejects.toMatchObject({
@@ -156,6 +202,7 @@ describe('rclone storage', () => {
   });
 
   it.each(['permission denied', 'directory not found'])('reports deletefile failure: %s', async (stderr) => {
+    await createLocalMonth(root);
     const run = vi
       .fn<StoreDeps['run']>()
       .mockResolvedValueOnce({ stdout: '' })
@@ -178,7 +225,7 @@ describe('rclone storage', () => {
       if (args[0] === 'copy') {
         if (args.at(-1) === remote) {
           for (const file of await readdir(local)) {
-            if (!args.includes('/' + file)) remoteFiles.add(file);
+            if (args.includes('/' + file)) remoteFiles.add(file);
           }
         } else {
           for (const file of remoteFiles) await writeFile(join(local, file), 'synthetic ledger');

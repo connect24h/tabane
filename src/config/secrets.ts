@@ -3,19 +3,7 @@
 // to move it into a file, before anything else reads the config.
 
 import { formatPath } from '../core/issues.ts';
-
-/**
- * Shapes of credentials a tabane user is likely to have at hand. No config field takes a URL, so
- * any URL is treated as a possible webhook (Slack and Discord webhook URLs are bearer secrets).
- */
-const SECRET_PATTERNS: readonly RegExp[] = [
-  /AGE-SECRET-KEY-1/i,
-  /\bsk-[A-Za-z0-9_-]{16,}/,
-  /\bxai-[A-Za-z0-9]{16,}/,
-  /\bgh[pousr]_[A-Za-z0-9]{20,}/,
-  /\bxoxb-[A-Za-z0-9-]{16,}/,
-  /\b[a-z][a-z0-9+.-]*:\/\//i,
-];
+import { isSecretLike } from '../core/rules.ts';
 
 const MAX_DEPTH = 32;
 
@@ -30,7 +18,7 @@ export function findSecretLikeValues(raw: unknown): string[] {
     // The top-level $schema points editors at the JSON Schema and is expected to be a URL.
     if (path.length === 1 && path[0] === '$schema') return;
     if (typeof value === 'string') {
-      if (SECRET_PATTERNS.some((pattern) => pattern.test(value))) found.push(formatPath(path));
+      if (isSecretLike(value)) found.push(formatPath(path));
     } else if (Array.isArray(value)) {
       value.forEach((item: unknown, index) => {
         walk(item, [...path, index]);

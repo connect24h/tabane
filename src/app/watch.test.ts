@@ -9,7 +9,7 @@ import type { Fetch } from '../core/http.ts';
 import { dashboardInput, ledger } from '../dashboard/test-fixtures.ts';
 import type { AppContext } from './context.ts';
 import { loadDashboardInput } from './dashboard-data.ts';
-import { watchOnce } from './watch.ts';
+import { notifyHerdr, watchOnce } from './watch.ts';
 
 vi.mock('./dashboard-data.ts');
 
@@ -25,7 +25,7 @@ interface Reading {
   readonly account?: string;
 }
 
-async function watchFixture(options: { desktop?: boolean; webhook?: boolean } = {}) {
+async function watchFixture(options: { desktop?: boolean; webhook?: boolean; notify?: Record<string, unknown> } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'tabane-watch-'));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
   const statePath = join(root, 'watch-state.json');
@@ -41,15 +41,16 @@ async function watchFixture(options: { desktop?: boolean; webhook?: boolean } = 
         desktop: options.desktop ?? false,
         ...(options.webhook ? { webhookUrlFile } : {}),
         slack: { channel: '#alerts', botTokenEnv: 'BOT_TOKEN' },
+        ...options.notify,
       },
     },
-    { platform: 'linux', homeDir: root, localTimeZone: 'UTC' },
+    { platform: process.platform, homeDir: root, localTimeZone: 'UTC' },
   );
   const fetch = vi.fn<Fetch>().mockImplementation(() => Promise.resolve(Response.json({ ok: true })));
   const run = vi.fn<AppContext['run']>().mockResolvedValue({ stdout: '' });
   const ctx: AppContext = {
     environment: {
-      platform: 'linux',
+      platform: process.platform,
       homeDir: root,
       variables: { TABANE_STATE_DIR: root, BOT_TOKEN: 'synthetic-token' },
     },
@@ -59,6 +60,7 @@ async function watchFixture(options: { desktop?: boolean; webhook?: boolean } = 
     fetch,
   };
   return {
+    root,
     fetch,
     run,
     writeState: (state: unknown, padding = '') =>
@@ -85,6 +87,83 @@ async function watchFixture(options: { desktop?: boolean; webhook?: boolean } = 
     },
   };
 }
+
+const agmsg = { team: 'team-a', from: 'tabane', to: 'worker_1' };
+
+it('sends the quota alert to agmsg in argument order and deduplicates it on disk', async () => {
+  const watch = await watchFixture({ notify: { agmsg } });
+  const reading = { env: 'machine-a', resetsAt: '2026-12-05T10:00:00Z' };
+  const message = 'tabane: claude 5h window 93% (critical, resets 2026-12-05 10:00, in 3 h)';
+  expect((await watch.check([reading])).sent).toEqual([message]);
+  expect(watch.run).toHaveBeenCalledWith(
+    'bash',
+    [join(watch.root, '.agents', 'skills', 'agmsg', 'scripts', 'send.sh'), 'team-a', 'tabane', 'worker_1', message],
+    {},
+  );
+  expect((await watch.check([reading])).sent).toEqual([]);
+  expect(watch.run).toHaveBeenCalledTimes(1);
+});
+
+it.each([{ team: '-team' }, { from: 'two words' }, { to: 'x'.repeat(65) }, { sendScript: 'relative-script' }])(
+  'rejects invalid agmsg settings %j',
+  async (invalid) => {
+    await expect(watchFixture({ notify: { agmsg: { ...agmsg, ...invalid } } })).rejects.toThrow(/notify\.agmsg\./);
+  },
+);
+
+it('returns a fixed agmsg failure and skips collection alerts for agmsg', async () => {
+  const watch = await watchFixture({ notify: { agmsg } });
+  watch.run.mockRejectedValue(new Error('synthetic private command output'));
+  const result = await watch.check([{ env: 'machine-a', resetsAt: null }], NOW, [
+    { env: 'machine-b', stale: true, lastCollectedAt: '2026-12-04T00:00:00Z', source: 'heartbeat' },
+  ]);
+  expect(result.errors).toEqual(['agmsg: command failed']);
+  expect(watch.run).toHaveBeenCalledTimes(1);
+});
+
+it('sends the quota alert to herdr in argument order and deduplicates it on disk', async () => {
+  const watch = await watchFixture({ notify: { herdr: true } });
+  const reading = { env: 'machine-a', resetsAt: null };
+  const stopped = {
+    env: 'machine-b',
+    stale: true,
+    lastCollectedAt: '2026-12-04T00:00:00Z',
+    source: 'heartbeat',
+  } as const;
+  await watch.check([reading], NOW, [stopped]);
+  expect(watch.run).toHaveBeenCalledExactlyOnceWith(
+    'herdr',
+    ['notification', 'show', 'tabane', '--body=tabane: claude 5h window 93% (critical)', '--sound=request'],
+    {},
+  );
+  expect((await watch.check([reading], NOW, [stopped])).sent).toEqual([]);
+  expect(watch.run).toHaveBeenCalledTimes(1);
+});
+
+it('passes a dash-prefixed herdr body as one option value', async () => {
+  const run = vi.fn<AppContext['run']>().mockResolvedValue({ stdout: '' });
+  await expect(notifyHerdr('-synthetic alert', 'herdr', run)).resolves.toEqual([]);
+  expect(run).toHaveBeenCalledExactlyOnceWith(
+    'herdr',
+    ['notification', 'show', 'tabane', '--body=-synthetic alert', '--sound=request'],
+    {},
+  );
+});
+
+it('rejects a relative herdr binary setting', async () => {
+  await expect(watchFixture({ notify: { herdr: { bin: '~/herdr' } } })).rejects.toThrow(/absolute path/);
+});
+
+it('returns a fixed herdr notification failure for a configured binary', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-herdr-bin-'));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, 'herdr');
+  const watch = await watchFixture({ notify: { herdr: { bin } } });
+  watch.run.mockRejectedValue(new Error('synthetic private command output'));
+  const result = await watch.check([{ env: 'machine-a', resetsAt: null }]);
+  expect(result.errors).toEqual(['herdr: command failed']);
+  expect(watch.run.mock.calls[0]?.[0]).toBe(bin);
+});
 
 it('deduplicates overlapping reset clusters one-to-one across runs', async () => {
   const watch = await watchFixture();
@@ -165,7 +244,19 @@ it.each(['window', 'environment'] as const)(
             { env: name, stale: true, lastCollectedAt: '2026-12-04T00:00:00Z', source: 'heartbeat' },
           ]);
     expect.soft(result.sent).toEqual([message]);
-    expect.soft(watch.run).toHaveBeenCalledWith('notify-send', ['--', 'tabane', message], {});
+    if (process.platform === 'linux') {
+      expect.soft(watch.run).toHaveBeenCalledWith('notify-send', ['--', 'tabane', message], {});
+    } else if (process.platform === 'darwin') {
+      expect
+        .soft(watch.run)
+        .toHaveBeenCalledWith(
+          'osascript',
+          ['-e', `display notification ${JSON.stringify(message)} with title "tabane"`],
+          {},
+        );
+    } else {
+      expect.soft(watch.run).not.toHaveBeenCalled();
+    }
     expect.soft(watch.payload(0)).toEqual({
       text,
       content: text,
@@ -281,7 +372,9 @@ it.each(['2026-12-05T10:00:00Z', null])(
     expect((await watch.check([alpha])).sent).toEqual([expect.stringContaining('[alpha] 93%')]);
     expect((await watch.check([alpha, beta])).sent).toEqual([expect.stringContaining(`[${beta.account}] 93%`)]);
     const state = savedState.parse(JSON.parse(await watch.readState()));
-    for (const channel of ['desktop', 'webhook', 'slack']) {
+    // Windows has no desktop notifier, so no desktop alert is recorded there.
+    const channels = process.platform === 'win32' ? ['webhook', 'slack'] : ['desktop', 'webhook', 'slack'];
+    for (const channel of channels) {
       for (const account of [alpha.account, beta.account]) {
         expect(state.notified).toContainEqual(expect.stringContaining(`${channel}|critical|claude|5h|${account}|`));
       }

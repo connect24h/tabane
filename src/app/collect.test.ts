@@ -244,6 +244,28 @@ it.each(['EIO', 'ENOENT'])('preserves Claude usage and recounts Codex when a Cla
   expect(result.failures).toEqual(code === 'EIO' ? [{ id: 'claude', error: injectedError.message }] : []);
 });
 
+it('writes configured account aliases for unlabelled quotas while preserving reported names', async () => {
+  const snapshot = join(root, 'claude-status.json');
+  const reading = {
+    observedAt: '2026-12-03T11:00:00Z',
+    rate_limits: { seven_day: { used_percentage: 23, resets_at: '2026-12-08T00:00:00Z' } },
+  };
+  await writeFile(
+    snapshot,
+    JSON.stringify({ accounts: { 'cycle:legacy': reading, 'acct:secondary': { ...reading, account: 'secondary' } } }),
+  );
+
+  await runCollect({
+    accountAliases: { lab: { claude: 'primary' }, 'other-machine': { claude: 'unrelated' } },
+    sources: { claude: { snapshot }, codex: false, agy: false, grok: false },
+  });
+
+  expect(ledgerMonthSchema.parse(JSON.parse(await readCurrentMonth())).limits['2026-12-03']?.claude).toEqual([
+    expect.objectContaining({ account: 'primary', usedPercent: 23 }),
+    expect.objectContaining({ account: 'secondary', usedPercent: 23 }),
+  ]);
+});
+
 it('collects named Claude and Codex profiles from configured and default paths into version 1', async () => {
   const dedicated = join(root, 'claude-profile.json');
   const codex = join(root, 'codex-profile');

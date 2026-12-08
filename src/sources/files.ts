@@ -1,9 +1,14 @@
 // File mtimes let repeated collection skip old logs without reading their contents.
-import { createReadStream } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { createInterface } from 'node:readline';
+import { constants, createReadStream } from 'node:fs';
+import { open } from 'node:fs/promises';
 import type { z } from 'zod';
 import { walkFiles } from '../io/walk.ts';
+
+// Claude Code records can contain base64 images and legitimately reach several MiB.
+const MAX_LOG_LINE_BYTES = 32 * 1024 * 1024;
+const MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
+const LF = 10;
+const CR = 13;
 
 /** Finds recent matching files without following directory symlinks. Missing roots are empty. */
 export async function findFiles(
@@ -21,22 +26,61 @@ export async function findFiles(
   return files.map((file) => file.path);
 }
 
-/** Streams optional CLI logs and propagates read errors so a partial recount cannot replace history. */
-export async function* readLines(path: string, signal?: AbortSignal): AsyncGenerator<string> {
-  signal?.throwIfAborted();
-  const input = createReadStream(path, { encoding: 'utf-8', ...(signal ? { signal } : {}) });
-  const lines = createInterface({ input, crlfDelay: Infinity });
-  try {
-    for await (const line of lines) {
-      signal?.throwIfAborted();
-      yield line;
+function* lineParts(chunk: Buffer, previousCr: boolean): Generator<{ bytes: Buffer; endsLine: boolean }> {
+  let start = 0;
+  for (let end = 0; end < chunk.length; end++) {
+    const byte = chunk[end];
+    if (byte !== LF && byte !== CR) continue;
+    // A CRLF pair counts as a single delimiter even when it spans chunks.
+    if (byte === CR || (end === 0 ? !previousCr : chunk[end - 1] !== CR)) {
+      yield { bytes: chunk.subarray(start, end), endsLine: true };
     }
+    start = end + 1;
+  }
+  if (start < chunk.length) yield { bytes: chunk.subarray(start), endsLine: false };
+}
+
+function decodeLine(parts: Buffer[], size: number): string {
+  return (parts[0] !== undefined && parts.length === 1 ? parts[0] : Buffer.concat(parts, size)).toString('utf8');
+}
+
+/** Streams optional CLI logs, skipping oversized lines and propagating read errors. */
+export async function* readLines(
+  path: string,
+  signal?: AbortSignal,
+  maxBytes = MAX_LOG_LINE_BYTES,
+): AsyncGenerator<string> {
+  signal?.throwIfAborted();
+  const input = createReadStream(path, { signal });
+  let parts: Buffer[] = [];
+  let size = 0;
+  let previousCr = false;
+  try {
+    // With no encoding set, the stream emits Buffers.
+    for await (const chunk of input as AsyncIterable<Buffer>) {
+      signal?.throwIfAborted();
+      for (const { bytes, endsLine } of lineParts(chunk, previousCr)) {
+        if (size <= maxBytes) {
+          size += bytes.length;
+          if (size > maxBytes) parts = [];
+          else if (bytes.length > 0) parts.push(bytes);
+        }
+        if (!endsLine) continue;
+        const line = size <= maxBytes ? decodeLine(parts, size) : null;
+        parts = [];
+        size = 0;
+        signal?.throwIfAborted();
+        if (line !== null) yield line;
+      }
+      previousCr = chunk.at(-1) === CR;
+    }
+    signal?.throwIfAborted();
+    if (size > 0 && size <= maxBytes) yield decodeLine(parts, size);
   } catch (error) {
     signal?.throwIfAborted();
     // Optional logs may disappear while their owning CLI rotates them.
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
   } finally {
-    lines.close();
     input.destroy();
   }
   signal?.throwIfAborted();
@@ -61,9 +105,36 @@ export async function* readJsonLines<T>(path: string, schema: z.ZodType<T>, sign
 }
 
 /** Reads and schema-parses an optional JSON snapshot, returning null for invalid input. */
-export async function readJsonFile<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T | null> {
+export async function readJsonFile<T>(
+  path: string,
+  schema: z.ZodType<T>,
+  signal?: AbortSignal,
+  maxBytes = MAX_SNAPSHOT_BYTES,
+): Promise<T | null> {
   signal?.throwIfAborted();
-  const text = await readFile(path, { encoding: 'utf-8', ...(signal ? { signal } : {}) }).catch(() => null);
-  signal?.throwIfAborted();
-  return text === null ? null : parseJson(text, schema);
+  try {
+    const file = await open(path, process.platform === 'win32' ? 'r' : constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      signal?.throwIfAborted();
+      if (!info.isFile() || info.size > maxBytes) return null;
+
+      // The inclusive end reads one extra byte to detect growth after stat.
+      const input = file.createReadStream({ start: 0, end: maxBytes, signal });
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of input as AsyncIterable<Buffer>) {
+        size += chunk.length;
+        if (size > maxBytes) return null;
+        chunks.push(chunk);
+      }
+      signal?.throwIfAborted();
+      return parseJson(Buffer.concat(chunks, size).toString('utf8'), schema);
+    } finally {
+      await file.close();
+    }
+  } catch {
+    signal?.throwIfAborted();
+    return null;
+  }
 }

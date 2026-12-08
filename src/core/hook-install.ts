@@ -61,11 +61,23 @@ function* statements(input: string): Generator<Statement> {
   if (start !== undefined) yield { start, end };
 }
 
-// Basic quoted keys can spell each letter of tui with a Unicode escape.
-const TUI_KEY = String.raw`(?:tui|'tui'|"(?:t|\\u0074|\\U00000074)(?:u|\\u0075|\\U00000075)(?:i|\\u0069|\\U00000069)")`;
-const TUI_HEADER = new RegExp(String.raw`^\[[ \t]*${TUI_KEY}[ \t]*\]$`, 'u');
-const TUI_ASSIGNMENT = new RegExp(String.raw`^${TUI_KEY}[ \t]*[.=]`, 'u');
-const STATUS_LINE_KEY = /^(?:status_line|"status_line"|'status_line')[ \t]*=[ \t]*/;
+const TOML_KEY = String.raw`([A-Za-z0-9_-]+|"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*')`;
+const TABLE_HEADER = new RegExp(String.raw`^\[[ \t]*${TOML_KEY}[ \t]*\]$`, 'u');
+const KEY_PREFIX = new RegExp(String.raw`^${TOML_KEY}[ \t]*[.=]`, 'u');
+const SIMPLE_ASSIGNMENT = new RegExp(String.raw`^${TOML_KEY}[ \t]*=[ \t]*`, 'u');
+
+function decodeKey(key: string | undefined): string | undefined {
+  if (key?.startsWith("'")) return key.slice(1, -1);
+  if (!key?.startsWith('"')) return key;
+  // Only Unicode escapes can decode to a character in the keys we edit.
+  return key
+    .slice(1, -1)
+    .replace(/\\(?:u([\da-fA-F]{4})|U([\da-fA-F]{8})|.)/gu, (escape, short: unknown, long: unknown) => {
+      const digits = typeof short === 'string' ? short : typeof long === 'string' ? long : '';
+      const value = Number.parseInt(digits, 16);
+      return value <= 0x10ffff ? String.fromCodePoint(value) : escape;
+    });
+}
 
 /** Edit the [tui] assignment in place, or return null for a top-level tui key. */
 export function updateCodexStatusLine(input: string): string | null {
@@ -76,14 +88,14 @@ export function updateCodexStatusLine(input: string): string | null {
   for (const statement of statements(input)) {
     const text = input.slice(statement.start, statement.end);
     if (header === undefined) {
-      if (TUI_HEADER.test(text)) header = statement;
+      if (decodeKey(TABLE_HEADER.exec(text)?.[1]) === 'tui') header = statement;
       if (text.startsWith('[')) atRoot = false;
-      if (atRoot && TUI_ASSIGNMENT.test(text)) return null;
+      if (atRoot && decodeKey(KEY_PREFIX.exec(text)?.[1]) === 'tui') return null;
       continue;
     }
     if (text.startsWith('[')) break;
-    const key = STATUS_LINE_KEY.exec(text);
-    if (key !== null) {
+    const key = SIMPLE_ASSIGNMENT.exec(text);
+    if (key !== null && decodeKey(key[1]) === 'status_line') {
       const value = definition.slice('status_line = '.length);
       return input.slice(0, statement.start + key[0].length) + value + input.slice(statement.end);
     }

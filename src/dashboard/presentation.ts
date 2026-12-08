@@ -1,4 +1,5 @@
 import { barChart, sparkline } from './charts.ts';
+import { workspaceSourceSchema } from '../core/ledger/schema.ts';
 import { modelColors, seriesColor } from './colors.ts';
 import { formatCollectionTime, formatNumber, formatUsd } from './format.ts';
 import { ageLabel, dayLabel, label, messages, sourceLabel } from './i18n.ts';
@@ -11,6 +12,7 @@ import type { DashboardView, Group, Metric, RangeView } from './types.ts';
 /** Preformatted range panels shared by static and client rendering. */
 export interface RangePresentation {
   readonly matrix: ViewNode;
+  readonly workspaces?: ViewNode;
   readonly kpis: ViewNode;
   readonly share: ViewNode;
   readonly charts: Readonly<Record<Group, { readonly bars: ViewNode; readonly legend: ViewNode }>>;
@@ -108,6 +110,34 @@ function matrix(range: RangeView, ctx: Context): ViewNode {
   ]);
 }
 
+function workspaceTable(rows: NonNullable<RangeView['workspaces']>, lang: DashboardInput['lang']): ViewNode {
+  const t = messages(lang);
+  if (rows.length === 0) return h('p', { class: 'note' }, t.noData);
+  const sources = workspaceSourceSchema.options;
+  return h('table', { class: 'matrix-table' }, [
+    h('thead', {}, [
+      h('tr', {}, [
+        h('th', { scope: 'col' }, t.workspace),
+        ...sources.map((source) => h('th', { scope: 'col', class: 'n' }, sourceLabel(source, lang))),
+        h('th', { scope: 'col', class: 'n' }, t.total),
+      ]),
+    ]),
+    h(
+      'tbody',
+      {},
+      rows.map((row) =>
+        h('tr', {}, [
+          h('th', { scope: 'row' }, row.label),
+          ...sources.map((source) =>
+            h('td', { class: 'n' }, row.sources[source] === undefined ? '–' : formatNumber(row.sources[source])),
+          ),
+          h('td', { class: 'n' }, formatNumber(row.tokens)),
+        ]),
+      ),
+    ),
+  ]);
+}
+
 function collectionCells(input: DashboardInput): ReadonlyMap<string, ViewNode> {
   const { collectionStopped } = messages(input.lang);
   return new Map(
@@ -182,6 +212,7 @@ function chartPanels(range: RangeView, ctx: Context, group: Group) {
 function prepareRange(range: RangeView, ctx: Context): RangePresentation {
   return {
     matrix: matrix(range, ctx),
+    ...(range.workspaces === undefined ? {} : { workspaces: workspaceTable(range.workspaces, ctx.input.lang) }),
     kpis: kpiPanels(range, ctx.input),
     share: share(range, ctx),
     charts: {
@@ -225,11 +256,12 @@ export function dashboardPayload(data: DashboardPresentation) {
   return {
     ranges: Object.fromEntries(
       RANGE_DAYS.map((days) => {
-        const { matrix, kpis, share, charts, title } = data.ranges[days];
+        const { matrix, workspaces, kpis, share, charts, title } = data.ranges[days];
         return [
           days,
           {
             matrix: nodeTuple(matrix),
+            ...(workspaces === undefined ? {} : { workspaces: nodeTuple(workspaces) }),
             kpis: nodeTuple(kpis),
             share: nodeTuple(share),
             charts: Object.fromEntries(

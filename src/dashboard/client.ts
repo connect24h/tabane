@@ -39,6 +39,7 @@ export const CLIENT_SCRIPT = `(function () {
     range = value;
     var selected = data.ranges[range];
     ['matrix', 'kpis', 'share'].forEach(function (id) { replace(id, selected[id]); });
+    if (selected.workspaces) replace('herdr-workspaces', selected.workspaces);
     drawBars();
   });
   controls('data-group', function (value) {

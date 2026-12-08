@@ -1,4 +1,5 @@
 import { agyStatusText, claudeStatusText, saveAgyStatus, saveClaudeStatus } from '../../app/hook.ts';
+import { captureHookWorkspaces } from '../../app/herdr-workspaces.ts';
 import { idSchema } from '../../core/usage.ts';
 import { TabaneError } from '../../core/errors.ts';
 import { parseOptions } from '../args.ts';
@@ -76,7 +77,7 @@ export async function hookCommand(args: readonly string[], io: CliIO): Promise<n
   if (values.help) {
     io.stdout.write(
       'Usage: tabane hook claude-statusline [--account <id>] [--print|--rich]\n' +
-        '       tabane hook agy-statusline [--print|--rich]\n' +
+        '       tabane hook agy-statusline [--account <id>] [--print|--rich]\n' +
         'Read status or usage JSON from stdin. --print shows window percentages and --rich adds session metrics.\n' +
         INSTALL_USAGE +
         '\n',
@@ -90,9 +91,13 @@ export async function hookCommand(args: readonly string[], io: CliIO): Promise<n
     const input = await readStdin(io);
     const provider = target === 'agy-statusline' ? 'agy' : 'claude';
     const account = idSchema.safeParse(values.account).data;
-    const saved = await (
-      provider === 'agy' ? saveAgyStatus(input, io.context) : saveClaudeStatus(input, io.context, { account })
-    ).catch(() => false);
+    const [saved] = await Promise.all([
+      (provider === 'agy'
+        ? saveAgyStatus(input, io.context, { account })
+        : saveClaudeStatus(input, io.context, { account })
+      ).catch(() => false),
+      captureHookWorkspaces(io.context),
+    ]);
     if (values.rich) {
       const { richStatusline } = await import('../../app/statusline.ts');
       const text = await richStatusline(input, provider, io.context);

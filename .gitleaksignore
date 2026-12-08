@@ -1,0 +1,2 @@
+# Synthetic test credential in history (see src/sources/openrouter/openrouter.test.ts, marked gitleaks:allow since fc7098b).
+deea8539e18bbc6499f89ac8db34522eed604dad:src/sources/openrouter/openrouter.test.ts:generic-api-key:160

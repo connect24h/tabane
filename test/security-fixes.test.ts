@@ -1,6 +1,6 @@
 // Regression tests for findings of the pre-release security review.
 
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -23,6 +23,14 @@ afterAll(async () => {
 describe('inside-folder check', () => {
   it('treats a folder named "..evil" as inside the storage folder', async () => {
     expect(await isInsideDir(join(root, 'storage', '..evil', 'plugin.mjs'), join(root, 'storage'))).toBe(true);
+  });
+
+  it('resolves a missing child through a symlinked parent before comparing', async () => {
+    await mkdir(join(root, 'real', 'storage', '..evil'), { recursive: true });
+    await symlink(join(root, 'real'), join(root, 'link'), 'dir');
+    const parent = join(root, 'link', 'storage');
+    expect(await isInsideDir(join(parent, '..evil', 'missing.mjs'), parent)).toBe(true);
+    expect(await isInsideDir(join(root, 'link', 'outside', 'missing.mjs'), parent)).toBe(false);
   });
 
   it('treats a sibling folder as outside', async () => {

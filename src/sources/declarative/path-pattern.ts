@@ -1,9 +1,9 @@
 // Path patterns for declarative sources: an absolute path (or ~/...) whose segments may use
 // `*` (any characters within a segment), `?` (one character) and `**` (any number of directories).
 
-import { isAbsolute, normalize, relative, sep } from 'node:path';
+import { relative } from 'node:path';
 import { TabaneError } from '../../core/errors.ts';
-import { expandHome } from '../../io/paths.ts';
+import { expandHome, pathModule } from '../../io/paths.ts';
 import { walkFiles } from '../../io/walk.ts';
 import type { WalkFile } from '../../io/walk.ts';
 
@@ -30,16 +30,19 @@ function segmentRegExp(segment: string): string {
  * Compiles a pattern. `~/` expands to `homeDir`.
  * @throws TabaneError SOURCE_INVALID when the pattern is not absolute
  */
-export function compilePathPattern(pattern: string, homeDir: string): PathPattern {
-  const expanded = expandHome(pattern, homeDir, sep === '\\' ? 'win32' : 'linux');
-  if (!isAbsolute(expanded)) {
+export function compilePathPattern(pattern: string, homeDir: string, platform = process.platform): PathPattern {
+  const path = pathModule(platform);
+  const expanded = expandHome(pattern, homeDir, platform);
+  if (!path.isAbsolute(expanded)) {
     throw new TabaneError('SOURCE_INVALID', 'source path must be absolute or start with ~/');
   }
-  const segments = normalize(expanded).split(/[\\/]+/);
+  const normalized = path.normalize(expanded);
+  // Keep drive and UNC roots intact even when the first path segment is a wildcard.
+  const { root } = path.parse(normalized);
+  const segments = normalized.slice(root.length).split(/[\\/]+/);
   const firstWild = segments.findIndex((segment) => WILDCARD.test(segment));
   const literal = firstWild === -1 ? segments.slice(0, -1) : segments.slice(0, firstWild);
-  // On POSIX the first segment of "/a/b" is "", so an empty join means the root directory.
-  const base = literal.join(sep) || sep;
+  const base = root + literal.join(path.sep);
   const rest = firstWild === -1 ? segments.slice(-1) : segments.slice(firstWild);
   // "logs/**" means every file below logs, the same as "logs/**/*".
   if (rest.at(-1) === '**') rest.push('*');

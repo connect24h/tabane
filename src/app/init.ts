@@ -2,16 +2,17 @@
 // dashboard machine, the dashboard key, then writes a minimal config. Existing keys and configs are
 // never overwritten.
 
-import { lstat } from 'node:fs/promises';
-import { join } from 'node:path';
-import { configDir, configPath } from '../config/paths.ts';
+import { lstat, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { parseConfig } from '../config/load.ts';
+import { configPath } from '../config/paths.ts';
 import { TabaneError } from '../core/errors.ts';
 import { idSchema } from '../core/usage.ts';
 import { isValidTimeZone } from '../core/time.ts';
 import { formatIdentityFile, generateKeyPair, isRecipient } from '../crypto/age.ts';
 import type { StorageConfig } from '../storage/store.ts';
 import type { AppContext } from './context.ts';
-import { createPrivateFile } from '../io/files.ts';
+import { createPrivateFile, readBoundedTextFile } from '../io/files.ts';
 import { expandHome } from '../io/paths.ts';
 
 /** Expands home shorthand for CLI setup while keeping io behind the app boundary. */
@@ -28,6 +29,10 @@ export interface InitOptions {
   readonly timeZone: string;
   /** The dashboard's public key (age1...). Omit on the dashboard machine to create its key here. */
   readonly dashboardRecipient?: string;
+  /** One confirmed name per source for otherwise unlabelled readings. */
+  readonly accountAliases?: Readonly<Record<string, string>>;
+  /** Optional JSON file containing the sources configuration object and named profiles. */
+  readonly sourceConfig?: string;
 }
 
 /** Created file locations and public recipients; private identities are never returned. */
@@ -53,13 +58,23 @@ async function createKey(path: string, label: string): Promise<string> {
   return pair.recipient;
 }
 
-async function requireMissingConfig(path: string): Promise<void> {
+/** Rejects setup when this machine already has a configuration. */
+export async function requireMissingConfig(path: string): Promise<void> {
   try {
     await lstat(path);
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
   }
   throw new TabaneError('CONFIG_INVALID', `${path} already exists; edit it instead of running init again`);
+}
+
+async function readSourceConfig(path: string, ctx: AppContext): Promise<unknown> {
+  try {
+    const contents = await readBoundedTextFile(expandAppHome(path, ctx), ctx.environment.platform, 1024 * 1024);
+    return JSON.parse(contents.replace(/^\uFEFF/, '')) as unknown;
+  } catch {
+    throw new TabaneError('CONFIG_INVALID', 'Cannot read --source-config as a JSON sources configuration');
+  }
 }
 
 /** Validates first-time setup before creating private machine/dashboard keys and configuration. */
@@ -75,38 +90,79 @@ export async function initMachine(options: InitOptions, ctx: AppContext): Promis
   }
   if (!isValidTimeZone(options.timeZone))
     throw new TabaneError('CONFIG_INVALID', 'timeZone must be an IANA time zone such as Europe/Berlin');
-  const dir = configDir(ctx.environment);
   const path = configPath(ctx.environment);
   await requireMissingConfig(path);
-
-  const machineKeyFile = join(dir, 'machine.key');
-  const machineRecipient = await createKey(machineKeyFile, `tabane machine key (${options.env})`);
-
-  let dashboardRecipient = options.dashboardRecipient;
-  let dashboardKeyFile: string | undefined;
-  if (dashboardRecipient === undefined) {
-    dashboardKeyFile = join(dir, 'dashboard.key');
-    dashboardRecipient = await createKey(dashboardKeyFile, 'tabane dashboard key');
-  }
-
-  const config = {
+  const baseConfig = {
     env: options.env,
     timeZone: options.timeZone,
     storage: options.storage,
-    encryption: { recipients: [dashboardRecipient], identityFile: machineKeyFile },
-    ...(dashboardKeyFile === undefined ? {} : { dashboard: { identityFile: dashboardKeyFile } }),
+    ...(options.accountAliases !== undefined && Object.keys(options.accountAliases).length > 0
+      ? { accountAliases: { [options.env]: options.accountAliases } }
+      : {}),
+    ...(options.sourceConfig === undefined ? {} : { sources: await readSourceConfig(options.sourceConfig, ctx) }),
   };
   try {
-    await createPrivateFile(path, `${JSON.stringify(config, null, 2)}\n`);
-  } catch {
-    throw new TabaneError('CONFIG_INVALID', `${path} already exists; edit it instead of running init again`);
+    parseConfig(
+      { ...baseConfig, encryption: { enabled: false } },
+      { ...ctx.environment, localTimeZone: ctx.localTimeZone },
+    );
+  } catch (error) {
+    if (options.sourceConfig === undefined || !(error instanceof TabaneError) || error.code !== 'CONFIG_INVALID') {
+      throw error;
+    }
+    // Issue messages and paths can contain arbitrary strings from the imported document.
+    throw new TabaneError('CONFIG_INVALID', 'Invalid --source-config; expected a supported sources configuration');
   }
 
-  return {
-    configPath: path,
-    machineKeyFile,
-    machineRecipient,
-    dashboardRecipient,
-    ...(dashboardKeyFile === undefined ? {} : { dashboardKeyFile }),
-  };
+  return createInitialFiles(path, options, baseConfig);
+}
+
+async function createInitialFiles(path: string, options: InitOptions, baseConfig: object): Promise<InitResult> {
+  const dir = dirname(path);
+  const machineKeyFile = join(dir, 'machine.key');
+  const createdKeys: string[] = [];
+  try {
+    const machineRecipient = await createKey(machineKeyFile, `tabane machine key (${options.env})`);
+    createdKeys.push(machineKeyFile);
+
+    let dashboardRecipient = options.dashboardRecipient;
+    let dashboardKeyFile: string | undefined;
+    if (dashboardRecipient === undefined) {
+      dashboardKeyFile = join(dir, 'dashboard.key');
+      dashboardRecipient = await createKey(dashboardKeyFile, 'tabane dashboard key');
+      createdKeys.push(dashboardKeyFile);
+    }
+
+    const config = {
+      ...baseConfig,
+      encryption: { recipients: [dashboardRecipient], identityFile: machineKeyFile },
+      ...(dashboardKeyFile === undefined ? {} : { dashboard: { identityFile: dashboardKeyFile } }),
+    };
+    try {
+      await createPrivateFile(path, `${JSON.stringify(config, null, 2)}\n`);
+    } catch (error) {
+      const message =
+        error instanceof Error && 'code' in error && error.code === 'EEXIST'
+          ? `${path} already exists; edit it instead of running init again`
+          : `Cannot write configuration at ${path}`;
+      throw new TabaneError('CONFIG_INVALID', message);
+    }
+    return {
+      configPath: path,
+      machineKeyFile,
+      machineRecipient,
+      dashboardRecipient,
+      ...(dashboardKeyFile === undefined ? {} : { dashboardKeyFile }),
+    };
+  } catch (error) {
+    // Keep the exclusive machine key in place until all other keys have been rolled back.
+    const failedKeys: string[] = [];
+    for (const key of createdKeys.reverse()) {
+      await rm(key, { force: true }).catch(() => {
+        failedKeys.push(key);
+      });
+    }
+    if (failedKeys.length > 0) throw new TabaneError('CONFIG_INVALID', 'Cannot remove all keys created by init');
+    throw error;
+  }
 }

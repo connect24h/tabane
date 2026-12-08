@@ -114,9 +114,12 @@ describe('records', () => {
 });
 
 describe('compilePathPattern', () => {
+  const home = join(tmpdir(), 'synthetic-home');
+  const logs = join(tmpdir(), 'synthetic-logs');
+
   it('splits a literal base from the wildcard part', () => {
-    const pattern = compilePathPattern('/data/logs/**/*.jsonl', '/home/user');
-    expect(pattern.base).toBe('/data/logs');
+    const pattern = compilePathPattern(join(logs, '**', '*.jsonl'), home);
+    expect(pattern.base).toBe(logs);
     expect(pattern.recursive).toBe(true);
     expect(pattern.matches('a.jsonl')).toBe(true);
     expect(pattern.matches('x/y/a.jsonl')).toBe(true);
@@ -124,27 +127,39 @@ describe('compilePathPattern', () => {
   });
 
   it('supports ? and single-level *', () => {
-    const pattern = compilePathPattern('/d/log-?.csv', '/h');
+    const pattern = compilePathPattern(join(logs, 'log-?.csv'), home);
     expect(pattern.recursive).toBe(false);
     expect(pattern.matches('log-1.csv')).toBe(true);
     expect(pattern.matches('log-12.csv')).toBe(false);
-    expect(compilePathPattern('/d/*/u.json', '/h').matches('a/b/u.json')).toBe(false);
+    expect(compilePathPattern(join(logs, '*', 'u.json'), home).matches('a/b/u.json')).toBe(false);
   });
 
   it('treats a trailing ** as every file below', () => {
-    expect(compilePathPattern('/d/**', '/h').matches('a/b/c.txt')).toBe(true);
+    expect(compilePathPattern(join(logs, '**'), home).matches('a/b/c.txt')).toBe(true);
   });
 
   it('matches a literal file and escapes regex characters', () => {
-    const pattern = compilePathPattern('/d/usage(1).json', '/h');
-    expect(pattern.base).toBe('/d');
+    const pattern = compilePathPattern(join(logs, 'usage(1).json'), home);
+    expect(pattern.base).toBe(logs);
     expect(pattern.matches('usage(1).json')).toBe(true);
     expect(pattern.matches('usage1.json')).toBe(false);
   });
 
   it('expands ~/ and rejects relative patterns', () => {
-    expect(compilePathPattern('~/x/*.jsonl', '/home/user').base).toBe('/home/user/x');
-    expect(() => compilePathPattern('logs/*.jsonl', '/h')).toThrow(TabaneError);
+    expect(compilePathPattern('~/x/*.jsonl', home).base).toBe(join(home, 'x'));
+    expect(() => compilePathPattern('logs/*.jsonl', home)).toThrow(TabaneError);
+  });
+
+  it.each([
+    ['D:/**/*.jsonl', 'D:\\'],
+    ['//synthetic/share/**/*.jsonl', '\\\\synthetic\\share\\'],
+    [String.raw`~\logs\**\*.jsonl`, 'C:\\synthetic-home\\logs'],
+  ])('preserves the Windows base for %s', (input, base) => {
+    const pattern = compilePathPattern(input, 'C:\\synthetic-home', 'win32');
+    expect(pattern.base).toBe(base);
+    expect(pattern.matches('events.jsonl')).toBe(true);
+    expect(pattern.matches('nested\\events.jsonl')).toBe(true);
+    expect(pattern.matches('nested\\events.json')).toBe(false);
   });
 });
 

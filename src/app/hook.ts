@@ -2,11 +2,16 @@
 // that includes rate limits or quota buckets. The matching source reads a small snapshot of
 // limit observations and optional configured pseudonyms.
 
-import { mkdir, rmdir, stat } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import { join } from 'node:path';
 import { stateDir } from '../config/paths.ts';
-import { parseAgyStatusInput } from '../sources/agy/quota.ts';
+import {
+  agyAccountNameSchema,
+  agyStatusEntries,
+  agyStatusFileSchema,
+  hasRecentAgyWindow,
+  parseAgyStatusInput,
+  type AgyStatusEntry,
+} from '../sources/agy/quota.ts';
 import {
   claudeStatusEntries,
   claudeStatusFileSchema,
@@ -18,6 +23,7 @@ import { RESET_TOLERANCE_MS, USAGE_DROP_TOLERANCE } from '../core/limit-cycles.t
 import { idSchema, type Id, type LimitSnapshot, type LimitWindow } from '../core/usage.ts';
 import type { AppContext } from './context.ts';
 import { readBoundedTextFile, writePrivateFile } from '../io/files.ts';
+import { lockSnapshot } from '../io/snapshot-lock.ts';
 
 const CLAUDE_KEYS: Readonly<Record<string, string>> = { '5h': 'five_hour', '7d': 'seven_day' };
 const AGY_KEYS: Readonly<Record<string, string>> = { '5h': 'gemini-5h', '7d': 'gemini-weekly' };
@@ -58,29 +64,9 @@ export function agySnapshotPath(ctx: AppContext): string {
 
 const MAX_CLAUDE_ACCOUNTS = 20;
 const BUCKET_MS = 10 * 60 * 1000;
-const SNAPSHOT_LOCK_STALE_MS = 60_000;
 
 function errorCode(error: unknown): unknown {
   return error instanceof Error && 'code' in error ? error.code : undefined;
-}
-
-async function lockSnapshot(path: string): Promise<string> {
-  const lock = `${path}.lock`;
-  const deadline = Date.now() + 1000;
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  for (;;) {
-    try {
-      await mkdir(lock, { mode: 0o700 });
-      return lock;
-    } catch (error) {
-      if (errorCode(error) !== 'EEXIST' || Date.now() >= deadline) throw error;
-      const info = await stat(lock).catch(() => null);
-      if (info !== null && Date.now() - info.mtimeMs > SNAPSHOT_LOCK_STALE_MS) {
-        await rmdir(lock).catch(() => undefined);
-      }
-      await delay(10);
-    }
-  }
 }
 
 function currentCycle(entry: ClaudeStatusEntry, now: Date) {
@@ -187,7 +173,7 @@ export async function saveClaudeStatus(
   const observedAt = now.toISOString();
   const entry = { ...snapshot, ...(account === undefined ? {} : { account }), observedAt };
   const path = claudeSnapshotPath(ctx);
-  const lock = await lockSnapshot(path);
+  const release = await lockSnapshot(path);
   try {
     const accounts = await previousAccounts(path, ctx.environment.platform, now);
     const slot = slotFor(entry, accounts, now);
@@ -203,7 +189,7 @@ export async function saveClaudeStatus(
       `${JSON.stringify({ ...persistedStatus(entry), accounts: Object.fromEntries(stored) })}\n`,
     );
   } finally {
-    await rmdir(lock);
+    await release();
   }
   return true;
 }
@@ -216,22 +202,73 @@ function regressesAgyCycle(existing: LimitWindow, incoming: LimitWindow, nowMs: 
   );
 }
 
+function parseAgyStatusFile(text: string) {
+  try {
+    return agyStatusFileSchema.safeParse(JSON.parse(text)).data;
+  } catch {
+    return undefined;
+  }
+}
+
+function persistedAgyStatus(entry: AgyStatusEntry) {
+  const quota: Record<string, { remaining_fraction: number; reset_time: string | null }> = {};
+  for (const window of entry.windows) {
+    const key = AGY_KEYS[window.name];
+    if (key === undefined || window.usedPercent === null) continue;
+    const remainingFraction = Math.round((1 - window.usedPercent / 100) * 10_000) / 10_000;
+    quota[key] = { remaining_fraction: remainingFraction, reset_time: window.resetsAt };
+  }
+  return {
+    observedAt: entry.observedAt,
+    ...(entry.account === undefined ? {} : { account: entry.account }),
+    quota,
+  };
+}
+
+function agySlotFor(account: Id | undefined): string {
+  return account === undefined ? 'default' : `acct:${account}`;
+}
+
 /**
  * Saves Antigravity quota buckets from one status-line or `agy usage --json` invocation.
  * Returns false when no quota bucket can update the snapshot.
  */
-export async function saveAgyStatus(stdin: string, ctx: AppContext): Promise<boolean> {
+export async function saveAgyStatus(
+  stdin: string,
+  ctx: AppContext,
+  options: { readonly account?: Id | undefined } = {},
+): Promise<boolean> {
   const snapshot = parseStatus(stdin, parseAgyStatusInput);
   if (snapshot === null) return false;
   const known = snapshot.windows.filter((w) => w.usedPercent !== null);
   if (known.length === 0) return false;
+  const account =
+    agyAccountNameSchema.safeParse(options.account).data ??
+    agyAccountNameSchema.safeParse(ctx.environment.variables.TABANE_ACCOUNT).data;
 
   const path = agySnapshotPath(ctx);
-  const lock = await lockSnapshot(path);
+  const release = await lockSnapshot(path);
   try {
-    const previous = parseStatus(await readSnapshot(path, ctx.environment.platform), parseAgyStatusInput);
     const now = ctx.now();
-    const quota: Record<string, { remaining_fraction: number; reset_time: string | null }> = {};
+    const observedAt = now.toISOString();
+    const rawText = await readSnapshot(path, ctx.environment.platform);
+    const file = parseAgyStatusFile(rawText);
+    const multiMode = account !== undefined || file?.accounts !== undefined;
+
+    const accounts = new Map<string, AgyStatusEntry>();
+    if (file !== undefined) {
+      for (const [, entry] of agyStatusEntries(file)) {
+        if (entry.observedAt === null || entry.windows.length === 0) continue;
+        if (multiMode && !hasRecentAgyWindow(entry, now)) continue;
+        const entrySlot = agySlotFor(entry.account);
+        const existingAt = accounts.get(entrySlot)?.observedAt;
+        if (existingAt == null || existingAt < entry.observedAt) accounts.set(entrySlot, entry);
+      }
+    }
+
+    const slot = agySlotFor(account);
+    const previous = accounts.get(slot);
+    const mergedWindows: LimitWindow[] = [];
     let updated = false;
     for (const incoming of known) {
       const key = AGY_KEYS[incoming.name];
@@ -241,13 +278,30 @@ export async function saveAgyStatus(stdin: string, ctx: AppContext): Promise<boo
       const bucket = retained ? existing : incoming;
       if (bucket.usedPercent === null) continue;
       updated ||= !retained;
-      const remainingFraction = Math.round((1 - bucket.usedPercent / 100) * 10_000) / 10_000;
-      quota[key] = { remaining_fraction: remainingFraction, reset_time: bucket.resetsAt };
+      mergedWindows.push(bucket);
     }
     if (!updated) return false;
-    await writePrivateFile(path, `${JSON.stringify({ observedAt: now.toISOString(), quota })}\n`);
+
+    const nextEntry: AgyStatusEntry = {
+      ...(account === undefined ? {} : { account }),
+      observedAt,
+      windows: mergedWindows,
+      notes: [],
+    };
+    const topLevel = persistedAgyStatus(nextEntry);
+    if (!multiMode) {
+      await writePrivateFile(path, `${JSON.stringify(topLevel)}\n`);
+      return true;
+    }
+
+    accounts.set(slot, nextEntry);
+    const stored = [...accounts]
+      .sort(([, a], [, b]) => (b.observedAt ?? '').localeCompare(a.observedAt ?? ''))
+      .slice(0, MAX_CLAUDE_ACCOUNTS)
+      .map(([key, value]) => [key, persistedAgyStatus(value)] as const);
+    await writePrivateFile(path, `${JSON.stringify({ ...topLevel, accounts: Object.fromEntries(stored) })}\n`);
     return true;
   } finally {
-    await rmdir(lock);
+    await release();
   }
 }

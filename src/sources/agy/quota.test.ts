@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { parseAgyStatusInput, readAgyLimitSnapshot, readAgyLimits } from './quota.ts';
+import { agyStatusEntries, parseAgyStatusInput, readAgyLimitSnapshot, readAgyLimits } from './quota.ts';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -14,6 +14,15 @@ async function setup(): Promise<string> {
   roots.push(root);
   return root;
 }
+
+it('rejects credential-shaped Antigravity labels while retaining the reported quota', () => {
+  const [entry] = agyStatusEntries({
+    account: ['sk', 'a'.repeat(16)].join('-'),
+    quota: { 'gemini-5h': { remaining_fraction: 0.9 } },
+  }).values();
+  expect(entry?.account).toBeUndefined();
+  expect(entry?.windows).toEqual([{ name: '5h', usedPercent: 10, resetsAt: null }]);
+});
 
 it('dates January hits in the following year for logs opened in December', async () => {
   const root = await setup();

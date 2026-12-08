@@ -1,0 +1,52 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.7.0] - 2026-12-08
+
+First public **beta** release. The ledger format may still change before 1.0.
+
+### Added
+
+- Sources: Claude Code, Codex CLI, Antigravity CLI (agy), Grok Build CLI and OpenRouter (opt-in,
+  `credits` or `activity` mode). Token counts, costs and rate-limit usage are recorded where each source
+  provides them.
+- Custom sources: declarative source definitions (`jsonl`, `json`, `csv`) that never run code, tested
+  with `tabane source test`, and local ES module plugins listed by absolute path. Plugins and
+  definitions stored inside the shared storage folder are refused.
+- Encrypted month ledgers: each machine writes `data/<env>/<YYYY-MM>.json.age`, encrypted with age to
+  the dashboard's public key by default. Days already recorded stay in the ledger after a CLI deletes
+  its logs.
+- Storage backends: a git repository, a synced folder (Google Drive, OneDrive, Dropbox, Syncthing, a
+  NAS) or an rclone remote. There is no tabane server and no account.
+- Commands: `init`, `collect`, `preview` (planned ledger changes as JSON, without writing month files),
+  `status`, `watch`, `serve`, `build`, `source test`, `hook` and `doctor`.
+- Dashboard: `tabane build` writes one self-contained HTML file and `tabane serve` serves it on
+  127.0.0.1 behind a random per-start token. It shows account quota cards, work locations, daily tokens
+  and an attention banner, in English or Japanese, loads no external resources, and works with
+  JavaScript disabled in its default view.
+- Multiple accounts: account labels per CLI, registered during `tabane init` or in the config.
+- Goals and warnings: caution and critical thresholds per rate-limit window, pace and projected unused
+  quota, a monthly budget for pay-as-you-go sources, and exit code 2 from `tabane status` at the warning
+  threshold.
+- Status line hooks: `tabane hook install <claude|agy|codex|all>` configures Claude Code, agy and Codex
+  (`--dry-run` previews the settings changes). The Claude Code and agy hooks save rate-limit snapshots
+  and can show them in the terminal with `--print` or `--rich`.
+- Notifications from `tabane watch`: desktop, HTTPS webhook (Slack- or Discord-compatible), Slack bot,
+  agmsg and herdr. With `--ledger`, it checks all machines in shared storage and alerts when a machine
+  stops collecting. Notifications are off by default.
+- herdr workspace attribution (**experimental**, off by default): daily Claude and Codex usage by herdr
+  workspace, written only to encrypted month files.
+
+### Security
+
+- Git storage stages and commits only month files (`YYYY-MM.json`, `YYYY-MM.json.age`) in the
+  machine's own folder, so a key or other stray file placed there is no longer published.
+- Model names that look like credentials or URLs (for example `sk-…`, `xai-…`, `gh*_…`, `xoxb-…`, `scheme://`)
+  are stored as `unknown`.
+- `tabane hook install` writes to the target of a symlinked settings file instead of replacing the
+  link with a regular file.
+- herdr notifications pass the title as the first argument after `show`, which herdr 0.9 requires.

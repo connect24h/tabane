@@ -19,8 +19,10 @@ import {
   type LedgerMonth,
   type LimitObservation,
   type SourceDays,
+  type WorkspaceDays,
 } from './schema.ts';
 import { serializeMonth } from './serialize.ts';
+import { mergeWorkspaceDay } from './workspaces.ts';
 
 /** Number of days recounted on every run; well below the 30 days after which Claude Code deletes old logs. */
 export const RECOUNT_DAYS = 14;
@@ -39,6 +41,7 @@ export interface MergeInput {
   readonly env: Id;
   /** Days counted from the logs that were read this run */
   readonly counted: LedgerDays;
+  readonly workspaces?: WorkspaceDays;
   readonly limits: ReadonlyMap<Id, LimitSnapshot>;
   readonly now: Date;
   readonly timeZone: string;
@@ -148,6 +151,15 @@ export function mergeLedger(input: MergeInput): MergeResult {
     };
   }
 
+  for (const [day, counted] of Object.entries(input.workspaces ?? {})) {
+    const month = monthFor(day);
+    const previous = month.workspaces ?? {};
+    months[month.month] = {
+      ...month,
+      workspaces: { ...previous, [day]: mergeWorkspaceDay(previous[day] ?? {}, counted, day >= windowStart) },
+    };
+  }
+
   for (const [source, snapshot] of limits) {
     for (const [day, observations] of observationsByDay(snapshot, timeZone)) {
       const month = monthFor(day);
@@ -163,10 +175,11 @@ export function mergeLedger(input: MergeInput): MergeResult {
     if (before === month || (before && serializeMonth(before) === serializeMonth(month))) continue;
     const parsed = ledgerMonthSchema.safeParse({ ...month, updatedAt: stamp });
     if (!parsed.success) {
-      throw new TabaneError(
-        'SOURCE_INVALID',
-        `Invalid merged month: ${describeIssues(parsed.error.issues).join(', ')}`,
-      );
+      const issues = parsed.error.issues;
+      const reason = issues.some((issue) => issue.path[0] === 'workspaces')
+        ? 'invalid workspace totals'
+        : describeIssues(issues).join(', ');
+      throw new TabaneError('SOURCE_INVALID', `Invalid merged month: ${reason}`);
     }
     months[key] = parsed.data;
     changed.push(key);

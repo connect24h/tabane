@@ -62,4 +62,11 @@ describe('shared boundary rules', () => {
       expect(storableModelName(model)).toBe('unknown');
     },
   );
+
+  it.each(['sk-' + 'synthetic0000000000000000', 'xai-' + 'synthetic00000000000000'])(
+    'does not store a credential-like model name %s',
+    (model) => {
+      expect(storableModelName(model)).toBe('unknown');
+    },
+  );
 });

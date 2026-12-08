@@ -13,9 +13,10 @@ describe('dashboard language', () => {
     expect(label(messages('ja').remaining, { n: 90 })).toBe('残り 90%');
     expect(label(messages('en').used, { n: 10 })).toBe('10% used');
     expect(label(messages('ja').used, { n: 10 })).toBe('使用 10%');
-    expect(accountLabel({ account: 2, accounts: 2 }, 'en')).toBe('account 2/2');
-    expect(accountLabel({ account: 2, accounts: 2 }, 'ja')).toBe('アカウント2/2');
-    expect(accountLabel({ account: 1, accounts: 1, accountLabel: 'profile-a' }, 'ja')).toBe('profile-a');
+    const account = { account: 2, accounts: 2, envs: ['workstation'] };
+    expect(accountLabel(account, 'en')).toBe('account 2/2 (workstation, name unreported)');
+    expect(accountLabel(account, 'ja')).toBe('アカウント2/2（workstation、名前の報告なし）');
+    expect(accountLabel({ ...account, accountLabel: 'profile-a' }, 'ja')).toBe('profile-a');
   });
   it.each(['en', 'ja'] as const)('formats relative dates in %s', (lang) => {
     expect(ageLabel(null, now, lang)).toBe(messages(lang).unknown);

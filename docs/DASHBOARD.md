@@ -19,9 +19,11 @@ A card shows the remaining quota alongside the used percentage. When tabane can 
 
 ### Account labels and shared locations
 
-Set `sources.claude.account` or `sources.codex.account` for one account per collector, or use the corresponding `accounts` list for multiple profiles. Run Claude's status-line hook with `tabane hook claude-statusline --account <label>` or set `TABANE_ACCOUNT` for the hook process. Use the same pseudonym wherever a provider account is shared. See [multi-account setup](OPERATIONS.md#multiple-claude-or-codex-accounts).
+Set `sources.claude.account` or `sources.codex.account` for one account per collector, or use the corresponding `accounts` list for multiple profiles. Run Claude's status-line hook with `tabane hook claude-statusline --account <label>` or set `TABANE_ACCOUNT` for the hook process. Use the same pseudonym wherever a provider account is shared. Collectors send the pseudonym to the dashboard through the encrypted ledger. See [multi-account setup](OPERATIONS.md#multiple-claude-or-codex-accounts).
 
-For readings without a label, tabane first tracks active cycles per work location. It then compares their latest readings within the same CLI and window, using reset times within five minutes and compatible usage to infer shared accounts. Multiple inferred accounts are numbered (`account 1/2`, `account 2/2`). Each card shows the primary observation's location and age alongside the locations using the quota.
+`accountAliases` maps an environment and source to a confirmed account name. For example, `"accountAliases": { "laptop": { "claude": "primary" }, "desktop": { "claude": "primary" } }` identifies both collectors' unlabelled Claude quotas as `primary`. The dashboard applies this to existing observations when it renders. Add the same entry to each collector's config to include the account name in new ledger observations. Reports that already carry a name keep it. Use this setting when the unlabelled observations for a given environment and source all belong to that account.
+
+For readings without a label, tabane tracks active cycles per work location. It compares the latest readings within the same CLI and window, using reset times within five minutes and compatible usage to infer shared accounts. The heading names the reporting locations and adds a number when it needs to distinguish multiple accounts. When an identical reset time and nearby usage identify one named candidate, the heading labels it as a candidate. Each account keeps its own quota and history. The card footer shows the primary observation's location and age.
 
 ### Bar colours and pace marker
 
@@ -56,6 +58,12 @@ A matrix table with one row per machine (`env`) found in the ledger:
 - **Last day used**: relative date (`Today`, `Yesterday`, or `<n> d ago`) of the machine's most recent recorded activity across all history.
 - **Limit observation**: relative age of the latest rate-limit observation from that machine, marked with a `Stale` badge if older than 6 hours.
 - **Last collection**: the latest `lastCollectedAt` heartbeat, or the latest `updatedAt` if the machine has no heartbeat. The column shows the time in `timeZone` and adds a `stopped` badge when the collection age exceeds `dashboard.staleCollectHours` (default 26, range 1–2,160 hours).
+
+## herdr workspace usage
+
+When the ledger contains workspace totals, this experimental card shows the selected range's Claude
+and Codex tokens by workspace label. Only matched sessions contribute to these figures, so the card
+can show less usage than the all-machine totals.
 
 ## KPI cards
 
@@ -119,7 +127,7 @@ Items listed here include:
 tabane does not display **per-session data** or identifying metadata:
 
 - No individual conversation or session breakdowns, and no session IDs.
-- No prompts, responses, tool outputs, file paths, working directories, or project/repository names.
+- No prompts, responses, tool outputs or paths from session logs. Workspace labels can appear when herdr aggregation was enabled on a collector.
 - No real host names, OS user names, or provider account identifiers.
 
 The ledger and the rendered HTML can reveal activity patterns, tool choices, and costs. The ledger fields are listed in the [architecture guide](ARCHITECTURE.md#ledger-format). If you need per-session inspection on a single machine, run a local log viewer such as `ccusage` or `tokscale` alongside tabane.

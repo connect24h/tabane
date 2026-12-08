@@ -45,6 +45,22 @@ describe('recountStart', () => {
   });
 });
 
+it('replaces recounted workspace usage for one source and preserves older workspace totals', () => {
+  const recent = '2026-12-03';
+  const older = '2026-12-01';
+  const workspaces = { [recent]: { Before: { claude: 8, codex: 2 } }, [older]: { Before: { claude: 5 } } };
+  const initial = merge({ workspaces });
+  const recounted = merge({
+    existing: initial.months,
+    now: new Date('2026-12-15T00:00:00Z'),
+    workspaces: { [recent]: { After: { claude: 10 } }, [older]: { After: { claude: 7, codex: 3 } } },
+  });
+  expect(recounted.months['2026-12']?.workspaces).toEqual({
+    [recent]: { Before: { codex: 2 }, After: { claude: 10 } },
+    [older]: { Before: { claude: 5 }, After: { codex: 3 } },
+  });
+});
+
 describe('aggregateDays', () => {
   it('sums per day in the zone, source and model, counting events and known costs', () => {
     const days = aggregateDays(

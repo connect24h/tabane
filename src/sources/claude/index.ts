@@ -1,9 +1,9 @@
 // Claude Code session usage is recorded on assistant lines in <projects>/**/*.jsonl.
 // Status-line hooks receive rate_limits on stdin and may persist that object as a snapshot.
 // Origin: Claude Code sessions and status-line input observed in local logs, checked 2026-12-03.
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { z } from 'zod';
-import { idSchema, modelNameSchema } from '../../core/usage.ts';
+import { idSchema, modelNameSchema, sessionIdSchema } from '../../core/usage.ts';
 import type { Id, LimitSnapshot, LimitWindow, UsageEvent } from '../../core/usage.ts';
 import { findFiles, readJsonFile, readJsonLines } from '../files.ts';
 import type { Source, SourceContext } from '../source.ts';
@@ -70,6 +70,7 @@ async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): 
     for (const file of files) {
       if (seen.has(file)) continue;
       seen.add(file);
+      const sessionId = sessionIdSchema.safeParse(basename(file, '.jsonl')).data;
       let lineNumber = 0;
       for await (const line of readJsonLines(file, lineSchema, ctx.signal)) {
         lineNumber++;
@@ -92,6 +93,7 @@ async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): 
             output: usage.output_tokens ?? 0,
           },
           costUsd: claudeCostUsd(model, usage),
+          ...(sessionId === undefined ? {} : { sessionId }),
         });
       }
     }

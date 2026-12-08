@@ -134,6 +134,27 @@ it('updates Antigravity usage when the reset moves backward within the same cycl
   expect(JSON.parse(await fixture.read())).toEqual({ observedAt: fixture.ctx.now().toISOString(), quota });
 });
 
+it('stores multiple named Antigravity accounts independently and prevents per-account cycle regression', async () => {
+  const fixture = await snapshotFixture(agySnapshotPath);
+  const alphaQuota = { 'gemini-weekly': agyBucket(0.8, '2026-12-10T00:00:00Z') };
+  const betaQuota = { 'gemini-weekly': agyBucket(0.95, '2026-12-12T00:00:00Z') };
+  expect(await saveAgyStatus(JSON.stringify({ quota: alphaQuota }), fixture.ctx, { account: 'alpha' })).toBe(true);
+  fixture.advance();
+  expect(await saveAgyStatus(JSON.stringify({ quota: betaQuota }), fixture.ctx, { account: 'beta' })).toBe(true);
+  expect(JSON.parse(await fixture.read())).toEqual({
+    observedAt: '2026-12-03T12:01:00.000Z',
+    account: 'beta',
+    quota: betaQuota,
+    accounts: {
+      'acct:beta': { observedAt: '2026-12-03T12:01:00.000Z', account: 'beta', quota: betaQuota },
+      'acct:alpha': { observedAt: '2026-12-03T12:00:00.000Z', account: 'alpha', quota: alphaQuota },
+    },
+  });
+  fixture.advance();
+  const olderBeta = { 'gemini-weekly': agyBucket(0.5, '2026-12-09T00:00:00Z') };
+  expect(await saveAgyStatus(JSON.stringify({ quota: olderBeta }), fixture.ctx, { account: 'beta' })).toBe(false);
+});
+
 function input(used: number, reset = '2026-12-07T00:02:00Z') {
   return JSON.stringify({
     email: 'private email field',

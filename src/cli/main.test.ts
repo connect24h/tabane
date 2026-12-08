@@ -1,11 +1,15 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appConfigPath } from '../app/config.ts';
+import { appConfigPath, loadAppConfig } from '../app/config.ts';
 import type { AppContext } from '../app/context.ts';
+import { loadDashboardInput } from '../app/dashboard-data.ts';
+import { configDir, stateDir } from '../config/paths.ts';
 import { encrypt } from '../crypto/age.ts';
+import * as fileIO from '../io/files.ts';
+import type { CliIO } from './io.ts';
 import { main } from './main.ts';
 
 let home: string;
@@ -14,7 +18,7 @@ let ctx: AppContext;
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'tabane-cli-'));
   ctx = {
-    environment: { platform: 'linux', homeDir: home, variables: {} },
+    environment: { platform: process.platform, homeDir: home, variables: {} },
     localTimeZone: 'UTC',
     now: () => new Date('2026-12-03T12:00:00Z'),
     fetch: () => Promise.reject(new Error('Unexpected network request')),
@@ -26,7 +30,7 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-async function invoke(args: readonly string[], stdin = '', signal?: AbortSignal) {
+async function invoke(args: readonly string[], stdin = '', signal?: AbortSignal, prompt?: CliIO['prompt']) {
   let stdout = '';
   let stderr = '';
   let exitCode = -1;
@@ -47,6 +51,7 @@ async function invoke(args: readonly string[], stdin = '', signal?: AbortSignal)
       exitCode = value;
     },
     ...(signal === undefined ? {} : { signal }),
+    ...(prompt === undefined ? {} : { prompt }),
   });
   expect(exitCode).toBe(code);
   return { code, stdout, stderr };
@@ -93,6 +98,206 @@ describe('CLI', () => {
     expect(result.stdout).toContain('--dashboard-key');
     expect(result.stdout).not.toContain('AGE-SECRET-KEY');
     expect(await readFile(appConfigPath(ctx), 'utf-8')).toContain('"timeZone": "UTC"');
+  });
+
+  it('carries setup account names through status, the first encrypted collection and the dashboard', async () => {
+    const ledgerPath = join(home, 'ledger');
+    expect(
+      (
+        await invoke([
+          'init',
+          '--env',
+          'laptop',
+          '--storage',
+          'folder',
+          '--path',
+          ledgerPath,
+          '--account',
+          'claude=primary',
+          '--account',
+          'agy=gemini-primary',
+        ])
+      ).code,
+    ).toBe(0);
+    await invoke(
+      ['hook', 'claude-statusline'],
+      JSON.stringify({ rate_limits: { five_hour: { used_percentage: 42, resets_at: 1796306400 } } }),
+    );
+    await invoke(
+      ['hook', 'agy-statusline'],
+      JSON.stringify({ quota: { 'gemini-5h': { remaining_fraction: 0.9, reset_time: '2026-12-03T15:00:00Z' } } }),
+    );
+    const status = await invoke(['status']);
+    expect(status.stdout).toContain('claude 5h [primary]');
+    expect(status.stdout).toContain('agy 5h [gemini-primary]');
+    expect((await invoke(['collect', '--no-publish'])).code).toBe(0);
+    expect(await stat(join(ledgerPath, 'data', 'laptop', '2026-12.json.age'))).toBeDefined();
+    const input = await loadDashboardInput(await loadAppConfig(ctx), ctx);
+    expect(input.months[0]?.limits['2026-12-03']).toMatchObject({
+      claude: [{ account: 'primary' }],
+      agy: [{ account: 'gemini-primary' }],
+    });
+    const report = join(home, 'report.html');
+    expect((await invoke(['build', '-o', report])).code).toBe(0);
+    const html = await readFile(report, 'utf-8');
+    expect(html).toContain('<span class="limit-account">primary</span>');
+    expect(html).toContain('<span class="limit-account">gemini-primary</span>');
+  });
+
+  it.each([['sk', 'a'.repeat(16)].join('-'), 'synthetictoken'])(
+    'keeps unregistered Antigravity labels out of status, ledger and HTML',
+    async (account) => {
+      const snapshot = join(home, 'quota.json');
+      const manifest = join(home, 'sources.json');
+      await writeFile(manifest, JSON.stringify({ agy: { snapshot } }));
+      await writeFile(
+        snapshot,
+        JSON.stringify({
+          account,
+          observedAt: '2026-12-03T12:00:00Z',
+          quota: { 'gemini-5h': { remaining_fraction: 0.9, reset_time: '2026-12-03T15:00:00Z' } },
+        }),
+      );
+      expect(
+        (
+          await invoke([
+            'init',
+            '--env',
+            'laptop',
+            '--storage',
+            'folder',
+            '--path',
+            join(home, 'ledger'),
+            '--source-config',
+            manifest,
+          ])
+        ).code,
+      ).toBe(0);
+
+      const status = await invoke(['status']);
+      expect(status.stdout).toContain('agy 5h');
+      expect(status.stdout).not.toContain(account);
+      expect((await invoke(['collect', '--no-publish'])).code).toBe(0);
+      const { months } = await loadDashboardInput(await loadAppConfig(ctx), ctx);
+      const window = months[0]?.limits['2026-12-03']?.agy?.[0];
+      expect(window?.usedPercent).toBe(10);
+      expect(window?.account).toBeUndefined();
+
+      const report = join(home, 'report.html');
+      expect((await invoke(['build', '-o', report])).code).toBe(0);
+      expect(await readFile(report, 'utf-8')).not.toContain(account);
+    },
+  );
+
+  it('reports an unlabelled quota at collection when setup skipped the account name', async () => {
+    await init();
+    await invoke(
+      ['hook', 'claude-statusline'],
+      JSON.stringify({ rate_limits: { five_hour: { used_percentage: 42, resets_at: 1796306400 } } }),
+    );
+    const result = await invoke(['collect', '--no-publish']);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain('claude: quota account label is missing');
+  });
+
+  it('asks for account names when setting up in a terminal and keeps the selected labels', async () => {
+    const prompt = vi.fn((question: string) => Promise.resolve(question.includes('Claude') ? 'team' : ''));
+    const result = await invoke(
+      ['init', '--env', 'laptop', '--storage', 'folder', '--path', join(home, 'ledger')],
+      '',
+      undefined,
+      prompt,
+    );
+    expect(result.code).toBe(0);
+    expect(prompt).toHaveBeenCalled();
+    expect(JSON.parse(await readFile(appConfigPath(ctx), 'utf-8'))).toMatchObject({
+      accountAliases: { laptop: { claude: 'team' } },
+    });
+  });
+
+  it('accepts separately named source profiles at setup and rejects duplicate default names for one source', async () => {
+    const manifest = join(home, 'sources.json');
+    const accounts = [{ name: 'team' }, { name: 'personal', dir: join(home, 'profiles', 'personal') }];
+    const agyAccounts = [{ name: 'gemini-team' }, { name: 'gemini-personal' }];
+    await writeFile(manifest, JSON.stringify({ claude: { accounts }, agy: { accounts: agyAccounts } }));
+    const args = ['init', '--env', 'laptop', '--storage', 'folder', '--path', join(home, 'ledger')];
+    expect((await invoke([...args, '--account', 'claude=team', '--account', 'claude=personal'])).code).toBe(1);
+    await expect(stat(appConfigPath(ctx))).rejects.toThrow();
+    expect((await invoke([...args, '--source-config', manifest])).code).toBe(0);
+    expect(JSON.parse(await readFile(appConfigPath(ctx), 'utf-8'))).toMatchObject({
+      sources: { claude: { accounts }, agy: { accounts: agyAccounts } },
+    });
+    for (const { name } of agyAccounts) {
+      await invoke(
+        ['hook', 'agy-statusline', '--account', name],
+        JSON.stringify({ quota: { 'gemini-weekly': { remaining_fraction: 0.9, reset_time: '2026-12-08T12:00:00Z' } } }),
+      );
+    }
+    expect((await invoke(['collect', '--no-publish'])).code).toBe(0);
+    const input = await loadDashboardInput(await loadAppConfig(ctx), ctx);
+    expect(
+      input.windows
+        .filter(({ source }) => source === 'agy')
+        .map(({ accountLabel }) => accountLabel)
+        .sort(),
+    ).toEqual(['gemini-personal', 'gemini-team']);
+  });
+
+  it.each([
+    ['unknown key', 'synthetic-value'],
+    ['secret format value', ['sk', 'b'.repeat(16)].join('-')],
+  ])('redacts keys and values in --source-config errors for %s', async (_case, value) => {
+    const key = ['sk', 'a'.repeat(16)].join('-');
+    const manifest = join(home, 'sources.json');
+    await writeFile(manifest, JSON.stringify({ agy: { [key]: value } }));
+    const result = await invoke([
+      'init',
+      '--env',
+      'laptop',
+      '--storage',
+      'folder',
+      '--path',
+      join(home, 'ledger'),
+      '--source-config',
+      manifest,
+    ]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('--source-config');
+    expect(result.stderr).not.toContain(key);
+    expect(result.stderr).not.toContain(value);
+    await expect(stat(join(configDir(ctx.environment), 'machine.key'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('rolls back a newly created machine key and can retry after a dashboard key conflict', async () => {
+    const dir = configDir(ctx.environment);
+    const dashboard = join(dir, 'dashboard.key');
+    await mkdir(dir, { recursive: true });
+    await writeFile(dashboard, 'synthetic existing dashboard key', { mode: 0o600 });
+
+    expect((await init()).code).toBe(1);
+    expect(await readdir(dir)).toEqual(['dashboard.key']);
+    expect(await readFile(dashboard, 'utf-8')).toBe('synthetic existing dashboard key');
+
+    await rm(dashboard);
+    expect((await init()).code).toBe(0);
+    expect((await readdir(dir)).sort()).toEqual(['config.json', 'dashboard.key', 'machine.key']);
+  });
+
+  it('rolls back both new keys when a concurrent config appears during init', async () => {
+    const path = appConfigPath(ctx);
+    const original = fileIO.createPrivateFile;
+    const create = vi.spyOn(fileIO, 'createPrivateFile').mockImplementation(async (destination, content) => {
+      if (destination === path) await original(path, 'synthetic existing config');
+      await original(destination, content);
+    });
+    try {
+      expect((await init()).code).toBe(1);
+    } finally {
+      create.mockRestore();
+    }
+
+    expect(await readdir(configDir(ctx.environment))).toEqual(['config.json']);
+    expect(await readFile(path, 'utf-8')).toBe('synthetic existing config');
   });
 
   it.each(
@@ -199,7 +404,7 @@ describe('CLI', () => {
       }),
     );
     expect(hookResult).toEqual({ code: 0, stdout: '5h 10% · 7d 16%\n', stderr: '' });
-    const saved = await readFile(join(home, '.local/state/tabane/agy-status.json'), 'utf-8');
+    const saved = await readFile(join(stateDir(ctx.environment), 'agy-status.json'), 'utf-8');
     expect(saved).not.toContain('/secret/workspace');
     expect(saved).not.toContain('private-conversation-title');
     const status = await invoke(['status']);
@@ -221,10 +426,10 @@ describe('CLI', () => {
     await init();
     const output = join(home, 'report.html');
     await writeFile(output, 'old');
-    await chmod(output, 0o644);
+    if (process.platform !== 'win32') await chmod(output, 0o644);
     expect((await invoke(['build', '-o', output])).code).toBe(0);
     expect(await readFile(output, 'utf-8')).toContain('<!doctype html>');
-    expect((await stat(output)).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect((await stat(output)).mode & 0o777).toBe(0o600);
   });
 
   it('previews canonical months without writing storage and collects on demand', async () => {
@@ -258,7 +463,10 @@ describe('CLI', () => {
     const healthy = await invoke(['doctor']);
     expect(healthy.code).toBe(0);
     expect(healthy.stdout).toContain('ok  storage');
-    await chmod(join(home, '.config', 'tabane', 'machine.key'), 0o644);
+    expect(healthy.stdout).toContain('ok  key');
+    // chmod cannot make a key POSIX group- or world-readable on Windows.
+    if (process.platform === 'win32') return;
+    await chmod(join(configDir(ctx.environment), 'machine.key'), 0o644);
     const unhealthy = await invoke(['doctor']);
     expect(unhealthy.code).toBe(1);
     expect(unhealthy.stdout).toContain('fail  key');
@@ -295,10 +503,10 @@ describe('CLI', () => {
     await invoke(['hook', 'claude-statusline'], '{"rate_limits":{"five_hour":{"used_percentage":93}}}');
     const configFile = appConfigPath(ctx);
     const raw = await readFile(configFile, 'utf-8');
-    await writeFile(configFile, raw.replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"desktop": true},'));
+    await writeFile(configFile, raw.replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"herdr": true},'));
     const failed = await invoke(['watch', '--once']);
     expect(failed.code).toBe(0);
-    expect(failed.stderr).toContain('desktop notification failed');
+    expect(failed.stderr).toContain('herdr: command failed');
     ctx = { ...ctx, run: () => Promise.resolve({ stdout: '' }) };
     const successful = await invoke(['watch', '--once']);
     expect(successful.code).toBe(0);
@@ -316,7 +524,7 @@ describe('CLI', () => {
       file,
       raw
         .replace('"type": "folder",', '"type": "rclone", "remote": "synthetic:ledger",')
-        .replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"desktop": true},'),
+        .replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"herdr": true},'),
     );
     const command = vi.fn<AppContext['run']>().mockResolvedValue({ stdout: '' });
     ctx = { ...ctx, run: command };
@@ -347,7 +555,7 @@ describe('CLI', () => {
       'tabane: codex weekly window account 1/2 72% (caution, resets 2026-12-07 12:00, in 4 d)',
       'tabane: codex weekly window account 2/2 95% (critical, resets 2026-12-07 12:06, in 4 d)',
     ]);
-    expect(command.mock.calls.map(([cmd]) => cmd)).toEqual(['rclone', 'notify-send', 'notify-send']);
+    expect(command.mock.calls.map(([cmd]) => cmd)).toEqual(['rclone', 'herdr', 'herdr']);
     expect((await invoke(['watch', '--ledger', '--once'])).stdout).toBe('');
   });
 
@@ -432,7 +640,7 @@ describe('CLI', () => {
     expect((await invoke(['doctor'])).stdout).toContain('fail  config');
     await init();
     expect((await invoke(['doctor'])).stdout).toContain('fail  storage');
-    await rm(join(home, '.config', 'tabane', 'machine.key'));
+    await rm(join(configDir(ctx.environment), 'machine.key'));
     expect((await invoke(['doctor'])).stdout).toContain('missing or unreadable');
   });
 
@@ -499,7 +707,7 @@ describe('CLI', () => {
     expect(result.stdout).toContain('Machine public key: age1');
     expect(result.stdout).not.toContain('Dashboard public key:');
     const config = await readFile(appConfigPath(ctx), 'utf-8');
-    expect(config).toContain(join(home, 'ledger'));
+    expect(config).toContain(JSON.stringify(join(home, 'ledger')));
     expect(config).toContain(storage === 'git' ? '"branch": "usage"' : '"remote": "nas:tabane"');
   });
 

@@ -4,13 +4,10 @@ import { isBuiltin } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { z } from 'zod';
 
 const SRC = join(import.meta.dirname, '..', 'src');
-const manifest = z
-  .object({ dependencies: z.record(z.string(), z.string()) })
-  .parse(JSON.parse(readFileSync(join(SRC, '..', 'package.json'), 'utf-8')));
-const DEPENDENCIES = Object.keys(manifest.dependencies);
+// These dependencies are bundled into the CLI. The npm package has no install-time dependencies.
+const DEPENDENCIES = ['age-encryption', 'zod'];
 
 interface LayerRule {
   readonly layers: readonly string[];
@@ -29,7 +26,7 @@ const RULES: Readonly<Record<string, LayerRule>> = {
   dashboard: { layers: ['core', 'io'], packages: DEPENDENCIES, builtins: true, dynamic: false },
   app: {
     layers: ['core', 'io', 'sources', 'storage', 'crypto', 'config', 'dashboard'],
-    packages: DEPENDENCIES,
+    packages: [...DEPENDENCIES, 'confbox'],
     builtins: true,
     dynamic: true,
   },

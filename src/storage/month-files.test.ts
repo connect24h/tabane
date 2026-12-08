@@ -78,8 +78,20 @@ describe('month files', () => {
     expect(await readFile(paths[0]!, 'utf8')).toBe(serializeMonth(month));
     const files = await listMonthFiles(root, month.env);
     expect(await readMonthFile(files[0]!, [], { decrypt })).toEqual(month);
-    expect((await stat(paths[0]!)).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect((await stat(paths[0]!)).mode & 0o777).toBe(0o600);
     expect(await readdir(envDir(root, month.env))).toEqual(['2026-12.json']);
+  });
+
+  it('omits workspace labels when exporting an encrypted month to plaintext', async () => {
+    const labelled = { ...month, workspaces: { '2026-12-03': { 'Synthetic workspace': { claude: 15 } } } };
+    const labelledOptions = { ...options, months: { '2026-12': labelled } };
+    const pair = await generateKeyPair();
+    await writeMonths(root, month.env, { ...labelledOptions, recipients: [pair.recipient], encrypt });
+    const [encrypted] = await listMonthFiles(root, month.env);
+    const restored = await readMonthFile(encrypted!, [pair.identity], { decrypt });
+    expect(restored).toEqual(labelled);
+    const [plain] = await writeMonths(root, month.env, { ...options, months: { '2026-12': restored } });
+    expect(await readFile(plain!, 'utf8')).toBe(serializeMonth(month));
   });
 
   it('round trips encrypted data and removes stale files in both directions', async () => {

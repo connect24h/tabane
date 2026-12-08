@@ -70,6 +70,42 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
     snapshot: pathSchema.optional(),
   });
   const codexAccountSchema = z.strictObject({ name: idSchema, dir: pathSchema.optional() });
+  const agyAccountSchema = z.strictObject({
+    name: idSchema,
+    dir: pathSchema.optional(),
+    snapshot: pathSchema.optional(),
+  });
+
+  const agySourceSchema = z
+    .union([
+      z.boolean(),
+      z
+        .strictObject({
+          enabled: z.boolean().default(true),
+          dir: pathSchema.optional(),
+          /** A quota snapshot file written by a status-line script or `agy usage --json` */
+          snapshot: pathSchema.optional(),
+          account: idSchema.optional(),
+          accounts: z
+            .array(agyAccountSchema)
+            .min(1)
+            .max(20)
+            .refine(uniqueAccountNames, 'account names must be unique')
+            .optional(),
+        })
+        .refine(exclusiveAccountOptions, accountOptions)
+        .refine(
+          ({ accounts, dir, snapshot }) => accounts === undefined || (dir === undefined && snapshot === undefined),
+          {
+            path: ['accounts'],
+            error: 'set dir and snapshot on each account profile when using accounts',
+          },
+        )
+        .meta({ not: { anyOf: ['account', 'dir', 'snapshot'].map((field) => ({ required: [field, 'accounts'] })) } }),
+    ])
+    .optional()
+    .transform((value) => (typeof value === 'object' ? value : { enabled: value ?? true }))
+    .readonly();
 
   const claudeSourceSchema = z
     .union([
@@ -175,6 +211,22 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
     .string()
     .max(80)
     .regex(/^(?:[CGD][A-Z0-9]{6,}|#[a-z0-9_-]+)$/, 'must be a Slack channel ID or #name');
+  const agmsgName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, 'must be an agmsg name');
+  const agmsgScript = z
+    .string()
+    .min(1)
+    .max(1024)
+    .refine((value) => path.isAbsolute(value) || value.startsWith('~/'), 'must be an absolute path or start with ~/')
+    .meta({ pattern: String.raw`^(?:~/|/|\\|[A-Za-z]:[/\\])` })
+    .pipe(pathSchema)
+    .prefault('~/.agents/skills/agmsg/scripts/send.sh');
+  const herdrBin = z
+    .string()
+    .min(1)
+    .max(1024)
+    .refine((value) => !value.includes('\0') && path.isAbsolute(value), 'must be an absolute path')
+    .meta({ pattern: String.raw`^(?:/|\\|[A-Za-z]:[/\\])` })
+    .transform((value) => path.normalize(value));
 
   return z
     .strictObject({
@@ -194,12 +246,18 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
         .strictObject({
           claude: claudeSourceSchema,
           codex: codexSourceSchema,
-          agy: builtinSourceSchema,
+          agy: agySourceSchema,
           grok: builtinSourceSchema,
           openrouter: openRouterSchema,
+          herdr: z
+            .strictObject({ enabled: z.boolean().default(false), bin: herdrBin.optional() })
+            .prefault({})
+            .readonly(),
         })
         .prefault({})
         .readonly(),
+      /** Environment -> source -> confirmed account pseudonym for otherwise unlabelled quota observations. */
+      accountAliases: z.record(idSchema, z.record(idSchema, idSchema).readonly()).readonly().default({}),
       /** Declarative source definition files. They never run code. */
       customSources: z.array(pathSchema).max(MAX_CUSTOM_SOURCES).readonly().default([]),
       /** Local code plugins (ES modules). Only files listed here are ever loaded. */
@@ -226,6 +284,11 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
           desktop: z.boolean().default(false),
           /** File (mode 600) holding the webhook URL; the URL itself is a secret */
           webhookUrlFile: pathSchema.optional(),
+          herdr: z.union([z.literal(true), z.strictObject({ bin: herdrBin.optional() }).readonly()]).optional(),
+          agmsg: z
+            .strictObject({ team: agmsgName, from: agmsgName, to: agmsgName, sendScript: agmsgScript })
+            .readonly()
+            .optional(),
           slack: z
             .union([
               z.strictObject({

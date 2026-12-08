@@ -3,15 +3,18 @@
 
 import { basename } from 'node:path';
 import type { Config } from '../config/schema.ts';
+import { labelLimitSnapshot } from '../core/ledger/account-aliases.ts';
 import { aggregateDays } from '../core/ledger/aggregate.ts';
 import { mergeLedger, recountStart, withCollectionHeartbeat } from '../core/ledger/merge.ts';
 import type { LedgerMonth } from '../core/ledger/schema.ts';
+import { aggregateWorkspaces } from '../core/ledger/workspaces.ts';
 import { dayIn, startOfDay } from '../core/time.ts';
 import type { Id, LimitSnapshot, UsageEvent } from '../core/usage.ts';
 import { decrypt, encrypt, recipientOf } from '../crypto/age.ts';
 import { listMonthFiles, readMonthFile, writeMonths } from '../storage/month-files.ts';
 import type { CollectionStore } from '../storage/store.ts';
 import type { AppContext } from './context.ts';
+import { captureHerdrWorkspaces } from './herdr-workspaces.ts';
 import { readIdentities } from './keys.ts';
 import { readSources } from './read-sources.ts';
 import { openConfiguredStore } from './store.ts';
@@ -89,25 +92,38 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const since =
     firstRun || run.backfill === true ? new Date(0) : startOfDay(recountStart(now, config.timeZone), config.timeZone);
 
-  const built = await buildSources(config, ctx);
+  const [built, workspaceLabels] = await Promise.all([
+    buildSources(config, ctx),
+    write ? captureHerdrWorkspaces(config.sources.herdr, ctx, now) : undefined,
+  ]);
   const outcomes = await readSources(built.sources, { since, now });
 
   const events = new Map<Id, readonly UsageEvent[]>();
   const limits = new Map<Id, LimitSnapshot>();
+  const aliases = config.accountAliases[config.env];
   const failures: SourceFailure[] = [];
+  const problems = [...built.problems];
   for (const outcome of outcomes) {
     if (!outcome.ok) {
       failures.push({ id: outcome.id, error: outcome.error });
       continue;
     }
     events.set(outcome.id, outcome.reading.events);
-    if (outcome.reading.limits) limits.set(outcome.id, outcome.reading.limits);
+    if (outcome.reading.limits === undefined) continue;
+    const snapshot = labelLimitSnapshot(outcome.reading.limits, aliases?.[outcome.id]);
+    if (snapshot.windows.some((window) => window.account === undefined && window.usedPercent !== null)) {
+      problems.push(`${outcome.id}: quota account label is missing; set accountAliases or name the source profiles`);
+    }
+    limits.set(outcome.id, snapshot);
   }
 
   const merged = mergeLedger({
     existing,
     env: config.env,
     counted: aggregateDays(events, config.timeZone),
+    ...(recipients !== null && workspaceLabels !== undefined
+      ? { workspaces: aggregateWorkspaces(events, workspaceLabels, config.timeZone) }
+      : {}),
     limits,
     now,
     timeZone: config.timeZone,
@@ -126,7 +142,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
     { env: config.env, now, timeZone: config.timeZone },
     allowIdleHeartbeat,
   );
-  const result = { changed, months, failures, problems: built.problems };
+  const result = { changed, months, failures, problems };
   if (!write) return { ...result, written: [], published: false };
 
   const written =

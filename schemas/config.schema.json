@@ -130,9 +130,33 @@
               "type": "object",
               "properties": {
                 "enabled": { "default": true, "type": "boolean" },
-                "dir": { "type": "string", "minLength": 1, "maxLength": 1024 }
+                "dir": { "type": "string", "minLength": 1, "maxLength": 1024 },
+                "snapshot": { "type": "string", "minLength": 1, "maxLength": 1024 },
+                "account": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
+                "accounts": {
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
+                      "dir": { "type": "string", "minLength": 1, "maxLength": 1024 },
+                      "snapshot": { "type": "string", "minLength": 1, "maxLength": 1024 }
+                    },
+                    "required": ["name"],
+                    "additionalProperties": false
+                  }
+                }
               },
-              "additionalProperties": false
+              "additionalProperties": false,
+              "not": {
+                "anyOf": [
+                  { "required": ["account", "accounts"] },
+                  { "required": ["dir", "accounts"] },
+                  { "required": ["snapshot", "accounts"] }
+                ]
+              }
             }
           ]
         },
@@ -163,9 +187,28 @@
               "additionalProperties": false
             }
           ]
+        },
+        "herdr": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "enabled": { "default": false, "type": "boolean" },
+            "bin": { "type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^(?:/|\\\\|[A-Za-z]:[/\\\\])" }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
+    },
+    "accountAliases": {
+      "default": {},
+      "type": "object",
+      "propertyNames": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
+        "additionalProperties": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" }
+      }
     },
     "customSources": {
       "maxItems": 100,
@@ -194,6 +237,40 @@
       "properties": {
         "desktop": { "default": false, "type": "boolean" },
         "webhookUrlFile": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "herdr": {
+          "anyOf": [
+            { "type": "boolean", "const": true },
+            {
+              "type": "object",
+              "properties": {
+                "bin": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "pattern": "^(?:/|\\\\|[A-Za-z]:[/\\\\])"
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "agmsg": {
+          "type": "object",
+          "properties": {
+            "team": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+            "from": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+            "to": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+            "sendScript": {
+              "default": "~/.agents/skills/agmsg/scripts/send.sh",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "pattern": "^(?:~/|/|\\\\|[A-Za-z]:[/\\\\])"
+            }
+          },
+          "required": ["team", "from", "to"],
+          "additionalProperties": false
+        },
         "slack": {
           "anyOf": [
             {

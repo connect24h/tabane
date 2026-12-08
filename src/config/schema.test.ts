@@ -70,11 +70,13 @@ it('normalizes account profiles and preserves legacy boolean and source options'
       sources: {
         claude: { dir: '~/projects', snapshot: '~/snapshot.json', account: 'alpha' },
         codex: { accounts: [{ name: 'beta', dir: '~/sessions' }, { name: 'gamma' }] },
+        agy: { dir: '~/agy', snapshot: '~/agy-status.json', account: 'delta' },
       },
     }).sources,
   ).toMatchObject({
     claude: { enabled: true, account: 'alpha', dir: '/synthetic/projects', snapshot: '/synthetic/snapshot.json' },
     codex: { enabled: true, accounts: [{ name: 'beta', dir: '/synthetic/sessions' }, { name: 'gamma' }] },
+    agy: { enabled: true, account: 'delta', dir: '/synthetic/agy', snapshot: '/synthetic/agy-status.json' },
   });
   expect(
     configSchema.parse({
@@ -82,15 +84,19 @@ it('normalizes account profiles and preserves legacy boolean and source options'
       sources: {
         claude: { accounts: [{ name: 'alpha', snapshot: '~/snapshot.json' }] },
         codex: { enabled: false, account: 'beta', dir: '~/sessions' },
+        agy: { accounts: [{ name: 'delta', dir: '~/agy-a', snapshot: '~/agy-a.json' }, { name: 'epsilon' }] },
       },
     }).sources,
   ).toMatchObject({
     claude: { accounts: [{ name: 'alpha', snapshot: '/synthetic/snapshot.json' }] },
     codex: { enabled: false, account: 'beta', dir: '/synthetic/sessions' },
+    agy: {
+      accounts: [{ name: 'delta', dir: '/synthetic/agy-a', snapshot: '/synthetic/agy-a.json' }, { name: 'epsilon' }],
+    },
   });
 });
 
-it.each(['claude', 'codex'])('rejects invalid, duplicate, conflicting or out-of-range %s accounts', (source) => {
+it.each(['claude', 'codex', 'agy'])('rejects invalid, duplicate, conflicting or out-of-range %s accounts', (source) => {
   const accounts = Array.from({ length: 21 }, (_, i) => ({ name: `profile-${i}` }));
   const parse = (entry: unknown) => configSchema.safeParse({ ...base, sources: { [source]: entry } }).success;
   expect(parse({ accounts: accounts.slice(0, 20) })).toBe(true);
@@ -105,5 +111,13 @@ it.each(['claude', 'codex'])('rejects invalid, duplicate, conflicting or out-of-
     { accounts: [{ name: 'alpha', dir: 'relative' }] },
   ])
     expect(parse(entry)).toBe(false);
-  expect(parse({ accounts: [{ name: 'alpha', snapshot: '~/snapshot.json' }] })).toBe(source === 'claude');
+  expect(parse({ accounts: [{ name: 'alpha', snapshot: '~/snapshot.json' }] })).toBe(source !== 'codex');
+});
+
+it.each(['dir', 'snapshot'])('rejects a parent Antigravity %s with named accounts', (field) => {
+  const path = '~/profile-input';
+  const accounts = [{ name: 'alpha' }];
+  const parse = (agy: unknown) => configSchema.safeParse({ ...base, sources: { agy } }).success;
+  expect(parse({ accounts, [field]: path })).toBe(false);
+  expect(parse({ accounts: [{ name: 'alpha', [field]: path }] })).toBe(true);
 });

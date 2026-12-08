@@ -107,7 +107,7 @@ function historySeries(accounts: readonly AccountWindow[], lang: Lang) {
     .map((account) => {
       const index = indices.get(account.source) ?? 0;
       indices.set(account.source, index + 1);
-      const name = [sourceLabel(account.source, lang), accountLabel(account, lang)].filter(Boolean).join(' · ');
+      const name = `${sourceLabel(account.source, lang)} · ${accountLabel(account, lang)}`;
       return { account, name, color: accountColor(account.source, index, sources) };
     });
 }

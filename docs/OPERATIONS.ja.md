@@ -58,11 +58,7 @@ git 保存先への操作では、clone の `.git` ディレクトリにある�
 追加先の機械には、ダッシュボード機械の公開鍵（`age1...`）を渡す。
 この公開鍵はダッシュボード機械で `tabane init` を実行したときに表示され、`dashboard.key` のコメント行やダッシュボード機械の `config.json` にある `encryption.recipients` からも確認できる。
 
-1. 新しい機械へ tabane を入れる（Node.js 22.5 以上が必要）。
-
-   ```sh
-   npm install -g tabane
-   ```
+1. 新しい機械でNode.js 22.5以降を用意し、[Gitからのインストール手順](../README.ja.md#インストール)に従う。
 
 2. 共有の保存先を用意する。
    - **git**：非公開の台帳リポジトリを clone し、この機械用の deploy key（または SSH 鍵）を設定する。
@@ -101,6 +97,25 @@ git 保存先への操作では、clone の `.git` ディレクトリにある�
 
 7. `examples/` のひな型を使って、1時間ごとの `tabane collect` を定期実行へ登録する。
 
+## 初期設定でアカウント名を登録する
+
+CLIごとにログイン中のアカウントを確認して仮名を決める。
+同じアカウントを複数の機械で使うときは、仮名をそろえる。
+対話端末で `tabane init` を実行すると、Claude、Codex、Gemini（`agy`）の名前を入力できる。
+使わないCLIはEnterで飛ばせる。
+スクリプトやほかのCLIには、収集元ごとに `--account <source=label>` を指定する。
+
+```sh
+tabane init --env workstation --storage folder --path ~/ledger \
+  --account claude=personal --account codex=personal --account agy=work-gemini
+tabane status --json
+tabane collect
+```
+
+`status` で、その機械が観測した枠とアカウント名を確認できる。
+初回収集から仮名が暗号化台帳に入り、ダッシュボードに反映される。
+名前が付いていない枠がある場合は収集時に警告が出る。
+
 ## Claude と Codex の複数アカウント
 
 1台で CLI ごとに1アカウントを収集する場合は、`sources.claude.account` または `sources.codex.account` に仮名を設定する。
@@ -131,6 +146,17 @@ Claude のステータスラインでは `tabane hook claude-statusline --accoun
 両方を指定した場合はフラグが優先される。
 Claude のプロファイルでは `snapshot` に専用のスナップショットを指定することもできる。
 同じ CLI アカウントを複数の機械で収集するときは、同じ仮名を使う。
+
+初期セットアップでプロファイルを登録するには、例の `sources` の中身を `sources.json` に保存し、`tabane init` に `--source-config sources.json` を付ける。
+収集する機械で `tabane status --json` を実行し、プロファイルごとの名前を確認する。
+
+### Geminiの複数プロファイル
+
+Geminiの複数アカウントは、同じ `sources.json` の `agy.accounts` に定義する。
+各プロファイルに `name` を付け、専用のAntigravityディレクトリを `dir` に、専用の残量スナップショットを `snapshot` に指定できる。
+`agy.accounts` を使う場合は、各プロファイルにパスを設定する。親の `agy.dir` と `agy.snapshot` は併用できない。
+ステータスラインの保存先を共有する場合は、プロファイルごとに `tabane hook agy-statusline --account <name>` で名前を記録する。
+共有のログやスナップショットに名前がない場合は、プロファイルを特定できない。
 
 ## 認証付きでダッシュボード HTML を公開する
 
@@ -341,14 +367,46 @@ Incoming Webhook の代わりに Slack アプリの Bot トークンを使う構
 - **Linux**：`notify-send` を使う（通知デーモンと `DBUS_SESSION_BUS_ADDRESS` などのセッションバスが必要）。
 - **Windows**：デスクトップ通知には対応していないため、Webhook か Slack Bot を使う。
 
+### agmsg への通知
+
+`config.json` に `"notify": { "agmsg": { "team": "team-a", "from": "tabane", "to": "worker-1" } }` を設定します。
+各名前は半角英数字で始め、半角英数字、ピリオド、アンダースコア、ハイフンを使って64文字以内で指定します。設定を省くと無効になります。
+
+tabane は Bash で agmsg の送信スクリプトを実行し、使用枠の通知を送ります。既定のスクリプトは
+`~/.agents/skills/agmsg/scripts/send.sh` です。別の場所にあるスクリプトを使うには、
+`notify.agmsg.sendScript` に絶対パスか `~/` で始まるパスを指定します。収集停止の通知は従来の経路で送ります。
+
+### herdr への通知
+
+`config.json` に `"notify": { "herdr": true }` を設定すると、herdr に使用枠の通知が表示され、
+リクエスト音が鳴ります。既定ではコマンドの検索パスから `herdr` を探します。
+別の実行ファイルを使うには、`notify.herdr` をオブジェクトにして `bin` に絶対パスを指定します。
+収集停止の通知は従来の経路で送ります。設定を省くと無効になります。
+
+## herdr の作業場所別の使用量（実験的）
+
+台帳の暗号化を有効にした収集元で、`config.json` の `sources` に次の設定を追加する。
+
+```json
+{ "herdr": { "enabled": true } }
+```
+
+tabane はコマンドの検索パスから `herdr` を探す。別の実行ファイルを使う場合は、`bin` に絶対パスを指定する。
+`collect` と Claude・Antigravity のステータスラインフックは、`herdr api snapshot` を1秒のタイムアウトで実行する。
+取得に失敗した場合は、保存済みの対応表を使う。権限 600 のローカル状態ファイル `herdr-workspaces.json` は、最終観測から90日以内の対応を最大5,000件保持する。このファイルは台帳の同期対象外となる。
+
+セッション ID を照合できた Claude と Codex のログを作業場所ごとに集計する。通常の合計にはすべてのログを含める。
+再集計では、そのセッションについて最後に観測した作業場所の名前を使う。名前から制御文字と UUID を除き、50文字まで記録する。ダッシュボードでは同じ名前を合算する。
+作業場所別の集計は暗号化した月ファイルに保存する。`tabane preview` と平文の月ファイルでは、この項目を省く。
+
 ## 更新と切り戻し
 
 ### 更新手順
 
-1. 各機械で新しいバージョンを入れる。
+1. [インストール手順](../README.ja.md#インストール)に沿って更新するGitリビジョンをビルドし、各機械にそのアーカイブを入れる。
 
    ```sh
-   npm install -g tabane@latest
+   npm install -g ./tabane.tgz
    ```
 
 2. 設定とローカルの読み取り対象を点検する。
@@ -369,10 +427,10 @@ Incoming Webhook の代わりに Slack アプリの Bot トークンを使う構
 
 ### 切り戻し手順
 
-1. 動作していた以前のバージョンを入れ直す。
+1. 動作を確認済みのGitリビジョンから作ったアーカイブを入れ直す。
 
    ```sh
-   npm install -g tabane@<previous-version>
+   npm install -g ./tabane-previous.tgz
    ```
 
 2. `tabane doctor` を実行する。

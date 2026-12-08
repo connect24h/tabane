@@ -17,6 +17,7 @@ import { configPath } from '../src/config/paths.ts';
 import { loadConfig } from '../src/config/load.ts';
 import type { Config } from '../src/config/schema.ts';
 import { decrypt, generateKeyPair } from '../src/crypto/age.ts';
+import { claudeLine, writeClaudeLog } from './flow-test-fixtures.ts';
 
 const NOW = new Date('2026-12-03T12:00:00Z');
 let home: string;
@@ -35,7 +36,7 @@ function context(calls: FakeCalls, now = NOW): AppContext {
     environment: {
       platform: process.platform,
       homeDir: home,
-      variables: { XDG_CONFIG_HOME: join(home, 'cfg'), XDG_STATE_HOME: join(home, 'state') },
+      variables: { TABANE_CONFIG_DIR: join(home, 'cfg', 'tabane'), TABANE_STATE_DIR: join(home, 'state', 'tabane') },
     },
     localTimeZone: 'Asia/Tokyo',
     now: () => now,
@@ -49,19 +50,6 @@ function context(calls: FakeCalls, now = NOW): AppContext {
 
 const newCalls = (): FakeCalls => ({ fetches: [], commands: [] });
 
-function claudeLine(id: string, at: string, input: number): string {
-  return JSON.stringify({
-    type: 'assistant',
-    timestamp: at,
-    message: {
-      id,
-      role: 'assistant',
-      model: 'claude-opus-5-5',
-      usage: { input_tokens: input, output_tokens: 10, cache_read_input_tokens: 100 },
-    },
-  });
-}
-
 async function saveLimit(usedPercent: number, reset: string | null, ctx: AppContext): Promise<void> {
   const snapshot = {
     rate_limits: {
@@ -72,12 +60,6 @@ async function saveLimit(usedPercent: number, reset: string | null, ctx: AppCont
     },
   };
   expect(await saveClaudeStatus(JSON.stringify(snapshot), ctx)).toBe(true);
-}
-
-async function writeClaudeLog(lines: readonly string[]): Promise<void> {
-  const dir = join(home, '.claude', 'projects', 'synthetic-project');
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, 'session.jsonl'), `${lines.join('\n')}\n`);
 }
 
 async function setUp(ctx: AppContext): Promise<Config> {
@@ -106,7 +88,7 @@ describe('app flow', () => {
   it('collects, encrypts, recounts without changes, and reads back with the dashboard key', async () => {
     const ctx = context(newCalls());
     const config = await setUp(ctx);
-    await writeClaudeLog([
+    await writeClaudeLog(home, [
       claudeLine('m1', '2026-12-02T10:00:00Z', 5),
       claudeLine('m1', '2026-12-02T10:00:01Z', 7), // same message: last line wins
       claudeLine('m2', '2026-12-03T01:00:00Z', 3),
@@ -119,7 +101,9 @@ describe('app flow', () => {
     expect(files).toEqual(['2026-12.json.age']);
     const raw = await readFile(join(home, 'ledger', 'data', 'laptop', '2026-12.json.age'));
     expect(raw.includes('claude-opus-5-5')).toBe(false); // encrypted on disk
-    expect((await stat(join(home, 'ledger', 'data', 'laptop', '2026-12.json.age'))).mode & 0o077).toBe(0);
+    if (process.platform !== 'win32') {
+      expect((await stat(join(home, 'ledger', 'data', 'laptop', '2026-12.json.age'))).mode & 0o077).toBe(0);
+    }
 
     const second = await collect(config, context(newCalls(), new Date('2026-12-03T13:00:00Z')));
     expect(second.changed).toEqual([]);
@@ -135,7 +119,7 @@ describe('app flow', () => {
   it('preview computes without writing anything', async () => {
     const ctx = context(newCalls());
     const config = await setUp(ctx);
-    await writeClaudeLog([claudeLine('m1', '2026-12-02T10:00:00Z', 5)]);
+    await writeClaudeLog(home, [claudeLine('m1', '2026-12-02T10:00:00Z', 5)]);
     const result = await collect(config, ctx, { write: false });
     expect(result.changed).toEqual(['2026-12']);
     await expect(readdir(join(home, 'ledger', 'data', 'laptop'))).rejects.toThrow();
@@ -185,7 +169,7 @@ describe('app flow', () => {
     expect((await watchOnce(withNotify, ctx)).sent).toEqual([]);
   });
 
-  it('refuses a webhook file that other users can read and never prints the URL', async () => {
+  it('checks webhook file permissions only on POSIX and never prints the URL', async () => {
     const calls = newCalls();
     const ctx = context(calls);
     const config = await setUp(ctx);
@@ -198,10 +182,16 @@ describe('app flow', () => {
       ctx,
     );
     const result = await watchOnce({ ...config, notify: { desktop: false, webhookUrlFile: webhookFile } }, ctx);
-    expect(result.sent).toEqual([]);
-    expect(calls.fetches).toEqual([]);
     expect(result.errors.join('\n')).not.toContain('secret-path');
-    if (process.platform !== 'win32') expect(result.errors.join('\n')).toContain('chmod 600');
+    if (process.platform === 'win32') {
+      expect(result.errors).toEqual([]);
+      expect(result.sent).toHaveLength(1);
+      expect(calls.fetches).toHaveLength(1);
+    } else {
+      expect(result.sent).toEqual([]);
+      expect(calls.fetches).toEqual([]);
+      expect(result.errors.join('\n')).toContain('chmod 600');
+    }
   });
 
   it('delivers caution and critical once each, then alerts again after a reset', async () => {
@@ -440,7 +430,7 @@ describe('app flow', () => {
   it('migrates every unchanged plaintext month when encryption is enabled', async () => {
     const ctx = context(newCalls());
     const config = await setUp(ctx);
-    await writeClaudeLog([
+    await writeClaudeLog(home, [
       claudeLine('old', '2026-11-01T10:00:00Z', 5),
       claudeLine('recent', '2026-12-02T10:00:00Z', 7),
     ]);
@@ -458,7 +448,7 @@ describe('app flow', () => {
   it('reencrypts unchanged months for new recipients while retaining the machine key', async () => {
     const ctx = context(newCalls());
     const config = await setUp(ctx);
-    await writeClaudeLog([
+    await writeClaudeLog(home, [
       claudeLine('old', '2026-11-01T10:00:00Z', 5),
       claudeLine('recent', '2026-12-02T10:00:00Z', 7),
     ]);
@@ -566,8 +556,14 @@ describe('app flow', () => {
         args: [
           'copy',
           '--update',
-          '--exclude',
-          '.tabane-*.tmp',
+          '--filter',
+          '- /constructor/**',
+          '--filter',
+          '- /prototype/**',
+          '--filter',
+          String.raw`+ /{{[a-z0-9][a-z0-9-]{0,31}}}/{{\d{4}-(?:0[1-9]|1[0-2])\.json(?:\.age)?}}`,
+          '--filter',
+          '- **',
           '--',
           'synthetic:ledger/data',
           join(home, 'ledger', 'data'),
@@ -579,7 +575,9 @@ describe('app flow', () => {
     expect(calls.commands).toEqual([]);
   });
 
-  it.each(['desktop', 'webhook'])(
+  // Windows has no desktop notifier. Keep exercising command and webhook retries there with herdr.
+  const commandChannel = process.platform === 'linux' || process.platform === 'darwin' ? 'desktop' : 'herdr';
+  it.each([commandChannel, 'webhook'])(
     'retries a failing %s channel without resending the successful channel',
     async (failingChannel) => {
       const calls = newCalls();
@@ -594,13 +592,12 @@ describe('app flow', () => {
         ctx,
       );
       let failing = true;
-      const desktopContext: AppContext = {
+      const notificationContext: AppContext = {
         ...ctx,
-        environment: { ...ctx.environment, platform: 'linux' },
         run: (cmd, args, options) => {
           calls.commands.push({ cmd, args });
-          return failing && failingChannel === 'desktop'
-            ? Promise.reject(new Error('synthetic desktop error'))
+          return failing && failingChannel === commandChannel
+            ? Promise.reject(new Error('synthetic command error'))
             : Promise.resolve({ stdout: String(Object.keys(options).length) });
         },
         fetch: (url, init) => {
@@ -610,16 +607,19 @@ describe('app flow', () => {
           );
         },
       };
-      const notified: Config = { ...config, notify: { desktop: true, webhookUrlFile: webhookFile } };
-      expect((await watchOnce(notified, desktopContext)).errors).toHaveLength(1);
-      expect((await watchOnce(notified, desktopContext)).errors).toHaveLength(1);
+      const notify = { desktop: commandChannel === 'desktop', webhookUrlFile: webhookFile };
+      const notified: Config = { ...config, notify: commandChannel === 'herdr' ? { ...notify, herdr: true } : notify };
+      expect((await watchOnce(notified, notificationContext)).errors).toHaveLength(1);
+      expect((await watchOnce(notified, notificationContext)).errors).toHaveLength(1);
       failing = false;
-      expect((await watchOnce(notified, desktopContext)).errors).toEqual([]);
-      expect(calls.commands).toHaveLength(failingChannel === 'desktop' ? 3 : 1);
+      expect((await watchOnce(notified, notificationContext)).errors).toEqual([]);
+      expect(calls.commands).toHaveLength(failingChannel === commandChannel ? 3 : 1);
       expect(calls.fetches).toHaveLength(failingChannel === 'webhook' ? 3 : 1);
-      expect(calls.commands[0]?.args[0]).toBe('--');
-      await watchOnce(notified, desktopContext);
-      expect(calls.commands).toHaveLength(failingChannel === 'desktop' ? 3 : 1);
+      expect(calls.commands[0]?.args[0]).toBe(
+        commandChannel === 'herdr' ? 'notification' : process.platform === 'darwin' ? '-e' : '--',
+      );
+      await watchOnce(notified, notificationContext);
+      expect(calls.commands).toHaveLength(failingChannel === commandChannel ? 3 : 1);
       expect(calls.fetches).toHaveLength(failingChannel === 'webhook' ? 3 : 1);
     },
   );
