@@ -7,6 +7,7 @@ import { loadAppConfig } from '../src/app/config.ts';
 import type { AppContext } from '../src/app/context.ts';
 import { loadDashboardInput } from '../src/app/dashboard-data.ts';
 import { main } from '../src/cli/main.ts';
+import { stateDir } from '../src/config/paths.ts';
 import { decrypt, parseIdentityFile } from '../src/crypto/age.ts';
 import { renderDashboard } from '../src/dashboard/render.ts';
 import { codexLine } from './flow-test-fixtures.ts';
@@ -17,7 +18,7 @@ let ctx: AppContext;
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'tabane-cli-'));
   ctx = {
-    environment: { platform: 'linux', homeDir: home, variables: {} },
+    environment: { platform: process.platform, homeDir: home, variables: {} },
     localTimeZone: 'UTC',
     now: () => new Date('2026-12-03T12:00:00Z'),
     fetch: () => Promise.reject(new Error('Unexpected network request')),
@@ -141,7 +142,7 @@ describe('herdr workspace collection', () => {
       expect(rawLedger.toLowerCase()).not.toContain(id);
       expect(html.toLowerCase()).not.toContain(id);
     }
-    const snapshot = join(home, '.local', 'state', 'tabane', 'herdr-workspaces.json');
+    const snapshot = join(stateDir(ctx.environment), 'herdr-workspaces.json');
     expect((await stat(snapshot)).mode & 0o777).toBe(0o600);
     expect(await readFile(snapshot, 'utf8')).toContain(claudeSession);
     expect(await readdir(directory)).toEqual(['2026-12.json.age']);
@@ -172,7 +173,7 @@ describe('herdr workspace collection', () => {
       expect(months[0]?.days['2026-12-03']?.claude?.synthetic?.input).toBe(98);
       expect(months[0]?.workspaces).toBeUndefined();
       expect(renderDashboard(input)).not.toContain('id="herdr-workspaces-title"');
-      await expect(stat(join(home, '.local', 'state', 'tabane', 'herdr-workspaces.json'))).rejects.toThrow();
+      await expect(stat(join(stateDir(ctx.environment), 'herdr-workspaces.json'))).rejects.toThrow();
     },
   );
 
@@ -202,7 +203,7 @@ describe('herdr workspace collection', () => {
     const run = vi.fn<AppContext['run']>().mockResolvedValueOnce({ stdout: JSON.stringify({ result: { snapshot } }) });
     run.mockResolvedValue({ stdout: '{"result":{"snapshot":{"agents":[],"workspaces":[]}}}' });
     ctx = { ...ctx, run };
-    const path = join(home, '.local', 'state', 'tabane', 'herdr-workspaces.json');
+    const path = join(stateDir(ctx.environment), 'herdr-workspaces.json');
     expect((await invoke(['hook', 'agy-statusline'], '{}')).code).toBe(0);
     expect(JSON.parse(await readFile(path, 'utf8'))).toHaveLength(5000);
     ctx = { ...ctx, now: () => new Date('2027-03-05T12:00:00Z') };

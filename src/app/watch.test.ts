@@ -44,13 +44,13 @@ async function watchFixture(options: { desktop?: boolean; webhook?: boolean; not
         ...options.notify,
       },
     },
-    { platform: 'linux', homeDir: root, localTimeZone: 'UTC' },
+    { platform: process.platform, homeDir: root, localTimeZone: 'UTC' },
   );
   const fetch = vi.fn<Fetch>().mockImplementation(() => Promise.resolve(Response.json({ ok: true })));
   const run = vi.fn<AppContext['run']>().mockResolvedValue({ stdout: '' });
   const ctx: AppContext = {
     environment: {
-      platform: 'linux',
+      platform: process.platform,
       homeDir: root,
       variables: { TABANE_STATE_DIR: root, BOT_TOKEN: 'synthetic-token' },
     },
@@ -244,7 +244,19 @@ it.each(['window', 'environment'] as const)(
             { env: name, stale: true, lastCollectedAt: '2026-12-04T00:00:00Z', source: 'heartbeat' },
           ]);
     expect.soft(result.sent).toEqual([message]);
-    expect.soft(watch.run).toHaveBeenCalledWith('notify-send', ['--', 'tabane', message], {});
+    if (process.platform === 'linux') {
+      expect.soft(watch.run).toHaveBeenCalledWith('notify-send', ['--', 'tabane', message], {});
+    } else if (process.platform === 'darwin') {
+      expect
+        .soft(watch.run)
+        .toHaveBeenCalledWith(
+          'osascript',
+          ['-e', `display notification ${JSON.stringify(message)} with title "tabane"`],
+          {},
+        );
+    } else {
+      expect.soft(watch.run).not.toHaveBeenCalled();
+    }
     expect.soft(watch.payload(0)).toEqual({
       text,
       content: text,

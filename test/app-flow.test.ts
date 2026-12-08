@@ -36,7 +36,7 @@ function context(calls: FakeCalls, now = NOW): AppContext {
     environment: {
       platform: process.platform,
       homeDir: home,
-      variables: { XDG_CONFIG_HOME: join(home, 'cfg'), XDG_STATE_HOME: join(home, 'state') },
+      variables: { TABANE_CONFIG_DIR: join(home, 'cfg', 'tabane'), TABANE_STATE_DIR: join(home, 'state', 'tabane') },
     },
     localTimeZone: 'Asia/Tokyo',
     now: () => now,
@@ -567,7 +567,9 @@ describe('app flow', () => {
     expect(calls.commands).toEqual([]);
   });
 
-  it.each(['desktop', 'webhook'])(
+  // Windows has no desktop notifier. Keep exercising command and webhook retries there with herdr.
+  const commandChannel = process.platform === 'linux' || process.platform === 'darwin' ? 'desktop' : 'herdr';
+  it.each([commandChannel, 'webhook'])(
     'retries a failing %s channel without resending the successful channel',
     async (failingChannel) => {
       const calls = newCalls();
@@ -582,13 +584,12 @@ describe('app flow', () => {
         ctx,
       );
       let failing = true;
-      const desktopContext: AppContext = {
+      const notificationContext: AppContext = {
         ...ctx,
-        environment: { ...ctx.environment, platform: 'linux' },
         run: (cmd, args, options) => {
           calls.commands.push({ cmd, args });
-          return failing && failingChannel === 'desktop'
-            ? Promise.reject(new Error('synthetic desktop error'))
+          return failing && failingChannel === commandChannel
+            ? Promise.reject(new Error('synthetic command error'))
             : Promise.resolve({ stdout: String(Object.keys(options).length) });
         },
         fetch: (url, init) => {
@@ -598,16 +599,19 @@ describe('app flow', () => {
           );
         },
       };
-      const notified: Config = { ...config, notify: { desktop: true, webhookUrlFile: webhookFile } };
-      expect((await watchOnce(notified, desktopContext)).errors).toHaveLength(1);
-      expect((await watchOnce(notified, desktopContext)).errors).toHaveLength(1);
+      const notify = { desktop: commandChannel === 'desktop', webhookUrlFile: webhookFile };
+      const notified: Config = { ...config, notify: commandChannel === 'herdr' ? { ...notify, herdr: true } : notify };
+      expect((await watchOnce(notified, notificationContext)).errors).toHaveLength(1);
+      expect((await watchOnce(notified, notificationContext)).errors).toHaveLength(1);
       failing = false;
-      expect((await watchOnce(notified, desktopContext)).errors).toEqual([]);
-      expect(calls.commands).toHaveLength(failingChannel === 'desktop' ? 3 : 1);
+      expect((await watchOnce(notified, notificationContext)).errors).toEqual([]);
+      expect(calls.commands).toHaveLength(failingChannel === commandChannel ? 3 : 1);
       expect(calls.fetches).toHaveLength(failingChannel === 'webhook' ? 3 : 1);
-      expect(calls.commands[0]?.args[0]).toBe('--');
-      await watchOnce(notified, desktopContext);
-      expect(calls.commands).toHaveLength(failingChannel === 'desktop' ? 3 : 1);
+      expect(calls.commands[0]?.args[0]).toBe(
+        commandChannel === 'herdr' ? 'notification' : process.platform === 'darwin' ? '-e' : '--',
+      );
+      await watchOnce(notified, notificationContext);
+      expect(calls.commands).toHaveLength(failingChannel === commandChannel ? 3 : 1);
       expect(calls.fetches).toHaveLength(failingChannel === 'webhook' ? 3 : 1);
     },
   );

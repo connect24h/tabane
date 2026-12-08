@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appConfigPath, loadAppConfig } from '../app/config.ts';
 import type { AppContext } from '../app/context.ts';
 import { loadDashboardInput } from '../app/dashboard-data.ts';
+import { configDir, stateDir } from '../config/paths.ts';
 import { encrypt } from '../crypto/age.ts';
 import * as fileIO from '../io/files.ts';
 import type { CliIO } from './io.ts';
@@ -17,7 +18,7 @@ let ctx: AppContext;
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'tabane-cli-'));
   ctx = {
-    environment: { platform: 'linux', homeDir: home, variables: {} },
+    environment: { platform: process.platform, homeDir: home, variables: {} },
     localTimeZone: 'UTC',
     now: () => new Date('2026-12-03T12:00:00Z'),
     fetch: () => Promise.reject(new Error('Unexpected network request')),
@@ -264,11 +265,11 @@ describe('CLI', () => {
     expect(result.stderr).toContain('--source-config');
     expect(result.stderr).not.toContain(key);
     expect(result.stderr).not.toContain(value);
-    await expect(stat(join(home, '.config', 'tabane', 'machine.key'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(join(configDir(ctx.environment), 'machine.key'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('rolls back a newly created machine key and can retry after a dashboard key conflict', async () => {
-    const dir = join(home, '.config', 'tabane');
+    const dir = configDir(ctx.environment);
     const dashboard = join(dir, 'dashboard.key');
     await mkdir(dir, { recursive: true });
     await writeFile(dashboard, 'synthetic existing dashboard key', { mode: 0o600 });
@@ -295,7 +296,7 @@ describe('CLI', () => {
       create.mockRestore();
     }
 
-    expect(await readdir(join(home, '.config', 'tabane'))).toEqual(['config.json']);
+    expect(await readdir(configDir(ctx.environment))).toEqual(['config.json']);
     expect(await readFile(path, 'utf-8')).toBe('synthetic existing config');
   });
 
@@ -403,7 +404,7 @@ describe('CLI', () => {
       }),
     );
     expect(hookResult).toEqual({ code: 0, stdout: '5h 10% · 7d 16%\n', stderr: '' });
-    const saved = await readFile(join(home, '.local/state/tabane/agy-status.json'), 'utf-8');
+    const saved = await readFile(join(stateDir(ctx.environment), 'agy-status.json'), 'utf-8');
     expect(saved).not.toContain('/secret/workspace');
     expect(saved).not.toContain('private-conversation-title');
     const status = await invoke(['status']);
@@ -462,7 +463,7 @@ describe('CLI', () => {
     const healthy = await invoke(['doctor']);
     expect(healthy.code).toBe(0);
     expect(healthy.stdout).toContain('ok  storage');
-    await chmod(join(home, '.config', 'tabane', 'machine.key'), 0o644);
+    await chmod(join(configDir(ctx.environment), 'machine.key'), 0o644);
     const unhealthy = await invoke(['doctor']);
     expect(unhealthy.code).toBe(1);
     expect(unhealthy.stdout).toContain('fail  key');
@@ -499,10 +500,10 @@ describe('CLI', () => {
     await invoke(['hook', 'claude-statusline'], '{"rate_limits":{"five_hour":{"used_percentage":93}}}');
     const configFile = appConfigPath(ctx);
     const raw = await readFile(configFile, 'utf-8');
-    await writeFile(configFile, raw.replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"desktop": true},'));
+    await writeFile(configFile, raw.replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"herdr": true},'));
     const failed = await invoke(['watch', '--once']);
     expect(failed.code).toBe(0);
-    expect(failed.stderr).toContain('desktop notification failed');
+    expect(failed.stderr).toContain('herdr: command failed');
     ctx = { ...ctx, run: () => Promise.resolve({ stdout: '' }) };
     const successful = await invoke(['watch', '--once']);
     expect(successful.code).toBe(0);
@@ -520,7 +521,7 @@ describe('CLI', () => {
       file,
       raw
         .replace('"type": "folder",', '"type": "rclone", "remote": "synthetic:ledger",')
-        .replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"desktop": true},'),
+        .replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"herdr": true},'),
     );
     const command = vi.fn<AppContext['run']>().mockResolvedValue({ stdout: '' });
     ctx = { ...ctx, run: command };
@@ -551,7 +552,7 @@ describe('CLI', () => {
       'tabane: codex weekly window account 1/2 72% (caution, resets 2026-12-07 12:00, in 4 d)',
       'tabane: codex weekly window account 2/2 95% (critical, resets 2026-12-07 12:06, in 4 d)',
     ]);
-    expect(command.mock.calls.map(([cmd]) => cmd)).toEqual(['rclone', 'notify-send', 'notify-send']);
+    expect(command.mock.calls.map(([cmd]) => cmd)).toEqual(['rclone', 'herdr', 'herdr']);
     expect((await invoke(['watch', '--ledger', '--once'])).stdout).toBe('');
   });
 
@@ -636,7 +637,7 @@ describe('CLI', () => {
     expect((await invoke(['doctor'])).stdout).toContain('fail  config');
     await init();
     expect((await invoke(['doctor'])).stdout).toContain('fail  storage');
-    await rm(join(home, '.config', 'tabane', 'machine.key'));
+    await rm(join(configDir(ctx.environment), 'machine.key'));
     expect((await invoke(['doctor'])).stdout).toContain('missing or unreadable');
   });
 
@@ -703,7 +704,7 @@ describe('CLI', () => {
     expect(result.stdout).toContain('Machine public key: age1');
     expect(result.stdout).not.toContain('Dashboard public key:');
     const config = await readFile(appConfigPath(ctx), 'utf-8');
-    expect(config).toContain(join(home, 'ledger'));
+    expect(config).toContain(JSON.stringify(join(home, 'ledger')));
     expect(config).toContain(storage === 'git' ? '"branch": "usage"' : '"remote": "nas:tabane"');
   });
 
