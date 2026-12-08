@@ -220,6 +220,13 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
     .meta({ pattern: String.raw`^(?:~/|/|\\|[A-Za-z]:[/\\])` })
     .pipe(pathSchema)
     .prefault('~/.agents/skills/agmsg/scripts/send.sh');
+  const herdrBin = z
+    .string()
+    .min(1)
+    .max(1024)
+    .refine((value) => !value.includes('\0') && path.isAbsolute(value), 'must be an absolute path')
+    .meta({ pattern: String.raw`^(?:/|\\|[A-Za-z]:[/\\])` })
+    .transform((value) => path.normalize(value));
 
   return z
     .strictObject({
@@ -273,6 +280,7 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
           desktop: z.boolean().default(false),
           /** File (mode 600) holding the webhook URL; the URL itself is a secret */
           webhookUrlFile: pathSchema.optional(),
+          herdr: z.union([z.literal(true), z.strictObject({ bin: herdrBin.optional() }).readonly()]).optional(),
           agmsg: z
             .strictObject({ team: agmsgName, from: agmsgName, to: agmsgName, sendScript: agmsgScript })
             .readonly()

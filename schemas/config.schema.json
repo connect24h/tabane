@@ -228,6 +228,23 @@
       "properties": {
         "desktop": { "default": false, "type": "boolean" },
         "webhookUrlFile": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "herdr": {
+          "anyOf": [
+            { "type": "boolean", "const": true },
+            {
+              "type": "object",
+              "properties": {
+                "bin": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "pattern": "^(?:/|\\\\|[A-Za-z]:[/\\\\])"
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
         "agmsg": {
           "type": "object",
           "properties": {

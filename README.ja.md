@@ -173,6 +173,7 @@ Slack Bot には `chat:write` スコープを付け、投稿先のチャンネ�
 | `goals.cautionPercent`      | `70`    | 「注意（caution）」通知を送る上限使用率（%）。                                                                                                        |
 | `goals.warnPercent`         | `90`    | 「警告（critical）」通知を送る上限使用率（%）。`tabane status` が終了コード 2 を返す閾値。                                                            |
 | `notify.agmsg`              | 未設定  | 使用枠の通知を agmsg に送る。`team`、`from`、`to` を指定し、必要に応じて `sendScript` を指定する。                                                    |
+| `notify.herdr`              | 未設定  | 使用枠の通知を herdr に表示する。`true` を指定するか、`bin` に絶対パスを指定する。                                                                    |
 | `notify.desktop`            | `false` | デスクトップ通知を送る（macOS は `osascript`、Linux は `notify-send`）。                                                                              |
 | `notify.webhookUrlFile`     | 未設定  | HTTPS の Incoming Webhook URL（Slack と Discord 互換）を収めた権限 600 のファイル。                                                                   |
 | `notify.slack.botTokenFile` | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を収めた権限 600 のファイル。                                                          |

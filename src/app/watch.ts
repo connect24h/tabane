@@ -29,7 +29,7 @@ interface Alert {
 }
 
 interface NotificationChannel {
-  readonly name: 'desktop' | 'webhook' | 'slack' | 'agmsg';
+  readonly name: 'desktop' | 'webhook' | 'slack' | 'agmsg' | 'herdr';
   readonly quotaOnly?: true;
   send(message: string): Promise<readonly string[]>;
 }
@@ -38,7 +38,7 @@ const MAX_STATE_BYTES = 1024 * 1024;
 const MAX_NOTIFICATIONS = 1000;
 const STATE_HORIZON_MS = 90 * 24 * 60 * 60 * 1000;
 const MAX_WINDOW_PREFIX_LENGTH = 32 + 1 + 50 + 1 + 32; // Source id, ledger window name and optional account label.
-const notificationKey = /^(desktop|webhook|slack|agmsg)\|(caution|critical|stopped)\|([\s\S]+)$/;
+const notificationKey = /^(desktop|webhook|slack|agmsg|herdr)\|(caution|critical|stopped)\|([\s\S]+)$/;
 const legacyKey = /^(desktop|webhook|slack)\|([\s\S]+)$/;
 const observationCycle = /^(\d{4}-\d{2}-\d{2})(?:@[a-z0-9-]{1,32})?$/;
 const timestampSchema = z.iso.datetime({ offset: true });
@@ -318,6 +318,16 @@ async function notifyAgmsg(
   }
 }
 
+/** Shows a herdr notification with the body bound to a single option. */
+export async function notifyHerdr(message: string, bin: string, run: AppContext['run']): Promise<readonly string[]> {
+  try {
+    await run(bin, ['notification', 'show', `--body=${message}`, '--sound=request', 'tabane'], {});
+    return [];
+  } catch {
+    return ['herdr: command failed'];
+  }
+}
+
 function notificationChannels(config: Config, ctx: AppContext): readonly NotificationChannel[] {
   const channels: NotificationChannel[] = [];
   if (config.notify.desktop && (ctx.environment.platform === 'darwin' || ctx.environment.platform === 'linux')) {
@@ -331,6 +341,11 @@ function notificationChannels(config: Config, ctx: AppContext): readonly Notific
   const agmsg = config.notify.agmsg;
   if (agmsg !== undefined) {
     channels.push({ name: 'agmsg', quotaOnly: true, send: (message) => notifyAgmsg(message, agmsg, ctx) });
+  }
+  const herdr = config.notify.herdr;
+  if (herdr !== undefined) {
+    const bin = (herdr === true ? undefined : herdr.bin) ?? 'herdr';
+    channels.push({ name: 'herdr', quotaOnly: true, send: (message) => notifyHerdr(message, bin, ctx.run) });
   }
   return channels;
 }

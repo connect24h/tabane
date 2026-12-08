@@ -9,7 +9,7 @@ import type { Fetch } from '../core/http.ts';
 import { dashboardInput, ledger } from '../dashboard/test-fixtures.ts';
 import type { AppContext } from './context.ts';
 import { loadDashboardInput } from './dashboard-data.ts';
-import { watchOnce } from './watch.ts';
+import { notifyHerdr, watchOnce } from './watch.ts';
 
 vi.mock('./dashboard-data.ts');
 
@@ -119,6 +119,50 @@ it('returns a fixed agmsg failure and skips collection alerts for agmsg', async 
   ]);
   expect(result.errors).toEqual(['agmsg: command failed']);
   expect(watch.run).toHaveBeenCalledTimes(1);
+});
+
+it('sends the quota alert to herdr in argument order and deduplicates it on disk', async () => {
+  const watch = await watchFixture({ notify: { herdr: true } });
+  const reading = { env: 'machine-a', resetsAt: null };
+  const stopped = {
+    env: 'machine-b',
+    stale: true,
+    lastCollectedAt: '2026-12-04T00:00:00Z',
+    source: 'heartbeat',
+  } as const;
+  await watch.check([reading], NOW, [stopped]);
+  expect(watch.run).toHaveBeenCalledExactlyOnceWith(
+    'herdr',
+    ['notification', 'show', '--body=tabane: claude 5h window 93% (critical)', '--sound=request', 'tabane'],
+    {},
+  );
+  expect((await watch.check([reading], NOW, [stopped])).sent).toEqual([]);
+  expect(watch.run).toHaveBeenCalledTimes(1);
+});
+
+it('passes a dash-prefixed herdr body as one option value', async () => {
+  const run = vi.fn<AppContext['run']>().mockResolvedValue({ stdout: '' });
+  await expect(notifyHerdr('-synthetic alert', 'herdr', run)).resolves.toEqual([]);
+  expect(run).toHaveBeenCalledExactlyOnceWith(
+    'herdr',
+    ['notification', 'show', '--body=-synthetic alert', '--sound=request', 'tabane'],
+    {},
+  );
+});
+
+it('rejects a relative herdr binary setting', async () => {
+  await expect(watchFixture({ notify: { herdr: { bin: '~/herdr' } } })).rejects.toThrow(/absolute path/);
+});
+
+it('returns a fixed herdr notification failure for a configured binary', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-herdr-bin-'));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, 'herdr');
+  const watch = await watchFixture({ notify: { herdr: { bin } } });
+  watch.run.mockRejectedValue(new Error('synthetic private command output'));
+  const result = await watch.check([{ env: 'machine-a', resetsAt: null }]);
+  expect(result.errors).toEqual(['herdr: command failed']);
+  expect(watch.run.mock.calls[0]?.[0]).toBe(bin);
 });
 
 it('deduplicates overlapping reset clusters one-to-one across runs', async () => {

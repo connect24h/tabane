@@ -322,6 +322,13 @@ tabane calls the agmsg send script with Bash to deliver quota alerts. The script
 `~/.agents/skills/agmsg/scripts/send.sh`. Set `notify.agmsg.sendScript` to an absolute path or a path
 starting with `~/` to use a different installation. Collection-stop alerts stay on the existing channels.
 
+### herdr notifications
+
+Set `"notify": { "herdr": true }` in `config.json` to show quota alerts in herdr with the request
+sound. By default, tabane finds `herdr` on the command search path. Set `notify.herdr` to an object
+with an absolute `bin` path to choose a different binary. Collection-stop alerts stay on the existing
+channels. Omit this setting to leave the channel off.
+
 ## Upgrading and rollback
 
 ### Upgrading
