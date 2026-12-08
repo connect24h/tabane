@@ -9,6 +9,7 @@ import { loadDashboardInput } from '../src/app/dashboard-data.ts';
 import { main } from '../src/cli/main.ts';
 import { decrypt, parseIdentityFile } from '../src/crypto/age.ts';
 import { renderDashboard } from '../src/dashboard/render.ts';
+import { codexLine } from './flow-test-fixtures.ts';
 
 let home: string;
 let ctx: AppContext;
@@ -98,23 +99,12 @@ async function writeWorkspaceLogs(claudeInput = 8) {
   await Promise.all([mkdir(projects, { recursive: true }), mkdir(sessions, { recursive: true })]);
   const claude = (id: string, timestamp: string, input_tokens: number) =>
     JSON.stringify({ timestamp, message: { id, role: 'assistant', model: 'synthetic', usage: { input_tokens } } });
-  const codex = (timestamp: string, input_tokens: number, output_tokens: number) =>
-    JSON.stringify({
-      timestamp,
-      type: 'event_msg',
-      payload: {
-        type: 'token_count',
-        info: {
-          total_token_usage: { input_tokens, output_tokens, cached_input_tokens: 3 },
-        },
-      },
-    });
   await Promise.all([
     writeFile(join(projects, `${claudeSession}.jsonl`), claude('m1', '2026-12-03T01:00:00Z', claudeInput)),
     writeFile(join(projects, `${unassignedSession}.jsonl`), claude('m2', '2026-12-03T02:00:00Z', 90)),
     writeFile(
       join(sessions, `rollout-2026-12-02T23-00-00-${codexSession}.jsonl`),
-      [codex('2026-12-02T23:00:00Z', 12, 4), codex('2026-12-03T03:00:00Z', 22, 8)].join('\n'),
+      [codexLine('2026-12-02T23:00:00Z', 12, 4), codexLine('2026-12-03T03:00:00Z', 22, 8)].join('\n'),
     ),
   ]);
 }

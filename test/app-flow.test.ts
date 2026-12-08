@@ -17,6 +17,7 @@ import { configPath } from '../src/config/paths.ts';
 import { loadConfig } from '../src/config/load.ts';
 import type { Config } from '../src/config/schema.ts';
 import { decrypt, generateKeyPair } from '../src/crypto/age.ts';
+import { claudeLine, writeClaudeLog } from './flow-test-fixtures.ts';
 
 const NOW = new Date('2026-12-03T12:00:00Z');
 let home: string;
@@ -49,19 +50,6 @@ function context(calls: FakeCalls, now = NOW): AppContext {
 
 const newCalls = (): FakeCalls => ({ fetches: [], commands: [] });
 
-function claudeLine(id: string, at: string, input: number): string {
-  return JSON.stringify({
-    type: 'assistant',
-    timestamp: at,
-    message: {
-      id,
-      role: 'assistant',
-      model: 'claude-opus-5-5',
-      usage: { input_tokens: input, output_tokens: 10, cache_read_input_tokens: 100 },
-    },
-  });
-}
-
 async function saveLimit(usedPercent: number, reset: string | null, ctx: AppContext): Promise<void> {
   const snapshot = {
     rate_limits: {
@@ -72,12 +60,6 @@ async function saveLimit(usedPercent: number, reset: string | null, ctx: AppCont
     },
   };
   expect(await saveClaudeStatus(JSON.stringify(snapshot), ctx)).toBe(true);
-}
-
-async function writeClaudeLog(lines: readonly string[]): Promise<void> {
-  const dir = join(home, '.claude', 'projects', 'synthetic-project');
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, 'session.jsonl'), `${lines.join('\n')}\n`);
 }
 
 async function setUp(ctx: AppContext): Promise<Config> {
@@ -106,7 +88,7 @@ describe('app flow', () => {
   it('collects, encrypts, recounts without changes, and reads back with the dashboard key', async () => {
     const ctx = context(newCalls());
     const config = await setUp(ctx);
-    await writeClaudeLog([
+    await writeClaudeLog(home, [
       claudeLine('m1', '2026-12-02T10:00:00Z', 5),
       claudeLine('m1', '2026-12-02T10:00:01Z', 7), // same message: last line wins
       claudeLine('m2', '2026-12-03T01:00:00Z', 3),
@@ -135,7 +117,7 @@ describe('app flow', () => {
   it('preview computes without writing anything', async () => {
     const ctx = context(newCalls());
     const config = await setUp(ctx);
-    await writeClaudeLog([claudeLine('m1', '2026-12-02T10:00:00Z', 5)]);
+    await writeClaudeLog(home, [claudeLine('m1', '2026-12-02T10:00:00Z', 5)]);
     const result = await collect(config, ctx, { write: false });
     expect(result.changed).toEqual(['2026-12']);
     await expect(readdir(join(home, 'ledger', 'data', 'laptop'))).rejects.toThrow();
@@ -440,7 +422,7 @@ describe('app flow', () => {
   it('migrates every unchanged plaintext month when encryption is enabled', async () => {
     const ctx = context(newCalls());
     const config = await setUp(ctx);
-    await writeClaudeLog([
+    await writeClaudeLog(home, [
       claudeLine('old', '2026-11-01T10:00:00Z', 5),
       claudeLine('recent', '2026-12-02T10:00:00Z', 7),
     ]);
@@ -458,7 +440,7 @@ describe('app flow', () => {
   it('reencrypts unchanged months for new recipients while retaining the machine key', async () => {
     const ctx = context(newCalls());
     const config = await setUp(ctx);
-    await writeClaudeLog([
+    await writeClaudeLog(home, [
       claudeLine('old', '2026-11-01T10:00:00Z', 5),
       claudeLine('recent', '2026-12-02T10:00:00Z', 7),
     ]);
