@@ -86,12 +86,18 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   }
 
   const { months: existing, plainMonths } = await readOwnMonths(config, identities);
+  // Rebucketing retained logs can add a second copy on an adjacent day or month.
+  const recordedZone = Object.keys(existing)
+    .sort()
+    .reverse()
+    .map((key) => existing[key]?.timeZone)
+    .find((zone) => zone !== undefined);
+  const timeZone = recordedZone ?? config.timeZone;
   // A heartbeat-only ledger still needs an initial backfill when logs become available.
   const firstRun = Object.values(existing).every(
     (month) => Object.keys(month.days).length === 0 && Object.keys(month.limits).length === 0,
   );
-  const since =
-    firstRun || run.backfill === true ? new Date(0) : startOfDay(recountStart(now, config.timeZone), config.timeZone);
+  const since = firstRun || run.backfill === true ? new Date(0) : startOfDay(recountStart(now, timeZone), timeZone);
 
   const [built, workspaceLabels] = await Promise.all([
     buildSources(config, ctx),
@@ -105,6 +111,11 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const failures: SourceFailure[] = [];
   const droppedEvents: Record<Id, number> = {};
   const problems = [...built.problems];
+  if (timeZone !== config.timeZone) {
+    problems.push(
+      `Keeping ledger timeZone ${timeZone} for ${config.env} (configured: ${config.timeZone}) to avoid counting logs twice`,
+    );
+  }
   for (const outcome of outcomes) {
     if (!outcome.ok) {
       failures.push({ id: outcome.id, error: outcome.error });
@@ -123,13 +134,13 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const merged = mergeLedger({
     existing,
     env: config.env,
-    counted: aggregateDays(events, config.timeZone),
+    counted: aggregateDays(events, timeZone),
     ...(recipients !== null && workspaceLabels !== undefined
-      ? { workspaces: aggregateWorkspaces(events, workspaceLabels, config.timeZone) }
+      ? { workspaces: aggregateWorkspaces(events, workspaceLabels, timeZone) }
       : {}),
     limits,
     now,
-    timeZone: config.timeZone,
+    timeZone,
   });
 
   const rewrites = [
@@ -142,7 +153,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const allowIdleHeartbeat = write && (events.size > 0 || (outcomes.length === 0 && built.problems.length === 0));
   const { months, changed } = withCollectionHeartbeat(
     { months: merged.months, changed: rewrites },
-    { env: config.env, now, timeZone: config.timeZone },
+    { env: config.env, now, timeZone },
     allowIdleHeartbeat,
   );
   const result = { changed, months, failures, problems, droppedEvents };
@@ -160,7 +171,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const published = publish
     ? await store.publish(
         config.env,
-        `usage: ${config.env} ${dayIn(now, config.timeZone)}`,
+        `usage: ${config.env} ${dayIn(now, timeZone)}`,
         written.map((p) => basename(p)),
         (problem) => problems.push(problem),
       )

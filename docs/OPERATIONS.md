@@ -23,6 +23,10 @@ Ready-to-edit scheduler templates are in [examples/systemd/tabane-collect.servic
 
 Running `build` every 15 minutes lets the dashboard pick up pushes from other machines quickly without scanning local logs or creating unnecessary writes on the dashboard machine.
 
+### Changing the collection time zone
+
+For an existing `env`, `collect` keeps using the time zone from its latest month that records one, so retained logs stay on the same days even across a month boundary. When the configured `timeZone` differs, each run reports one warning, also available in `collect --json` under `problems`. An `env` with no saved time zone uses the configuration.
+
 ### Heartbeat on idle machines
 
 `tabane collect` records `lastCollectedAt` whenever it writes the current month. On idle runs, it writes a heartbeat if that month has no file yet or its last collection timestamp is more than 12 hours old. For older files without `lastCollectedAt`, the collector uses `updatedAt` to decide when a heartbeat is due.
