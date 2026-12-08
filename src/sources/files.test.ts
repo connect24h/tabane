@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { z } from 'zod';
-import { findFiles, readJsonLines } from './files.ts';
+import { findFiles, readJsonFile, readJsonLines, readLines } from './files.ts';
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -39,8 +39,35 @@ it('streams JSON lines and skips malformed or mismatched input', async () => {
   expect(missing).toEqual([]);
 });
 
+it('skips oversized lines and resumes across a chunk boundary', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-files-'));
+  roots.push(root);
+  const path = join(root, 'records.jsonl');
+  const first = 'éééé\r\n';
+  // Put CR and LF in different default-sized chunks, after a line spanning both chunks.
+  const oversized = 'x'.repeat(128 * 1024 - Buffer.byteLength(first) - 1);
+  await writeFile(path, `${first}${oversized}\r\n\n界界界\rfinal`);
+
+  const lines = [];
+  for await (const line of readLines(path, undefined, 8)) lines.push(line);
+  expect(lines).toEqual(['éééé', '', 'final']);
+});
+
+it('rejects a JSON snapshot above the byte limit and accepts one at the limit', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-files-'));
+  roots.push(root);
+  const path = join(root, 'snapshot.json');
+  const schema = z.string();
+  await writeFile(path, '"é" ');
+  expect(await readJsonFile(path, schema, undefined, 4)).toBeNull();
+  await writeFile(path, '"é"');
+  expect(await readJsonFile(path, schema, undefined, 4)).toBe('é');
+});
+
 it('honors an aborted collection', async () => {
   const controller = new AbortController();
   controller.abort();
   await expect(findFiles('unused', () => true, new Date(0), { signal: controller.signal })).rejects.toThrow();
+  await expect(readLines('unused', controller.signal).next()).rejects.toThrow();
+  await expect(readJsonFile('unused', z.unknown(), controller.signal)).rejects.toThrow();
 });
