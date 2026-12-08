@@ -20,6 +20,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a blue-grey usage scale and clearer empty and attention states.
 - Recounts preserve each recorded source and day's totals and workspace breakdown when the corresponding recount is missing or reports fewer tokens.
 
+### Security
+
+- `tabane hook install` no longer replaces an existing Claude Code, Codex or agy status line. It stops and
+  explains, and `--force` first saves the original file as `<name>.tabane-backup-<UTC time>` (mode 0600).
+- Git storage commits and pushes only `YYYY-MM.json` and `YYYY-MM.json.age` files, and warns about other
+  tracked files in the ledger folder.
+- With encryption on, plaintext month files in storage are skipped with a warning, so whoever can write to
+  the storage cannot add numbers without the key. `encryption.allowPlaintextMigration: true` reads them
+  while migrating, and collect and build warn while it is on and plaintext files are read.
+- Declarative source path patterns are matched without exponential backtracking; a pattern with many
+  wildcards could previously take minutes.
+- `watch` sends at most 20 notifications per run and summarises the rest, and its state no longer grows
+  without bound, so a forged ledger cannot flood a channel.
+
+### Fixed
+
+- Requires Node.js 22.13 or later in 22.x, or 23.4 or later (the releases where `node:sqlite` needs no
+  flag), and says so on start instead of failing with a module error.
+- `dashboard.links` accepts HTTPS URLs; URLs with credentials, or with token, key, secret, signature or
+  password parameters, are still rejected.
+- Events with timestamps that cannot be represented, or that lie before 2000 or more than two days ahead,
+  are discarded at the source and counted in the collect output, instead of stopping every source.
+- agy usage is counted on the date of each step rather than the conversation's start date, so a
+  conversation that spans days is no longer counted twice, and additions to old conversations are counted.
+- Changing `timeZone` after data has been recorded no longer counts boundary days twice: an environment
+  keeps the time zone of its recorded months, and collect warns about the difference.
+- On Windows, the git storage lock treats `EPERM` and `EACCES` from a lock file being deleted as busy and
+  retries.
+- The npm package includes `dist/THIRD_PARTY_NOTICES.md` with the licences of the bundled packages.
+
 ## [0.7.0] - 2026-12-08
 
 First public **beta** release. The ledger format may still change before 1.0.
