@@ -139,9 +139,11 @@ describe('redesigned dashboard', () => {
     const script = executable(html);
     expect(script).not.toBe('');
     expect(executable(renderDashboard(populated('ja')))).toBe(script);
-    expect(script).not.toMatch(
-      /innerHTML|insertAdjacentHTML|document\.write|fetch\(|localStorage|sessionStorage|cookie/i,
-    );
+    expect(script).not.toMatch(/innerHTML|insertAdjacentHTML|document\.write|fetch\(|sessionStorage|cookie|eval\(/i);
+    // The browser-only panel layout is the one stored value, under one fixed key.
+    expect(script.match(/localStorage/g)).toHaveLength(1);
+    expect(script.match(/\.setItem\(/g)).toHaveLength(1);
+    expect(script).toContain("KEY = 'tabane.layout.v1'");
     expect(script).toContain('createElementNS');
     expect(script).toContain('textContent');
     const hash = createHash('sha256').update(script).digest('base64');
@@ -153,6 +155,33 @@ describe('redesigned dashboard', () => {
     expect(html).toContain('data-theme="dark"');
     expect(html.replaceAll('http://www.w3.org/2000/svg', '')).not.toMatch(/https?:\/\/|\bsrc\s*=/);
   });
+  it.each(['en', 'ja'] as const)(
+    'renders movable, resizable panels with %s keyboard help and announcements',
+    (lang) => {
+      const html = renderDashboard(populated(lang));
+      const panels = [
+        ...html.matchAll(/<section class="panel[^"]*" data-panel="([a-z]+)" data-span="(\d+)" data-span-min="(\d+)"/g),
+      ];
+      expect(panels.map(([, id]) => id)).toEqual([
+        'limits',
+        'locations',
+        'kpis',
+        'trend',
+        'history',
+        'share',
+        'calendar',
+      ]);
+      expect(panels.map(([, , span]) => Number(span))).toEqual([12, 12, 12, 12, 7, 5, 12]);
+      expect(html.match(/class="grip" data-grip=""/g)).toHaveLength(7);
+      expect(html.match(/role="slider"/g)).toHaveLength(7);
+      expect(html).toContain('aria-valuemin="4" aria-valuemax="12" aria-valuenow="7"');
+      expect(html).toContain('id="layout-reset"');
+      expect(html).toContain('aria-live="polite"');
+      expect(html).toContain(lang === 'ja' ? 'パネルを移動：週の枠の推移' : 'Move panel: Weekly-window history');
+      expect(html).toContain(lang === 'ja' ? 'data-picked="{panel}をつかみました' : 'data-picked="{panel} picked up');
+      expect(html).toContain(lang === 'ja' ? '配置を元に戻す' : 'Reset layout');
+    },
+  );
   it('distinguishes unknown, stale, reset, budget, warning and critical states', () => {
     const input = populated();
     const base = input.windows[0]!;

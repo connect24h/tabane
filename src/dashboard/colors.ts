@@ -1,16 +1,21 @@
 import type { AccountWindow } from '../core/goals/accounts.ts';
 
 /** Fixed series palette, separate from warning and critical status colours. */
+// Environment series colours. Markup refers to them as CSS variables (--series-1 to --series-8 in styles.ts) so
+// the light theme can use darker values that reach 3:1 on white. These hex values are the dark-theme values,
+// used directly only for unknown CLIs, whose colours are mixed into account and model shades.
+// Environment markers are round and CLI markers square, so the two families are not read as one another.
 export const PALETTE = [
-  '#0ea5e9',
-  '#6366f1',
-  '#d946ef',
-  '#84cc16',
-  '#06b6d4',
-  '#f472b6',
-  '#a78bfa',
-  '#22c55e',
+  '#4085c4',
+  '#d5972c',
+  '#c06b9d',
+  '#5bbeb4',
+  '#899939',
+  '#9787d7',
+  '#cf7e7e',
+  '#6c8897',
 ] as const;
+const SERIES = PALETTE.map((_, index) => `var(--series-${index + 1})`);
 const SOURCE_COLORS = new Map([
   ['claude', '#d97757'],
   ['codex', '#10a37f'],
@@ -72,10 +77,11 @@ export function modelColors(
   }
   return colors;
 }
-/** Returns stable colours by sorted name, with fixed colours for known CLIs. */
+/** Returns stable colours by sorted name: fixed hex colours for CLIs, theme-aware CSS variables for environments. */
 export function seriesColor(name: string, names: readonly string[], source = false): string {
   const known = source ? SOURCE_COLORS.get(name) : undefined;
   if (known !== undefined) return known;
   const ordered = [...new Set(names)].filter((key) => !source || !SOURCE_COLORS.has(key)).sort();
-  return PALETTE[Math.max(0, ordered.indexOf(name)) % PALETTE.length] ?? PALETTE[0];
+  const index = Math.max(0, ordered.indexOf(name)) % PALETTE.length;
+  return (source ? PALETTE[index] : SERIES[index]) ?? PALETTE[0];
 }

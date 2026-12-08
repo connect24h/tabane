@@ -13,6 +13,17 @@ The top bar shows when the page was generated, the ledger time zone, and the dat
 
 Settings are kept for the current view. Reloading restores 30 days grouped by work location, the configured theme, and all providers. The initial view is available with JavaScript disabled.
 
+### Panel layout
+
+Each panel can be moved and resized. The layout is kept only in this browser; nothing is sent to the server or written to the ledger or the config.
+
+- **Move**: drag a panel by its grip (the dotted button at the top right of the panel). A dashed outline stays at the original place and a blue line shows where the panel will go. Releasing outside the panels returns it to its place. Touch works the same way.
+- **Resize**: on screens wider than 860px, drag the bar on a panel's right edge to set its width from its minimum to 12 columns. The width is shown while you drag.
+- **Keyboard**: focus a grip, press Space or Enter to pick the panel up, move it with the arrow keys (Home and End jump to the ends), and press Space to drop it or Escape to cancel. Focus a resize bar and use the arrow keys to change the width. Screen readers announce each step.
+- **Reset layout** in the top bar restores the default order and widths.
+
+The order and widths are saved in `localStorage` under `tabane.layout.v1`. Saved values are checked when the page loads: unknown panels, duplicates and out-of-range widths are ignored, and an unreadable value falls back to the default layout. The page still works when storage is unavailable. The browser keeps one layout per address, so `tabane serve` on a new port starts from the default layout. Motion is reduced when the system asks for reduced motion.
+
 ## Account limits
 
 A card shows the remaining quota alongside the used percentage. When tabane can match the weekly and five-hour windows, it shows the weekly gauge first and the five-hour gauge below it. Unmatched windows get their own cards. The provider filter narrows the cards when multiple providers or accounts are present. The banner above the cards appears when an active account crosses a quota threshold, collection stops, or storage reports a problem.

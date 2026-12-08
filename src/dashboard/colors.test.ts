@@ -40,3 +40,9 @@ it('derives unknown model colours from the same source palette even when some so
   expect(modelColors(entries, ['alpha', 'zeta']).get('external')).not.toBe(modelColors(entries).get('external'));
   expect(modelColors(entries, ['zeta', 'alpha'])).toEqual(modelColors(entries, ['alpha', 'zeta']));
 });
+
+it('uses theme-aware variables for environments and hex values for CLIs that are mixed into shades', () => {
+  expect(seriesColor('vps', ['desktop', 'lab', 'laptop', 'vps'])).toBe('var(--series-4)');
+  expect(seriesColor('desktop', ['vps', 'desktop'])).toBe('var(--series-1)');
+  expect(seriesColor('custom', ['custom'], true)).toMatch(/^#[0-9a-f]{6}$/);
+});

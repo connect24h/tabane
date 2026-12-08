@@ -112,7 +112,7 @@ function matrix(range: RangeView, ctx: Context): ViewNode {
 
 function workspaceTable(rows: NonNullable<RangeView['workspaces']>, lang: DashboardInput['lang']): ViewNode {
   const t = messages(lang);
-  if (rows.length === 0) return h('p', { class: 'note' }, t.noData);
+  if (rows.length === 0) return h('p', { class: 'note empty' }, t.noData);
   const sources = workspaceSourceSchema.options;
   return h('table', { class: 'matrix-table' }, [
     h('thead', {}, [
@@ -153,7 +153,7 @@ function collectionCells(input: DashboardInput): ReadonlyMap<string, ViewNode> {
 
 function share(range: RangeView, ctx: Context): ViewNode {
   const t = messages(ctx.input.lang);
-  if (range.modelShare.length === 0) return h('p', { class: 'note' }, t.noData);
+  if (range.modelShare.length === 0) return h('p', { class: 'note empty' }, t.noData);
   const colors = range.modelShare.map((item) => (item.other ? '#98a2b3' : ctx.modelColors.get(item.model)));
   const segments = range.modelShare.map((item, i) =>
     h('span', {
