@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Dashboard: refreshed visual design with one token set for light and dark themes, a neutral ink accent,
   a blue-grey usage scale and clearer empty and attention states.
+- Recounts preserve each recorded source and day's totals and workspace breakdown when the corresponding recount is missing or reports fewer tokens.
 
 ## [0.7.0] - 2026-12-08
 
