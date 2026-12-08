@@ -2,7 +2,6 @@
 // that includes rate limits or quota buckets. The matching source reads a small snapshot of
 // limit observations and optional configured pseudonyms.
 
-import { rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { stateDir } from '../config/paths.ts';
 import {
@@ -174,7 +173,7 @@ export async function saveClaudeStatus(
   const observedAt = now.toISOString();
   const entry = { ...snapshot, ...(account === undefined ? {} : { account }), observedAt };
   const path = claudeSnapshotPath(ctx);
-  const lock = await lockSnapshot(path);
+  const release = await lockSnapshot(path);
   try {
     const accounts = await previousAccounts(path, ctx.environment.platform, now);
     const slot = slotFor(entry, accounts, now);
@@ -190,7 +189,7 @@ export async function saveClaudeStatus(
       `${JSON.stringify({ ...persistedStatus(entry), accounts: Object.fromEntries(stored) })}\n`,
     );
   } finally {
-    await rmdir(lock);
+    await release();
   }
   return true;
 }
@@ -248,7 +247,7 @@ export async function saveAgyStatus(
     agyAccountNameSchema.safeParse(ctx.environment.variables.TABANE_ACCOUNT).data;
 
   const path = agySnapshotPath(ctx);
-  const lock = await lockSnapshot(path);
+  const release = await lockSnapshot(path);
   try {
     const now = ctx.now();
     const observedAt = now.toISOString();
@@ -303,6 +302,6 @@ export async function saveAgyStatus(
     await writePrivateFile(path, `${JSON.stringify({ ...topLevel, accounts: Object.fromEntries(stored) })}\n`);
     return true;
   } finally {
-    await rmdir(lock);
+    await release();
   }
 }

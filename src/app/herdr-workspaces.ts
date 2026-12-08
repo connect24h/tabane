@@ -1,4 +1,3 @@
-import { rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { stateDir } from '../config/paths.ts';
@@ -96,7 +95,7 @@ async function saveMappings(
   now: number,
 ): Promise<readonly Mapping[]> {
   const fresh = mappingsOf(snapshot, now);
-  const lock = await lockSnapshot(path);
+  const release = await lockSnapshot(path);
   try {
     const previous = await readMappings(path, ctx.environment.platform);
     if (previous.length === 0 && fresh.size === 0) return [];
@@ -108,7 +107,7 @@ async function saveMappings(
     await writePrivateFile(path, `${JSON.stringify(retained)}\n`);
     return retained;
   } finally {
-    await rmdir(lock);
+    await release();
   }
 }
 
