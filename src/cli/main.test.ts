@@ -254,7 +254,7 @@ describe('CLI', () => {
     });
   });
 
-  it('ignores a plaintext month in encrypted storage until migration is enabled', async () => {
+  it.each(['human', 'JSON'])('warns in %s output only when opted-in plaintext months are read', async (format) => {
     expect((await init()).code).toBe(0);
     const dir = join(home, 'ledger', 'data', 'laptop');
     await mkdir(dir, { recursive: true });
@@ -285,6 +285,17 @@ describe('CLI', () => {
       changed: [],
       problems: [expect.stringContaining('laptop/2026-12.json')],
     });
+    await writeFile(
+      join(dir, '2026-11.json'),
+      JSON.stringify({
+        version: 1,
+        env: 'laptop',
+        month: '2026-11',
+        updatedAt: '2026-11-29T10:00:00Z',
+        days: {},
+        limits: {},
+      }),
+    );
     const configPath = appConfigPath(ctx);
     await writeFile(
       configPath,
@@ -294,9 +305,33 @@ describe('CLI', () => {
       ),
     );
     expect((await dashboard()).months).toContainEqual(expect.objectContaining({ month: '2026-12', days }));
-    expect((await invoke(['collect', '--no-publish'])).code).toBe(0);
+    const warning = /Read plaintext month files.*Set encryption\.allowPlaintextMigration to false/;
+    const report = join(home, 'report.html');
+    const flags = format === 'JSON' ? ['--json'] : [];
+    const buildReport = () => invoke(['build', '-o', report, ...flags]);
+    const collectMonths = () => invoke(['collect', '--no-publish', ...flags]);
+    const built = await buildReport();
+    const collected = await collectMonths();
+    for (const result of [built, collected]) {
+      expect(result.code).toBe(0);
+      if (format === 'human') {
+        expect(result.stderr.trim().split('\n')).toEqual([expect.stringMatching(/^Warning: /)]);
+        expect(result.stderr).toMatch(warning);
+      } else {
+        expect(result.stderr).toBe('');
+        expect(JSON.parse(result.stdout)).toMatchObject({ problems: [expect.stringMatching(warning)] });
+      }
+    }
+    if (format === 'JSON') expect(JSON.parse(built.stdout)).toMatchObject({ output: report });
+    expect((await readFile(report, 'utf8')).match(/<li>Read plaintext month files/g)).toHaveLength(1);
     await expect(stat(join(dir, '2026-12.json'))).rejects.toMatchObject({ code: 'ENOENT' });
-    expect((await dashboard()).months).toContainEqual(expect.objectContaining({ month: '2026-12', days }));
+    const encrypted = await dashboard();
+    expect(encrypted.months).toContainEqual(expect.objectContaining({ month: '2026-12', days }));
+    expect(encrypted.problems).toEqual([]);
+    for (const result of [await buildReport(), await collectMonths()]) {
+      expect(result).toMatchObject({ code: 0, stderr: '' });
+      if (format === 'JSON') expect(JSON.parse(result.stdout)).toMatchObject({ problems: [] });
+    }
   });
 
   it('asks for account names when setting up in a terminal and keeps the selected labels', async () => {

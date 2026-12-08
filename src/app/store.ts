@@ -2,6 +2,10 @@ import type { Config } from '../config/schema.ts';
 import { openStore, type StorageConfig, type Store } from '../storage/store.ts';
 import type { AppContext } from './context.ts';
 
+/** Shown once when an encrypted ledger run reads legacy plaintext with migration enabled. */
+export const PLAINTEXT_MIGRATION_WARNING =
+  'Read plaintext month files with migration enabled. Set encryption.allowPlaintextMigration to false after migration.';
+
 /** Maps the parsed config to the storage layer's own option type. */
 export function storageConfigOf(config: Config): StorageConfig {
   return config.storage;

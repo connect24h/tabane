@@ -17,7 +17,7 @@ import type { AppContext } from './context.ts';
 import { captureHerdrWorkspaces } from './herdr-workspaces.ts';
 import { readIdentities } from './keys.ts';
 import { readSources } from './read-sources.ts';
-import { openConfiguredStore } from './store.ts';
+import { openConfiguredStore, PLAINTEXT_MIGRATION_WARNING } from './store.ts';
 import { buildSources } from './sources.ts';
 
 /** Controls recounting, local writes, publication and recipient migration. */
@@ -151,6 +151,9 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const failures: SourceFailure[] = [];
   const droppedEvents: Record<Id, number> = {};
   const problems = [...built.problems, ...storageProblems];
+  if (config.encryption.enabled && config.encryption.allowPlaintextMigration && plainMonths.length > 0) {
+    problems.push(PLAINTEXT_MIGRATION_WARNING);
+  }
   if (timeZone !== config.timeZone) {
     problems.push(
       `Keeping ledger timeZone ${timeZone} for ${config.env} (configured: ${config.timeZone}) to avoid counting logs twice`,
