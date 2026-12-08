@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises';
-import { isAbsolute, posix, relative, resolve, sep, win32 } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path';
 
 /** Platform-specific path operations, including when tests model Windows on POSIX. */
 export function pathModule(platform: string): typeof posix {
@@ -15,11 +15,19 @@ export function expandHome(value: string, homeDir: string, platform: string): st
   return value;
 }
 
+/** Resolves symlinks in the longest existing prefix, so a missing child compares like its existing parent. */
 async function resolved(path: string): Promise<string> {
-  try {
-    return await realpath(path);
-  } catch {
-    return resolve(path);
+  const absolute = resolve(path);
+  const missing: string[] = [];
+  for (let current = absolute; ; ) {
+    try {
+      return join(await realpath(current), ...missing.reverse());
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return absolute;
+      missing.push(basename(current));
+      current = parent;
+    }
   }
 }
 
