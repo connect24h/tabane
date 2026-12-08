@@ -3,7 +3,6 @@
 // Origin: Antigravity history and conversation databases observed in local logs, checked 2026-12-03.
 import { lstat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import type { Id, LimitSnapshot, LimitWindow, UsageEvent } from '../../core/usage.ts';
 import { findFiles, readJsonFile, readJsonLines } from '../files.ts';
@@ -38,8 +37,9 @@ async function readStarts(path: string, signal: AbortSignal): Promise<ReadonlyMa
   return starts;
 }
 
-function readDatabase(path: string, at: Date, signal: AbortSignal): readonly UsageEvent[] {
-  let database: DatabaseSync | null = null;
+async function readDatabase(path: string, at: Date, signal: AbortSignal): Promise<readonly UsageEvent[]> {
+  const { DatabaseSync } = await import('node:sqlite');
+  let database: InstanceType<typeof DatabaseSync> | null = null;
   const events: UsageEvent[] = [];
   try {
     database = new DatabaseSync(path, { readOnly: true });
@@ -102,7 +102,7 @@ async function readEvents(baseDirs: readonly string[], ctx: SourceContext): Prom
       ctx.signal.throwIfAborted();
       const at = starts.get(basename(file, '.db')) ?? (await lstat(file).catch(() => null))?.mtime;
       if (!at || at < ctx.since) continue;
-      events.push(...readDatabase(file, at, ctx.signal));
+      events.push(...(await readDatabase(file, at, ctx.signal)));
     }
   }
   return events;

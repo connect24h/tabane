@@ -49,7 +49,7 @@ Give each machine a distinct environment name so it writes to its own folder. De
 
 ## Install
 
-Requires Node.js 22.5 or later. To build from Git, install pnpm 10 and npm.
+Requires Node.js 22.13 or later. To build from Git, install pnpm 10 and npm.
 
 ```sh
 git clone https://github.com/connect24h/tabane.git

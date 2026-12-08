@@ -10,7 +10,7 @@ pnpm install
 pnpm check      # typecheck + lint + format check + schema check + tests
 ```
 
-Node.js 22.5 or later and pnpm 10 are required.
+Node.js 22.13 or later and pnpm 10 are required.
 
 ## Toolchain
 

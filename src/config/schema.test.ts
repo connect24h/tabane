@@ -9,7 +9,7 @@ it('documents the generated schema check in pnpm check', async () => {
     readFile(new URL('../../CONTRIBUTING.md', import.meta.url), 'utf8'),
   ]);
   const { scripts } = z.object({ scripts: z.object({ check: z.string() }) }).parse(JSON.parse(manifest));
-  expect(scripts.check).toContain('node scripts/generate-schemas.ts --check');
+  expect(scripts.check).toContain('node --experimental-strip-types scripts/generate-schemas.ts --check');
   const command = contributing.split('\n').find((line) => line.startsWith('pnpm check '));
   expect(command).toContain('schema check');
 });

@@ -27,6 +27,16 @@ it('builds one executable with bundled dependencies and the package version', as
     await rename(built, executable);
     await rm(buildRoot, { recursive: true });
     // The moved executable has no node_modules or package.json anywhere in its temporary root.
+    const oldVersion = 'data:text/javascript,Object.defineProperty(process,"version",{value:"v22.12.0"})';
+    await expect(
+      execute(process.execPath, ['--no-experimental-sqlite', '--import', oldVersion, executable, '--version'], {
+        cwd: temporary,
+      }),
+    ).rejects.toMatchObject({
+      code: 1,
+      stdout: '',
+      stderr: 'tabane requires Node.js 22.13 or later (found v22.12.0)\n',
+    });
     const { stdout, stderr } = await execute(process.execPath, [executable, '--version'], { cwd: temporary });
     expect(stdout, stderr).not.toBe('');
     const manifest = await readFile(join(repository, 'package.json'), 'utf-8');
@@ -64,8 +74,7 @@ it('builds one executable with bundled dependencies and the package version', as
       child.stdin?.end('not JSON');
     });
     expect(hook.stdout).toBe('');
-    // Node 22 emits an experimental warning from the app's static node:sqlite import.
-    expect(hook.stderr.replace(/\(node:\d+\) ExperimentalWarning: SQLite[^\n]*\n\(Use[^\n]*\n/g, '')).toBe('');
+    expect(hook.stderr).toBe('');
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }
