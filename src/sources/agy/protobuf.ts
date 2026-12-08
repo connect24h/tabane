@@ -55,6 +55,21 @@ function messageFields(fields: readonly Field[], field: number): readonly Field[
   return fields.flatMap((item) => (item.field === field && item.wire === 2 ? parseFields(item.value) : []));
 }
 
+/** Reads the step creation time (field 1, a protobuf Timestamp) from steps.metadata. */
+export function decodeAgyStepTime(buffer: Uint8Array): Date | null {
+  // Matches gen_metadata.idx to steps.idx in local Antigravity databases checked 2026-12-09.
+  try {
+    const fields = messageFields(parseFields(buffer), 1);
+    const integers = fields.filter((field) => field.wire === 0);
+    const seconds = integers.findLast((field) => field.field === 1)?.value;
+    const nanos = integers.findLast((field) => field.field === 2)?.value ?? 0n;
+    if (seconds === undefined || seconds > 253402300799n || nanos > 999999999n) return null;
+    return new Date(Number(seconds * 1000n + nanos / 1000000n));
+  } catch {
+    return null;
+  }
+}
+
 /** Decodes the estimated usage fields in one SQLite blob; unknown or malformed shapes are skipped. */
 export function decodeAgyUsage(buffer: Uint8Array): TokenCounts | null {
   try {

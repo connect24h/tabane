@@ -1,11 +1,10 @@
 // Antigravity stores token usage in conversations/*.db, table gen_metadata, column data (protobuf).
-// gen_metadata has no timestamps: use the conversation start from history.jsonl or the DB mtime.
-// Origin: Antigravity history and conversation databases observed in local logs, checked 2026-12-03.
+// Match each generation to its timestamp in steps.metadata using idx (checked 2026-12-09).
 import { lstat } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { Id, LimitSnapshot, LimitWindow, UsageEvent } from '../../core/usage.ts';
-import { findFiles, readJsonFile, readJsonLines } from '../files.ts';
+import { findFiles, readJsonFile } from '../files.ts';
 import {
   isValidEventTimestamp,
   withDroppedEvents,
@@ -13,7 +12,7 @@ import {
   type SourceContext,
   type SourceReading,
 } from '../source.ts';
-import { decodeAgyUsage } from './protobuf.ts';
+import { decodeAgyStepTime, decodeAgyUsage } from './protobuf.ts';
 import {
   agyAccountNameSchema,
   agyStatusEntries,
@@ -23,48 +22,41 @@ import {
   type AgyStatusEntry,
 } from './quota.ts';
 
-const historySchema = z.object({
-  conversationId: z.string().min(1).optional(),
-  timestamp: z.unknown().optional(),
+const rowSchema = z.object({
+  data: z.instanceof(Uint8Array).nullable(),
+  metadata: z.instanceof(Uint8Array).nullable(),
 });
-const rowSchema = z.object({ data: z.instanceof(Uint8Array).nullable() });
 
-async function readStarts(path: string, ctx: SourceContext): Promise<ReadonlyMap<string, Date>> {
-  const starts = new Map<string, Date>();
-  for await (const record of readJsonLines(path, historySchema, ctx.signal)) {
-    if (!record.conversationId || record.timestamp === undefined) continue;
-    const at = new Date(typeof record.timestamp === 'number' ? record.timestamp : NaN);
-    const previous = starts.get(record.conversationId);
-    if (
-      !previous ||
-      (isValidEventTimestamp(at, ctx.now) && (!isValidEventTimestamp(previous, ctx.now) || at < previous))
-    ) {
-      starts.set(record.conversationId, at);
-    }
-  }
-  return starts;
-}
-
-async function readDatabase(path: string, at: Date, signal: AbortSignal): Promise<readonly UsageEvent[]> {
+async function readDatabase(path: string, ctx: SourceContext): Promise<SourceReading> {
   const { DatabaseSync } = await import('node:sqlite');
   let database: InstanceType<typeof DatabaseSync> | null = null;
   const events: UsageEvent[] = [];
+  let droppedEvents = 0;
   try {
     database = new DatabaseSync(path, { readOnly: true });
-    for (const row of database.prepare('SELECT data FROM gen_metadata ORDER BY idx').iterate()) {
-      signal.throwIfAborted();
+    const hasSteps = database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'steps'").get();
+    const rows = database.prepare(
+      hasSteps
+        ? 'SELECT g.data, s.metadata FROM gen_metadata g LEFT JOIN steps s ON s.idx = g.idx ORDER BY g.idx'
+        : 'SELECT data, NULL AS metadata FROM gen_metadata ORDER BY idx',
+    );
+    for (const row of rows.iterate()) {
+      ctx.signal.throwIfAborted();
       const parsed = rowSchema.safeParse(row);
       if (!parsed.success || !parsed.data.data) continue;
       const tokens = decodeAgyUsage(parsed.data.data);
-      if (tokens) events.push({ at, model: 'agy', tokens, costUsd: null });
+      if (tokens === null) continue;
+      const at = parsed.data.metadata === null ? null : decodeAgyStepTime(parsed.data.metadata);
+      if (at === null || !isValidEventTimestamp(at, ctx.now)) droppedEvents++;
+      else if (at >= ctx.since) events.push({ at, model: 'agy', tokens, costUsd: null });
     }
   } catch {
     // A live CLI database can be locked, incomplete, or use a newer schema.
-    signal.throwIfAborted();
+    ctx.signal.throwIfAborted();
   } finally {
     database?.close();
   }
-  return events;
+  return withDroppedEvents({ events }, droppedEvents);
 }
 
 export interface AgyAccountProfile {
@@ -102,20 +94,19 @@ async function readEvents(baseDirs: readonly string[], ctx: SourceContext): Prom
   let droppedEvents = 0;
   const events: UsageEvent[] = [];
   for (const baseDir of new Set(baseDirs)) {
-    const starts = await readStarts(join(baseDir, 'history.jsonl'), ctx);
-    const files = await findFiles(join(baseDir, 'conversations'), (name) => name.endsWith('.db'), ctx.since, {
-      maxDepth: 0,
-      signal: ctx.signal,
-    });
-    for (const file of files) {
+    const files = await findFiles(
+      join(baseDir, 'conversations'),
+      (name) => name.endsWith('.db') || name.endsWith('.db-wal'),
+      ctx.since,
+      { maxDepth: 0, signal: ctx.signal },
+    );
+    // New steps can be committed in the WAL without changing the database's own mtime.
+    for (const file of new Set(files.map((path) => path.replace(/-wal$/, '')))) {
       ctx.signal.throwIfAborted();
-      const at = starts.get(basename(file, '.db')) ?? (await lstat(file).catch(() => null))?.mtime;
-      if (!at) continue;
-      const valid = isValidEventTimestamp(at, ctx.now);
-      if (valid && at < ctx.since) continue;
-      const records = await readDatabase(file, at, ctx.signal);
-      if (valid) events.push(...records);
-      else droppedEvents += records.length;
+      if (!(await lstat(file).catch(() => null))?.isFile()) continue;
+      const reading = await readDatabase(file, ctx);
+      events.push(...reading.events);
+      droppedEvents += reading.droppedEvents ?? 0;
     }
   }
   return withDroppedEvents({ events }, droppedEvents);

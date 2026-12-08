@@ -8,7 +8,7 @@ import { aggregateDays } from '../core/ledger/aggregate.ts';
 import { mergeLedger, recountStart, withCollectionHeartbeat } from '../core/ledger/merge.ts';
 import type { LedgerMonth } from '../core/ledger/schema.ts';
 import { aggregateWorkspaces } from '../core/ledger/workspaces.ts';
-import { dayIn, startOfDay } from '../core/time.ts';
+import { addDays, dayIn, startOfDay } from '../core/time.ts';
 import type { Id, LimitSnapshot, UsageEvent } from '../core/usage.ts';
 import { decrypt, encrypt, recipientOf } from '../crypto/age.ts';
 import { listMonthFiles, readMonthFile, writeMonths } from '../storage/month-files.ts';
@@ -71,6 +71,24 @@ interface CollectionRun extends CollectOptions {
   readonly store: CollectionStore;
 }
 
+function hasAgyUsage(month: LedgerMonth): boolean {
+  return Object.values(month.days).some((sources) => sources.agy !== undefined);
+}
+
+function agyStepHistory(existing: Readonly<Record<string, LedgerMonth>>, timeZone: string) {
+  const months = Object.values(existing);
+  const recorded = months
+    .flatMap((month) => month.agyStepDaysFrom ?? [])
+    .sort()
+    .at(-1);
+  if (recorded !== undefined) return { start: recorded };
+  const legacy = months.filter(hasAgyUsage).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+  if (legacy === undefined) return { start: '1970-01-01' };
+  // A legacy total may already contain any step recorded through its last write.
+  // Start on a whole new day so future recounts never replace a full day with a partial one.
+  return { start: addDays(dayIn(new Date(legacy.updatedAt), timeZone), 1), migrate: legacy.month };
+}
+
 async function collectWithStore(config: Config, ctx: AppContext, run: CollectionRun): Promise<CollectResult> {
   const { now, write, publish, store } = run;
 
@@ -93,6 +111,8 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
     .map((key) => existing[key]?.timeZone)
     .find((zone) => zone !== undefined);
   const timeZone = recordedZone ?? config.timeZone;
+  const agyHistory = agyStepHistory(existing, timeZone);
+  const agySince = startOfDay(agyHistory.start, timeZone);
   // A heartbeat-only ledger still needs an initial backfill when logs become available.
   const firstRun = Object.values(existing).every(
     (month) => Object.keys(month.days).length === 0 && Object.keys(month.limits).length === 0,
@@ -121,7 +141,10 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
       failures.push({ id: outcome.id, error: outcome.error });
       continue;
     }
-    events.set(outcome.id, outcome.reading.events);
+    events.set(
+      outcome.id,
+      outcome.id === 'agy' ? outcome.reading.events.filter((event) => event.at >= agySince) : outcome.reading.events,
+    );
     if (outcome.reading.droppedEvents !== undefined) droppedEvents[outcome.id] = outcome.reading.droppedEvents;
     if (outcome.reading.limits === undefined) continue;
     const snapshot = labelLimitSnapshot(outcome.reading.limits, aliases?.[outcome.id]);
@@ -148,6 +171,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
       ...merged.changed,
       ...(recipients === null ? [] : plainMonths),
       ...(run.reencrypt === true ? Object.keys(merged.months) : []),
+      ...(events.has('agy') && agyHistory.migrate !== undefined ? [agyHistory.migrate] : []),
     ]),
   ].sort();
   const allowIdleHeartbeat = write && (events.size > 0 || (outcomes.length === 0 && built.problems.length === 0));
@@ -156,7 +180,15 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
     { env: config.env, now, timeZone },
     allowIdleHeartbeat,
   );
-  const result = { changed, months, failures, problems, droppedEvents };
+  const markedMonths = { ...months };
+  if (events.has('agy')) {
+    for (const key of changed) {
+      const month = months[key];
+      if (month !== undefined && hasAgyUsage(month))
+        markedMonths[key] = { ...month, agyStepDaysFrom: agyHistory.start };
+    }
+  }
+  const result = { changed, months: markedMonths, failures, problems, droppedEvents };
   if (!write) return { ...result, written: [], published: false };
 
   const written =
@@ -165,7 +197,9 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
       : await writeMonths(
           config.storage.path,
           config.env,
-          recipients === null ? { months, changed, recipients: null } : { months, changed, recipients, encrypt },
+          recipients === null
+            ? { months: markedMonths, changed, recipients: null }
+            : { months: markedMonths, changed, recipients, encrypt },
         );
 
   const published = publish
