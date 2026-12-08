@@ -21,13 +21,18 @@ it('builds one executable with bundled dependencies and the package version', as
     await symlink(join(repository, 'src'), join(buildRoot, 'src'), 'dir');
     await symlink(join(repository, 'node_modules'), join(buildRoot, 'node_modules'), 'dir');
     await copyFile(join(repository, 'package.json'), join(buildRoot, 'package.json'));
-    await copyFile(join(repository, 'scripts/build.mjs'), join(buildRoot, 'scripts/build.mjs'));
+    for (const script of ['build.mjs', 'third-party-notices.mjs']) {
+      await copyFile(join(repository, 'scripts', script), join(buildRoot, 'scripts', script));
+    }
     await execute(process.execPath, ['scripts/build.mjs'], { cwd: buildRoot });
     const built = join(buildRoot, 'dist/tabane.mjs');
     if (process.platform !== 'win32') expect((await stat(built)).mode & 0o777).toBe(0o755);
     const content = await readFile(built, 'utf-8');
     expect(content.startsWith('#!/usr/bin/env node\n')).toBe(true);
     expect(content).not.toMatch(/from ["'](?:zod|age-encryption)["']/);
+    const notices = await readFile(join(buildRoot, 'dist/THIRD_PARTY_NOTICES.md'), 'utf-8');
+    expect(notices).toMatch(/^## zod \d/m);
+    expect(notices).toMatch(/^## age-encryption \d/m);
     const executable = join(temporary, 'tabane.mjs');
     await rename(built, executable);
     await rm(buildRoot, { recursive: true });
