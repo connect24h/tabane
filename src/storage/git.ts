@@ -90,8 +90,9 @@ class GitStore implements Store {
   }
 
   private async publishChanges(env: string, message: string): Promise<boolean> {
-    const path = `data/${env}`;
-    const paths = [path, `:(exclude)${path}/.tabane-*.tmp`];
+    // Only month ledgers (YYYY-MM.json and .json.age) are published; a misplaced key or note stays untracked.
+    // One pathspec covers both, because git rejects a pathspec that matches nothing.
+    const paths = [`:(glob)data/${env}/[0-9][0-9][0-9][0-9]-[0-9][0-9].json*`];
     if ((await this.git(env, ['status', '--porcelain', '--untracked-files=all', '--', ...paths])) !== '') {
       await this.git(env, ['add', '-A', '--', ...paths]);
       // --only prevents an unrelated, already staged file from entering this machine's commit.
