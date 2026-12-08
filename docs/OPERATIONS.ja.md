@@ -154,6 +154,13 @@ Claude のプロファイルでは `snapshot` に専用のスナップショッ�
 初期セットアップでプロファイルを登録するには、例の `sources` の中身を `sources.json` に保存し、`tabane init` に `--source-config sources.json` を付ける。
 収集する機械で `tabane status --json` を実行し、プロファイルごとの名前を確認する。
 
+### Geminiの複数プロファイル
+
+Geminiの複数アカウントは、同じ `sources.json` の `agy.accounts` に定義する。
+各プロファイルに `name` を付け、専用のAntigravityディレクトリを `dir` に、専用の残量スナップショットを `snapshot` に指定できる。
+ステータスラインの保存先を共有する場合は、プロファイルごとに `tabane hook agy-statusline --account <name>` で名前を記録する。
+共有のログやスナップショットに名前がない場合は、プロファイルを特定できない。
+
 ## 認証付きでダッシュボード HTML を公開する
 
 周辺のページに配色を合わせる場合は、`dashboard.defaultTheme` に `"dark"` または `"light"` を指定できる。

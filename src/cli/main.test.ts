@@ -171,14 +171,29 @@ describe('CLI', () => {
   it('accepts separately named source profiles at setup and rejects duplicate default names for one source', async () => {
     const manifest = join(home, 'sources.json');
     const accounts = [{ name: 'team' }, { name: 'personal', dir: join(home, 'profiles', 'personal') }];
-    await writeFile(manifest, JSON.stringify({ claude: { accounts } }));
+    const agyAccounts = [{ name: 'gemini-team' }, { name: 'gemini-personal' }];
+    await writeFile(manifest, JSON.stringify({ claude: { accounts }, agy: { accounts: agyAccounts } }));
     const args = ['init', '--env', 'laptop', '--storage', 'folder', '--path', join(home, 'ledger')];
     expect((await invoke([...args, '--account', 'claude=team', '--account', 'claude=personal'])).code).toBe(1);
     await expect(stat(appConfigPath(ctx))).rejects.toThrow();
     expect((await invoke([...args, '--source-config', manifest])).code).toBe(0);
     expect(JSON.parse(await readFile(appConfigPath(ctx), 'utf-8'))).toMatchObject({
-      sources: { claude: { accounts } },
+      sources: { claude: { accounts }, agy: { accounts: agyAccounts } },
     });
+    for (const { name } of agyAccounts) {
+      await invoke(
+        ['hook', 'agy-statusline', '--account', name],
+        JSON.stringify({ quota: { 'gemini-weekly': { remaining_fraction: 0.9, reset_time: '2026-12-08T12:00:00Z' } } }),
+      );
+    }
+    expect((await invoke(['collect', '--no-publish'])).code).toBe(0);
+    const input = await loadDashboardInput(await loadAppConfig(ctx), ctx);
+    expect(
+      input.windows
+        .filter(({ source }) => source === 'agy')
+        .map(({ accountLabel }) => accountLabel)
+        .sort(),
+    ).toEqual(['gemini-personal', 'gemini-team']);
   });
 
   it.each(

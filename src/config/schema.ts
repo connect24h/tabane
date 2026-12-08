@@ -70,6 +70,35 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
     snapshot: pathSchema.optional(),
   });
   const codexAccountSchema = z.strictObject({ name: idSchema, dir: pathSchema.optional() });
+  const agyAccountSchema = z.strictObject({
+    name: idSchema,
+    dir: pathSchema.optional(),
+    snapshot: pathSchema.optional(),
+  });
+
+  const agySourceSchema = z
+    .union([
+      z.boolean(),
+      z
+        .strictObject({
+          enabled: z.boolean().default(true),
+          dir: pathSchema.optional(),
+          /** A quota snapshot file written by a status-line script or `agy usage --json` */
+          snapshot: pathSchema.optional(),
+          account: idSchema.optional(),
+          accounts: z
+            .array(agyAccountSchema)
+            .min(1)
+            .max(20)
+            .refine(uniqueAccountNames, 'account names must be unique')
+            .optional(),
+        })
+        .refine(exclusiveAccountOptions, accountOptions)
+        .meta(accountMetadata),
+    ])
+    .optional()
+    .transform((value) => (typeof value === 'object' ? value : { enabled: value ?? true }))
+    .readonly();
 
   const claudeSourceSchema = z
     .union([
@@ -194,7 +223,7 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
         .strictObject({
           claude: claudeSourceSchema,
           codex: codexSourceSchema,
-          agy: builtinSourceSchema,
+          agy: agySourceSchema,
           grok: builtinSourceSchema,
           openrouter: openRouterSchema,
         })

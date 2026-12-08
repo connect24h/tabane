@@ -127,6 +127,10 @@ Set each Claude profile's status-line command to `tabane hook claude-statusline 
 
 To register profiles at setup, save the contents of `sources` as a JSON object and pass it to `tabane init --source-config sources.json`. Run `tabane status --json` on the collector to check the individual profile names.
 
+### Gemini profiles
+
+For multiple Gemini accounts, define `agy.accounts` in the same sources file. Each profile has a `name` and can set `dir` or `snapshot` to its dedicated Antigravity directory or quota snapshot. If profiles share the status-line snapshot, run `tabane hook agy-statusline --account <name>` in each profile so its readings carry their own names. A shared log or snapshot without account names cannot identify the profiles.
+
 ## Serving the dashboard behind authentication
 
 Set `dashboard.defaultTheme` to `"dark"` or `"light"` to match surrounding pages, or use the default `"system"`. Use `dashboard.links` for up to six related pages, for example `[{ "label": "Overview", "href": "/overview" }]`. The dashboard keeps all account cards visible on initial load, and shows the attention banner when any active quota, collector, or storage issue needs review.

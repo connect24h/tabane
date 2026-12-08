@@ -60,7 +60,22 @@ function builtinSources(config: Config, ctx: AppContext): Source[] {
   }
   if (agy.enabled) {
     const defaults = agyDefaults({ homeDir, stateDir: state });
-    sources.push(createAgySource(agy.dir === undefined ? defaults : { ...defaults, baseDir: agy.dir }));
+    const defaultSnapshots = defaults.snapshotPaths ?? [];
+    sources.push(
+      createAgySource({
+        baseDir: agy.dir ?? defaults.baseDir,
+        snapshotPaths:
+          agy.snapshot === undefined || agy.accounts !== undefined
+            ? defaultSnapshots
+            : [agy.snapshot, ...defaultSnapshots],
+        account: agy.account,
+        profiles: agy.accounts?.map(({ name, dir, snapshot }) => ({
+          name,
+          baseDir: dir ?? defaults.baseDir,
+          snapshotPaths: snapshot === undefined ? [] : [snapshot],
+        })),
+      }),
+    );
   }
   if (grok.enabled) {
     sources.push(createGrokSource(grok.dir === undefined ? grokDefaults({ homeDir }) : { sessionsDir: grok.dir }));

@@ -76,7 +76,7 @@ export async function hookCommand(args: readonly string[], io: CliIO): Promise<n
   if (values.help) {
     io.stdout.write(
       'Usage: tabane hook claude-statusline [--account <id>] [--print|--rich]\n' +
-        '       tabane hook agy-statusline [--print|--rich]\n' +
+        '       tabane hook agy-statusline [--account <id>] [--print|--rich]\n' +
         'Read status or usage JSON from stdin. --print shows window percentages and --rich adds session metrics.\n' +
         INSTALL_USAGE +
         '\n',
@@ -91,7 +91,9 @@ export async function hookCommand(args: readonly string[], io: CliIO): Promise<n
     const provider = target === 'agy-statusline' ? 'agy' : 'claude';
     const account = idSchema.safeParse(values.account).data;
     const saved = await (
-      provider === 'agy' ? saveAgyStatus(input, io.context) : saveClaudeStatus(input, io.context, { account })
+      provider === 'agy'
+        ? saveAgyStatus(input, io.context, { account })
+        : saveClaudeStatus(input, io.context, { account })
     ).catch(() => false);
     if (values.rich) {
       const { richStatusline } = await import('../../app/statusline.ts');

@@ -127,3 +127,92 @@ it('prefers status-line quota snapshots over log-only fallback while preserving 
   ]);
   expect(result.limits?.notes).toContain('Token counts are estimates read from the record structure');
 });
+
+it('labels single-account snapshots and combines multiple named Antigravity profiles', async () => {
+  const rootA = await setup();
+  const rootB = await setup();
+  database(join(rootA, 'conversations/a.db'));
+  database(join(rootB, 'conversations/b.db'));
+  const legacyPath = join(rootA, 'legacy.json');
+  await writeFile(
+    legacyPath,
+    JSON.stringify({
+      observedAt: '2026-01-03T00:00:00Z',
+      quota: { 'gemini-weekly': { remaining_fraction: 0.75, reset_time: '2026-01-08T00:00:00Z' } },
+    }),
+  );
+  const labelled = await createAgySource({ baseDir: rootA, snapshotPaths: [legacyPath], account: 'alpha' }).read(ctx);
+  expect(labelled.limits?.windows).toEqual([
+    { name: '7d', usedPercent: 25, resetsAt: '2026-01-08T00:00:00.000Z', account: 'alpha' },
+  ]);
+
+  const sharedPath = join(rootA, 'shared.json');
+  await writeFile(
+    sharedPath,
+    JSON.stringify({
+      observedAt: '2026-01-03T00:10:00Z',
+      account: 'beta',
+      quota: { 'gemini-weekly': { remaining_fraction: 0.9, reset_time: '2026-01-09T00:00:00Z' } },
+      accounts: {
+        'acct:alpha': {
+          observedAt: '2026-01-03T00:05:00Z',
+          account: 'alpha',
+          quota: { 'gemini-weekly': { remaining_fraction: 0.6, reset_time: '2026-01-08T00:00:00Z' } },
+        },
+        'acct:beta': {
+          observedAt: '2026-01-03T00:10:00Z',
+          account: 'beta',
+          quota: { 'gemini-weekly': { remaining_fraction: 0.9, reset_time: '2026-01-09T00:00:00Z' } },
+        },
+      },
+    }),
+  );
+  const multi = await createAgySource({
+    snapshotPaths: [sharedPath],
+    profiles: [
+      { name: 'alpha', baseDir: rootA, snapshotPaths: [] },
+      { name: 'beta', baseDir: rootB, snapshotPaths: [] },
+    ],
+  }).read(ctx);
+  expect(multi.events).toHaveLength(2);
+  expect(multi.limits?.observedAt).toBe('2026-01-03T00:10:00.000Z');
+  expect(multi.limits?.windows).toEqual([
+    {
+      name: '7d',
+      usedPercent: 10,
+      resetsAt: '2026-01-09T00:00:00.000Z',
+      account: 'beta',
+      observedAt: '2026-01-03T00:10:00.000Z',
+    },
+    {
+      name: '7d',
+      usedPercent: 40,
+      resetsAt: '2026-01-08T00:00:00.000Z',
+      account: 'alpha',
+      observedAt: '2026-01-03T00:05:00.000Z',
+    },
+  ]);
+});
+
+it('does not give multiple profiles the same unlabelled Antigravity log or snapshot', async () => {
+  const root = await setup();
+  const snapshot = join(root, 'shared.json');
+  const hit = new Date(2026, 0, 3, 12, 30, 0);
+  await writeFile(
+    snapshot,
+    JSON.stringify({
+      observedAt: new Date(hit.getTime() - 3600000).toISOString(),
+      quota: { 'gemini-weekly': { remaining_fraction: 0.75, reset_time: '2026-01-08T00:00:00Z' } },
+    }),
+  );
+  await writeFile(
+    join(root, 'log/cli-20260103_120000.log'),
+    'E0103 12:30:00.123456 quota Individual quota reached. Resets in 1h2m3s\n',
+  );
+  for (const snapshotPaths of [[], [snapshot]]) {
+    const source = createAgySource({
+      profiles: ['alpha', 'beta'].map((name) => ({ name, baseDir: root, snapshotPaths })),
+    });
+    expect((await source.read({ ...ctx, now: hit })).limits?.windows).toEqual([]);
+  }
+});

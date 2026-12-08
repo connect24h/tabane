@@ -3,7 +3,7 @@
 // Origin: Antigravity CLI status-line spec, `agy usage --json`, and local logs, checked 2026-12-05.
 import { basename } from 'node:path';
 import { z } from 'zod';
-import type { LimitSnapshot } from '../../core/usage.ts';
+import { idSchema, type Id, type LimitSnapshot } from '../../core/usage.ts';
 import { findFiles, readJsonFile, readLines } from '../files.ts';
 
 const QUOTA_LINE =
@@ -33,6 +33,7 @@ const usageBucketSchema = bucketEntrySchema.extend({
 });
 const statusInputSchema = z.object({
   observedAt: z.string().optional(),
+  account: idSchema.optional().catch(undefined),
   quota: z.record(z.string(), bucketEntrySchema).nullish(),
   command: z
     .object({
@@ -83,8 +84,11 @@ function collectBuckets(
   return buckets;
 }
 
-/** Parses Antigravity status-line stdin, `agy usage --json`, or a saved snapshot into rate-limit windows. */
-export function parseAgyStatusInput(json: unknown): LimitSnapshot {
+export interface AgyStatusEntry extends LimitSnapshot {
+  readonly account?: Id;
+}
+
+function parseEntry(json: unknown): AgyStatusEntry {
   const parsed = statusInputSchema.safeParse(json);
   if (!parsed.success) return { windows: [], observedAt: null, notes: ['Invalid Antigravity status snapshot'] };
   const buckets = collectBuckets(parsed.data);
@@ -96,10 +100,36 @@ export function parseAgyStatusInput(json: unknown): LimitSnapshot {
     return [{ name, usedPercent, resetsAt: parseIsoTimestamp(match.reset_time, false) }];
   });
   return {
+    ...(parsed.data.account === undefined ? {} : { account: parsed.data.account }),
     windows,
     observedAt: parseIsoTimestamp(parsed.data.observedAt, true),
     notes: windows.length === 0 ? ['Antigravity has not reported quota buckets yet'] : [],
   };
+}
+
+/** Parses Antigravity status-line stdin, `agy usage --json`, or a saved snapshot into rate-limit windows. */
+export function parseAgyStatusInput(json: unknown): LimitSnapshot {
+  const { windows, observedAt, notes } = parseEntry(json);
+  return { windows, observedAt, notes };
+}
+
+export const agyStatusFileSchema = z.looseObject({ accounts: z.record(z.string(), z.unknown()).optional() });
+
+/** Null keys designate legacy snapshots. Account labels come only from validated fields. */
+export function agyStatusEntries(json: z.output<typeof agyStatusFileSchema>): Map<string | null, AgyStatusEntry> {
+  return json.accounts === undefined
+    ? new Map([[null, parseEntry(json)]])
+    : new Map(Object.entries(json.accounts).map(([key, entry]) => [key, parseEntry(entry)]));
+}
+
+const RESET_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+export function hasRecentAgyWindow(entry: AgyStatusEntry, now: Date): boolean {
+  return entry.windows.some(
+    (window) =>
+      window.usedPercent !== null &&
+      (window.resetsAt === null || Date.parse(window.resetsAt) >= now.getTime() - RESET_RETENTION_MS),
+  );
 }
 
 /** Reads the newest valid Antigravity quota snapshot from the candidate paths. */
