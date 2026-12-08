@@ -5,6 +5,10 @@ already own.**
 
 [日本語](README.ja.md)
 
+![tabane dashboard with two machines: Claude and Codex quota cards, work locations and daily tokens (fictitious data)](docs/images/dashboard.png)
+
+<sub>Screenshot generated from fictitious logs on two throwaway machines.</sub>
+
 tabane (束ね, "to bundle") collects token usage and rate-limit usage from AI coding CLIs on each of your
 machines, keeps it as small encrypted files in a git repository, a synced folder (Google Drive, OneDrive,
 Dropbox, Syncthing, a NAS) or an rclone remote, and renders one dashboard from all of them.

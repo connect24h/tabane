@@ -4,6 +4,10 @@
 
 [English](README.md)
 
+![2台分のダッシュボード：Claude と Codex の残量、作業場所、日別のトークン（架空のデータ）](docs/images/dashboard.ja.png)
+
+<sub>画面は、使い捨ての2台に置いた架空のログから作った。</sub>
+
 tabane（束ね）は、各機械の AI コーディング CLI からトークン使用量と上限の使用率を集める。
 集めた値は、小さな暗号化ファイルとして、git リポジトリ、同期フォルダ（Google ドライブ、OneDrive、Dropbox、Syncthing、NAS）、rclone の接続先のいずれかに置く。
 ダッシュボードは、全機械のファイルをまとめて1画面に表示する。
