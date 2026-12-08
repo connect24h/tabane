@@ -125,7 +125,7 @@ To register profiles at setup, save the contents of `sources` as a JSON object a
 
 ### Gemini profiles
 
-For multiple Gemini accounts, define `agy.accounts` in the same sources file. Each profile has a `name` and can set `dir` or `snapshot` to its dedicated Antigravity directory or quota snapshot. If profiles share the status-line snapshot, run `tabane hook agy-statusline --account <name>` in each profile so its readings carry their own names. A shared log or snapshot without account names cannot identify the profiles.
+For multiple Gemini accounts, define `agy.accounts` in the same sources file. Each profile has a `name` and can set `dir` or `snapshot` to its dedicated Antigravity directory or quota snapshot. When using `agy.accounts`, put these paths on the profiles. The parent `agy.dir` and `agy.snapshot` cannot be combined with `agy.accounts`. If profiles share the status-line snapshot, run `tabane hook agy-statusline --account <name>` in each profile so its readings carry their own names. A shared log or snapshot without account names cannot identify the profiles.
 
 ## Serving the dashboard behind authentication
 

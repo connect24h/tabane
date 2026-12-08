@@ -154,6 +154,7 @@ Claude のプロファイルでは `snapshot` に専用のスナップショッ�
 
 Geminiの複数アカウントは、同じ `sources.json` の `agy.accounts` に定義する。
 各プロファイルに `name` を付け、専用のAntigravityディレクトリを `dir` に、専用の残量スナップショットを `snapshot` に指定できる。
+`agy.accounts` を使う場合は、各プロファイルにパスを設定する。親の `agy.dir` と `agy.snapshot` は併用できない。
 ステータスラインの保存先を共有する場合は、プロファイルごとに `tabane hook agy-statusline --account <name>` で名前を記録する。
 共有のログやスナップショットに名前がない場合は、プロファイルを特定できない。
 

@@ -94,7 +94,14 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
             .optional(),
         })
         .refine(exclusiveAccountOptions, accountOptions)
-        .meta(accountMetadata),
+        .refine(
+          ({ accounts, dir, snapshot }) => accounts === undefined || (dir === undefined && snapshot === undefined),
+          {
+            path: ['accounts'],
+            error: 'set dir and snapshot on each account profile when using accounts',
+          },
+        )
+        .meta({ not: { anyOf: ['account', 'dir', 'snapshot'].map((field) => ({ required: [field, 'accounts'] })) } }),
     ])
     .optional()
     .transform((value) => (typeof value === 'object' ? value : { enabled: value ?? true }))

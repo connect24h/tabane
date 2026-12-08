@@ -113,3 +113,11 @@ it.each(['claude', 'codex', 'agy'])('rejects invalid, duplicate, conflicting or 
     expect(parse(entry)).toBe(false);
   expect(parse({ accounts: [{ name: 'alpha', snapshot: '~/snapshot.json' }] })).toBe(source !== 'codex');
 });
+
+it.each(['dir', 'snapshot'])('rejects a parent Antigravity %s with named accounts', (field) => {
+  const path = '~/profile-input';
+  const accounts = [{ name: 'alpha' }];
+  const parse = (agy: unknown) => configSchema.safeParse({ ...base, sources: { agy } }).success;
+  expect(parse({ accounts, [field]: path })).toBe(false);
+  expect(parse({ accounts: [{ name: 'alpha', [field]: path }] })).toBe(true);
+});
