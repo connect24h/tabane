@@ -23,7 +23,7 @@ const configSchema = createConfigSchema({ platform: 'linux', homeDir: '/syntheti
 
 it('defaults the dashboard theme and accepts explicit themes and safe dashboard links', () => {
   expect(configSchema.parse(base).dashboard).toMatchObject({ defaultTheme: 'system', links: [] });
-  const links = ['/overview', './report', '../reports', 'https://example.invalid/report'].map((href) => ({
+  const links = ['/overview', './report', '../reports', 'https://example.invalid/report#section'].map((href) => ({
     label: 'Reports',
     href,
   }));
@@ -49,6 +49,8 @@ it('rejects unsafe dashboard navigation and bounds link labels and counts', () =
     'https://',
     'https://user@example.invalid',
     'https://example.invalid/?signature=',
+    '/overview?mockBearerHint=example',
+    './report#mode=demo',
     'report',
     '/' + 'a'.repeat(256),
   ]) {

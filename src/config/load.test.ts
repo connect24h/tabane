@@ -44,6 +44,7 @@ describe('parseConfig', () => {
     const links = [
       { label: 'Dashboard', href: `${protocol}://example.com/dashboard` },
       { label: 'Summary', href: `${protocol}://example.com/dashboard?view=summary` },
+      { label: 'Grafana', href: `${protocol}://grafana.example.com/d/abc123/usage?orgId=1&from=now-7d` },
     ];
     expect(parseConfig({ ...minimal, dashboard: { links } }, deps).dashboard.links).toEqual(links);
   });
@@ -56,6 +57,25 @@ describe('parseConfig', () => {
     'https://example.invalid/dashboard?appSecret=',
     'https://example.invalid/dashboard?Signature=',
     'https://example.invalid/dashboard?passwordHint=',
+    'https://HOOKS.SLACK.COM/services/demo/workspace/example',
+    'https://DISCORD.COM/api/webhooks/1234/example',
+    'https://DISCORDAPP.COM/api/webhooks/1234/example',
+    'https://HOOKS.SLACK.COM./%73ervices/demo/workspace/example',
+    'https://example.invalid/dashboard#mockTokenHint=example',
+    'https://example.invalid/dashboard#mockTokenHint%3Dexample',
+    'https://example.invalid/dashboard?a=1;mockTokenHint=x',
+    'https://example.invalid/dashboard;mockSessionId=x',
+    'https://example.invalid/dashboard%3BmockSessionId=x',
+    'https://example.invalid/dashboard?displayPwDHint=example',
+    'https://example.invalid/dashboard?mockPasswdHint=example',
+    'https://example.invalid/dashboard?launchCode=example',
+    'https://example.invalid/dashboard?mockCredentialLabel=example',
+    'https://example.invalid/dashboard?exampleJwt=example',
+    'https://example.invalid/dashboard?mockSessionHint=example',
+    'https://example.invalid/dashboard?mockSIDHint=example',
+    'https://example.invalid/dashboard?mockBearerHint=example',
+    'https://example.invalid/d/abc123ABC456_-789def012XYZ/usage',
+    'https://example.invalid/d/abc123ABC456_-789def012XYZ/../usage',
     `sk-or-v1-${'0'.repeat(32)}`,
   ])('rejects credentials in a dashboard link without echoing the value (%#)', (href) => {
     const message = messageOf(() =>

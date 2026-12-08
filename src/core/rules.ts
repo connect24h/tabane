@@ -90,19 +90,50 @@ export function storableModelName(name: string): string {
 export const DASHBOARD_IDENTITY = 'tabane-dashboard';
 
 const DASHBOARD_AUTHORITY = /^https?:\/\/([^/?#]+)/i;
-const CREDENTIAL_QUERY_NAME = /token|key|secret|sig|auth|password/i;
+const CREDENTIAL_QUERY_NAME = /token|key|secret|sig|auth|password|pwd|passwd|code|credential|jwt|session|sid|bearer/i;
+const CREDENTIAL_PATH_SEGMENT = /^[A-Za-z0-9._~+=-]{24,}$/;
+
+function hasWebhookPath(host: string, path: string): boolean {
+  const hostname = host.replace(/\.$/, '');
+  if (hostname === 'hooks.slack.com') return /^\/services(?:\/|$)/i.test(path);
+  return (
+    /^(?:(?:canary|ptb)\.)?discord(?:app)?\.com$/.test(hostname) && /^\/api\/(?:v\d+\/)?webhooks(?:\/|$)/i.test(path)
+  );
+}
+
+function hasCredentialFreeParts(suffix: string, url?: URL): boolean {
+  // Use the original path as well as the normalized URL: the config still contains dot segments.
+  const [, rawPath = '', query = '', fragment = ''] = /^([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/.exec(suffix) ?? [];
+  try {
+    const path = decodeURIComponent(rawPath);
+    if (path.includes(';') || decodeURIComponent(query).includes(';') || decodeURIComponent(fragment).includes('=')) {
+      return false;
+    }
+    if (path.split('/').some((part) => isSecretLike(part) || CREDENTIAL_PATH_SEGMENT.test(part))) return false;
+    if (
+      url !== undefined &&
+      (hasWebhookPath(url.hostname, path) || hasWebhookPath(url.hostname, decodeURIComponent(url.pathname)))
+    ) {
+      return false;
+    }
+    return ![...new URLSearchParams(query).keys()].some((name) => CREDENTIAL_QUERY_NAME.test(name));
+  } catch {
+    return false;
+  }
+}
 
 /** Checks that an absolute dashboard link uses HTTP(S) without embedded credentials. */
 export function isPublicDashboardUrl(href: string): boolean {
-  const authority = DASHBOARD_AUTHORITY.exec(href)?.[1];
-  if (authority === undefined || authority.includes('@') || /[\s\p{Cc}\\]/u.test(href)) return false;
+  const authority = DASHBOARD_AUTHORITY.exec(href);
+  if (authority === null || authority[0].includes('@') || /[\s\p{Cc}\\]/u.test(href)) return false;
   const url = URL.parse(href);
   if (url === null || isSecretLike(href.slice(href.indexOf('://') + 3))) return false;
-  return ![...url.searchParams.keys()].some((name) => CREDENTIAL_QUERY_NAME.test(name));
+  return hasCredentialFreeParts(href.slice(authority[0].length), url);
 }
 
 /** Accepts dashboard-relative navigation and public HTTP(S) destinations. */
 export function isSafeDashboardHref(href: string): boolean {
   if (href.startsWith('//') || /[\s\p{Cc}\\]/u.test(href)) return false;
-  return href.startsWith('/') || href.startsWith('./') || href.startsWith('../') || isPublicDashboardUrl(href);
+  if (href.startsWith('/') || href.startsWith('./') || href.startsWith('../')) return hasCredentialFreeParts(href);
+  return isPublicDashboardUrl(href);
 }
