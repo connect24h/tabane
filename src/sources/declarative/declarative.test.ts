@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TabaneError } from '../../core/errors.ts';
 import { parseDeclarativeSource, loadDeclarativeSource, type DeclarativeSourceDefinition } from './definition.ts';
@@ -124,6 +126,10 @@ describe('compilePathPattern', () => {
     expect(pattern.matches('a.jsonl')).toBe(true);
     expect(pattern.matches('x/y/a.jsonl')).toBe(true);
     expect(pattern.matches('x/a.json')).toBe(false);
+    const nested = compilePathPattern(join(logs, '**', 'part?', '**', '*.jsonl'), home);
+    expect(nested.matches('part1/events.jsonl')).toBe(true);
+    expect(nested.matches('a/part2/a/b/events.jsonl')).toBe(true);
+    expect(nested.matches('a/part23/a/b/events.jsonl')).toBe(false);
   });
 
   it('supports ? and single-level *', () => {
@@ -132,6 +138,29 @@ describe('compilePathPattern', () => {
     expect(pattern.matches('log-1.csv')).toBe(true);
     expect(pattern.matches('log-12.csv')).toBe(false);
     expect(compilePathPattern(join(logs, '*', 'u.json'), home).matches('a/b/u.json')).toBe(false);
+  });
+
+  it('rejects a long mismatch with 21 stars in under 100 ms', async () => {
+    const moduleUrl = new URL('./path-pattern.ts', import.meta.url).href;
+    const script = `
+      import { compilePathPattern } from ${JSON.stringify(moduleUrl)};
+      import { join } from 'node:path';
+      import { tmpdir } from 'node:os';
+      const pattern = compilePathPattern(join(tmpdir(), '*a'.repeat(21) + 'b'), tmpdir());
+      const name = 'a'.repeat(2000) + 'c';
+      const start = performance.now();
+      const matched = pattern.matches(name);
+      process.stdout.write(matched + '\\n' + (performance.now() - start));
+    `;
+    // Run in a killable process so a regression cannot block the test runner.
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ['--experimental-strip-types', '--input-type=module', '--eval', script],
+      { timeout: 2500 },
+    );
+    const [matched, elapsed] = stdout.split('\n');
+    expect(matched).toBe('false');
+    expect(Number(elapsed)).toBeLessThan(100);
   });
 
   it('treats a trailing ** as every file below', () => {
