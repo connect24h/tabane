@@ -7,6 +7,9 @@ import type { CliIO } from '../io.ts';
 /** Reports individual source failures as warnings without failing the collection. */
 export function printCollectionWarnings(result: CollectResult, io: CliIO): void {
   for (const failure of result.failures) io.stderr.write(`Warning: ${failure.id}: ${failure.error}\n`);
+  for (const [id, count] of Object.entries(result.droppedEvents)) {
+    io.stderr.write(`Warning: ${id}: dropped ${count} events with invalid timestamps\n`);
+  }
   for (const problem of result.problems) io.stderr.write(`Warning: ${problem}\n`);
 }
 
@@ -16,10 +19,11 @@ export async function collectCommand(args: readonly string[], io: CliIO): Promis
     backfill: { type: 'boolean' },
     'no-publish': { type: 'boolean' },
     reencrypt: { type: 'boolean' },
+    json: { type: 'boolean' },
   });
   if (values.help) {
     io.stdout.write(
-      'Usage: tabane collect [--backfill] [--no-publish] [--reencrypt]\nRead all retained logs with --backfill; skip publishing with --no-publish;\nrewrite every month for the current recipients with --reencrypt (after changing keys).\n',
+      'Usage: tabane collect [--backfill] [--no-publish] [--reencrypt] [--json]\nRead all retained logs with --backfill; skip publishing with --no-publish;\nrewrite every month for the current recipients with --reencrypt (after changing keys).\n',
     );
     return 0;
   }
@@ -28,6 +32,11 @@ export async function collectCommand(args: readonly string[], io: CliIO): Promis
     publish: values['no-publish'] !== true,
     reencrypt: values.reencrypt === true,
   });
+  if (values.json) {
+    const { changed, written, published, failures, problems, droppedEvents } = result;
+    io.stdout.write(JSON.stringify({ changed, written, published, failures, problems, droppedEvents }) + '\n');
+    return 0;
+  }
   io.stdout.write(
     `Changed months: ${result.changed.join(', ') || 'none'}\nWritten: ${result.written.length}\nPublished: ${result.published ? 'yes' : 'no'}\n`,
   );

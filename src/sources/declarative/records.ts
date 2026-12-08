@@ -4,6 +4,7 @@
 
 import { z } from 'zod';
 import type { TokenCounts, UsageEvent } from '../../core/usage.ts';
+import { isValidEventTimestamp, parseEventTimestamp, type SourceContext } from '../source.ts';
 import { storableModelSchema } from '../../core/rules.ts';
 import type { DeclarativeSourceDefinition } from './definition.ts';
 
@@ -43,10 +44,7 @@ const numberLike = z.union([
 const countValue = numberLike.pipe(z.number().nonnegative().max(Number.MAX_SAFE_INTEGER)).transform(Math.round);
 const costValue = numberLike.pipe(z.number().nonnegative().max(1e9));
 
-const isoTime = z
-  .string()
-  .max(64)
-  .transform((text) => new Date(text));
+const isoTime = z.string().max(64).transform(parseEventTimestamp);
 const epochNumber = numberLike.pipe(z.number().nonnegative());
 
 function parseTime(value: unknown, format: Fields['timeFormat']): Date | null {
@@ -70,14 +68,10 @@ export type RecordSkip = 'no-time' | 'before-since' | 'no-usage';
 export function recordToEvent(
   definition: DeclarativeSourceDefinition,
   record: SourceRecord,
-  since: Date,
+  { since, now }: Pick<SourceContext, 'since' | 'now'>,
 ): UsageEvent | RecordSkip {
   const fields = definition.fields;
   const flat = definition.format === 'csv';
-  const at = parseTime(pick(record, fields.time, flat), fields.timeFormat);
-  if (at === null) return 'no-time';
-  if (at < since) return 'before-since';
-
   const cachedInput = count(pick(record, fields.cachedInput, flat));
   const rawInput = count(pick(record, fields.input, flat));
   const tokens: TokenCounts = {
@@ -89,6 +83,9 @@ export function recordToEvent(
   const costUsd = costValue.safeParse(pick(record, fields.cost, flat)).data ?? null;
   if (tokens.input + tokens.cachedInput + tokens.cacheWrite + tokens.output === 0 && !costUsd) return 'no-usage';
 
+  const at = parseTime(pick(record, fields.time, flat), fields.timeFormat);
+  if (at === null || !isValidEventTimestamp(at, now)) return 'no-time';
+  if (at < since) return 'before-since';
   const model = storableModelSchema.safeParse(pick(record, fields.model, flat)).data ?? definition.id;
   return { at, model, tokens, costUsd };
 }

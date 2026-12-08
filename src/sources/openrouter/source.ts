@@ -4,7 +4,7 @@
 import { dayIn } from '../../core/time.ts';
 import type { Source, SourceContext, SourceReading } from '../source.ts';
 import { activityResponseSchema, getJson, keyResponseSchema, type RequestDeps } from './api.ts';
-import { activityToEvents } from './activity.ts';
+import { readActivity } from './activity.ts';
 import { readCredential, redact, type CredentialDeps } from './credential.ts';
 import { creditEvents, keyLimit, readCreditsState, recordCredits, writeCreditsState } from './credits.ts';
 
@@ -40,7 +40,7 @@ export function createOpenRouterSource(options: OpenRouterOptions, deps: OpenRou
       try {
         if (options.mode === 'activity') {
           const response = await getJson('/activity', key, activityResponseSchema, deps, ctx.signal);
-          return { events: activityToEvents(response.data, ctx.since) };
+          return readActivity(response.data, ctx);
         }
         const response = await getJson('/key', key, keyResponseSchema, deps, ctx.signal);
         const previous = await readCreditsState(options.stateFile);

@@ -3,11 +3,16 @@
 // Origin: Antigravity history and conversation databases observed in local logs, checked 2026-12-03.
 import { lstat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import type { Id, LimitSnapshot, LimitWindow, UsageEvent } from '../../core/usage.ts';
 import { findFiles, readJsonFile, readJsonLines } from '../files.ts';
-import type { Source, SourceContext } from '../source.ts';
+import {
+  isValidEventTimestamp,
+  withDroppedEvents,
+  type Source,
+  type SourceContext,
+  type SourceReading,
+} from '../source.ts';
 import { decodeAgyUsage } from './protobuf.ts';
 import {
   agyAccountNameSchema,
@@ -20,26 +25,29 @@ import {
 
 const historySchema = z.object({
   conversationId: z.string().min(1).optional(),
-  timestamp: z
-    .number()
-    .refine((value) => Number.isFinite(new Date(value).getTime()))
-    .optional(),
+  timestamp: z.unknown().optional(),
 });
 const rowSchema = z.object({ data: z.instanceof(Uint8Array).nullable() });
 
-async function readStarts(path: string, signal: AbortSignal): Promise<ReadonlyMap<string, Date>> {
+async function readStarts(path: string, ctx: SourceContext): Promise<ReadonlyMap<string, Date>> {
   const starts = new Map<string, Date>();
-  for await (const record of readJsonLines(path, historySchema, signal)) {
+  for await (const record of readJsonLines(path, historySchema, ctx.signal)) {
     if (!record.conversationId || record.timestamp === undefined) continue;
-    const at = new Date(record.timestamp);
+    const at = new Date(typeof record.timestamp === 'number' ? record.timestamp : NaN);
     const previous = starts.get(record.conversationId);
-    if (!previous || at < previous) starts.set(record.conversationId, at);
+    if (
+      !previous ||
+      (isValidEventTimestamp(at, ctx.now) && (!isValidEventTimestamp(previous, ctx.now) || at < previous))
+    ) {
+      starts.set(record.conversationId, at);
+    }
   }
   return starts;
 }
 
-function readDatabase(path: string, at: Date, signal: AbortSignal): readonly UsageEvent[] {
-  let database: DatabaseSync | null = null;
+async function readDatabase(path: string, at: Date, signal: AbortSignal): Promise<readonly UsageEvent[]> {
+  const { DatabaseSync } = await import('node:sqlite');
+  let database: InstanceType<typeof DatabaseSync> | null = null;
   const events: UsageEvent[] = [];
   try {
     database = new DatabaseSync(path, { readOnly: true });
@@ -90,10 +98,11 @@ export function agyDefaults(options: { readonly homeDir: string; readonly stateD
 
 const TOKEN_NOTE = 'Token counts are estimates read from the record structure';
 
-async function readEvents(baseDirs: readonly string[], ctx: SourceContext): Promise<readonly UsageEvent[]> {
+async function readEvents(baseDirs: readonly string[], ctx: SourceContext): Promise<SourceReading> {
+  let droppedEvents = 0;
   const events: UsageEvent[] = [];
   for (const baseDir of new Set(baseDirs)) {
-    const starts = await readStarts(join(baseDir, 'history.jsonl'), ctx.signal);
+    const starts = await readStarts(join(baseDir, 'history.jsonl'), ctx);
     const files = await findFiles(join(baseDir, 'conversations'), (name) => name.endsWith('.db'), ctx.since, {
       maxDepth: 0,
       signal: ctx.signal,
@@ -101,11 +110,15 @@ async function readEvents(baseDirs: readonly string[], ctx: SourceContext): Prom
     for (const file of files) {
       ctx.signal.throwIfAborted();
       const at = starts.get(basename(file, '.db')) ?? (await lstat(file).catch(() => null))?.mtime;
-      if (!at || at < ctx.since) continue;
-      events.push(...readDatabase(file, at, ctx.signal));
+      if (!at) continue;
+      const valid = isValidEventTimestamp(at, ctx.now);
+      if (valid && at < ctx.since) continue;
+      const records = await readDatabase(file, at, ctx.signal);
+      if (valid) events.push(...records);
+      else droppedEvents += records.length;
     }
   }
-  return events;
+  return withDroppedEvents({ events }, droppedEvents);
 }
 
 function newestEntry(entries: readonly AgyStatusEntry[]): AgyStatusEntry | undefined {
@@ -275,9 +288,9 @@ export function createAgySource(options: AgySourceOptions): Source {
     id: 'agy',
     async read(ctx) {
       ctx.signal.throwIfAborted();
-      const events = await readEvents(baseDirs, ctx);
+      const reading = await readEvents(baseDirs, ctx);
       const limits = await readLimits(profiles, sharedPaths, registered, ctx);
-      return { events, limits };
+      return { ...reading, limits };
     },
   };
 }

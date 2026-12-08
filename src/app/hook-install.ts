@@ -4,13 +4,14 @@ import { parseTOML } from 'confbox/toml';
 import { TabaneError } from '../core/errors.ts';
 import {
   codexStatusLineDefinition,
+  codexStatusLineState,
   statusLineSetting,
   updateCodexStatusLine,
   updateJsonStatusLine,
   type HookClient,
   type HookInstallTarget,
 } from '../core/hook-install.ts';
-import { readBoundedTextFile, writePrivateFile } from '../io/files.ts';
+import { createPrivateFile, readBoundedFile, writePrivateFile } from '../io/files.ts';
 import type { AppContext } from './context.ts';
 
 const SETTINGS_PATHS: Readonly<Record<HookClient, string>> = {
@@ -24,11 +25,45 @@ interface Change {
   readonly details: string;
   readonly before: string | undefined;
   readonly after: string;
+  readonly backup?: Buffer;
 }
 
-async function readSettings(path: string, platform: string): Promise<string | undefined> {
+function planCodexChange(path: string, before: string | undefined, original: Buffer | undefined): Change {
+  const details = '[tui]\n' + codexStatusLineDefinition();
+  const invalidToml = () => new TabaneError('CONFIG_INVALID', 'Cannot safely update Codex TOML settings at ' + path);
+  let state: ReturnType<typeof codexStatusLineState>;
   try {
-    return await readBoundedTextFile(path, platform, 1024 * 1024);
+    state = codexStatusLineState(parseTOML(before ?? ''));
+  } catch {
+    throw invalidToml();
+  }
+  if (state === 'matching' && before !== undefined) return { path, before, after: before, details };
+  const after = updateCodexStatusLine(before ?? '');
+  if (after === null) {
+    throw new TabaneError(
+      'CONFIG_INVALID',
+      'Cannot safely edit Codex tui settings defined by a top-level key in ' +
+        path +
+        '. Configure tui.status_line manually.',
+    );
+  }
+  try {
+    parseTOML(after);
+  } catch {
+    throw invalidToml();
+  }
+  return {
+    path,
+    before,
+    after,
+    details,
+    ...(state === 'different' && original !== undefined ? { backup: original } : {}),
+  };
+}
+
+async function readSettings(path: string, platform: string): Promise<Buffer | undefined> {
+  try {
+    return await readBoundedFile(path, platform, 1024 * 1024);
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
     throw new TabaneError('CONFIG_INVALID', 'Cannot read settings at ' + path);
@@ -38,36 +73,18 @@ async function readSettings(path: string, platform: string): Promise<string | un
 async function planChange(client: HookClient, bin: string, ctx: AppContext): Promise<Change> {
   const { homeDir, platform } = ctx.environment;
   const path = join(homeDir, SETTINGS_PATHS[client]);
-  const before = await readSettings(path, platform);
-  if (client === 'codex') {
-    const after = updateCodexStatusLine(before ?? '');
-    if (after === null) {
-      throw new TabaneError(
-        'CONFIG_INVALID',
-        'Cannot safely edit Codex tui settings defined by a top-level key in ' +
-          path +
-          '. Configure tui.status_line manually.',
-      );
-    }
-    try {
-      parseTOML(after);
-    } catch {
-      throw new TabaneError('CONFIG_INVALID', 'Cannot safely update Codex TOML settings at ' + path);
-    }
+  const original = await readSettings(path, platform);
+  const before = original?.toString('utf8');
+  if (client === 'codex') return planCodexChange(path, before, original);
+  const statusLine = statusLineSetting(client, bin);
+  try {
+    const { after, replacesExisting } = updateJsonStatusLine(before ?? '{}', statusLine);
     return {
       path,
       before,
       after,
-      details: '[tui]\n' + codexStatusLineDefinition(),
-    };
-  }
-  const statusLine = statusLineSetting(client, bin);
-  try {
-    return {
-      path,
-      before,
-      after: updateJsonStatusLine(before ?? '{}', statusLine),
       details: JSON.stringify({ statusLine }, null, 2),
+      ...(replacesExisting && original !== undefined ? { backup: original } : {}),
     };
   } catch {
     throw new TabaneError('CONFIG_INVALID', 'Expected a JSON settings object at ' + path);
@@ -76,14 +93,35 @@ async function planChange(client: HookClient, bin: string, ctx: AppContext): Pro
 
 /** Plan all changes before writing so an unreadable settings file cannot cause a partial install. */
 export async function installHook(
-  options: { readonly target: HookInstallTarget; readonly dryRun: boolean; readonly bin: string },
+  options: {
+    readonly target: HookInstallTarget;
+    readonly dryRun: boolean;
+    readonly force: boolean;
+    readonly bin: string;
+  },
   ctx: AppContext,
 ): Promise<readonly string[]> {
   const clients: readonly HookClient[] = options.target === 'all' ? ['claude', 'agy', 'codex'] : [options.target];
   const changes = await Promise.all(clients.map((client) => planChange(client, options.bin, ctx)));
+  const conflicts = changes.filter(({ backup }) => backup !== undefined);
+  if (conflicts.length > 0 && !options.force) {
+    throw new TabaneError(
+      'CONFIG_INVALID',
+      'Refusing to replace an existing status line in ' +
+        conflicts.map(({ path }) => path).join(', ') +
+        '. Use --force to back up and replace it.',
+    );
+  }
   if (options.dryRun) return changes.map(({ path, details }) => path + '\n' + details + '\n');
 
   const results: string[] = [];
+  for (const { path, backup } of conflicts) {
+    if (backup === undefined) continue;
+    const timestamp = ctx.now().toISOString().replaceAll(':', '-');
+    const backupPath = path + '.tabane-backup-' + timestamp;
+    await createPrivateFile(backupPath, backup);
+    results.push('Backed up ' + backupPath + '\n');
+  }
   for (const { path, before, after } of changes) {
     // Write through a symlinked settings file (dotfiles managers) instead of replacing the link.
     if (before !== after) await writePrivateFile(await realpath(path).catch(() => path), after);

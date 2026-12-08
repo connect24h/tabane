@@ -18,12 +18,51 @@ export interface PathPattern {
 
 const WILDCARD = /[*?]/;
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+// Retry only the most recent star. Each retry consumes one more character, so a segment
+// takes at most O(pattern length × segment length), with no recursive backtracking.
+function matchesSegment(pattern: string, segment: string): boolean {
+  let token = 0;
+  let character = 0;
+  let star = -1;
+  let consumed = 0;
+  while (character < segment.length) {
+    if (pattern[token] === '*') {
+      star = token++;
+      consumed = character;
+    } else if (pattern[token] === '?' || pattern[token] === segment[character]) {
+      token++;
+      character++;
+    } else if (star === -1) {
+      return false;
+    } else {
+      token = star + 1;
+      character = ++consumed;
+    }
+  }
+  while (pattern[token] === '*') token++;
+  return token === pattern.length;
 }
 
-function segmentRegExp(segment: string): string {
-  return escapeRegExp(segment).replaceAll('*', '[^/]*').replaceAll('?', '[^/]');
+function matchesPath(pattern: readonly string[], relativePath: string): boolean {
+  const segments = relativePath.replaceAll('\\', '/').split('/');
+  // reachable[i] means the pattern so far matches the first i candidate segments.
+  const reachable = new Uint8Array(segments.length + 1);
+  reachable[0] = 1;
+  for (const token of pattern) {
+    if (token === '**') {
+      // Zero directories retains the current state. A nonempty directory advances it.
+      for (const [i, segment] of segments.entries()) {
+        if (segment !== '' && reachable[i] === 1) reachable[i + 1] = 1;
+      }
+    } else {
+      // Read the previous row from right to left so advancing cannot reuse this token.
+      for (let i = segments.length - 1; i >= 0; i--) {
+        reachable[i + 1] = reachable[i] === 1 && matchesSegment(token, segments[i] ?? '') ? 1 : 0;
+      }
+      reachable[0] = 0;
+    }
+  }
+  return reachable[segments.length] === 1;
 }
 
 /**
@@ -47,12 +86,10 @@ export function compilePathPattern(pattern: string, homeDir: string, platform = 
   // "logs/**" means every file below logs, the same as "logs/**/*".
   if (rest.at(-1) === '**') rest.push('*');
 
-  const source = rest.map((segment) => (segment === '**' ? '(?:[^/]+/)*' : `${segmentRegExp(segment)}/`)).join('');
-  const regexp = new RegExp(`^${source.slice(0, -1)}$`);
   return {
     base,
     recursive: rest.length > 1,
-    matches: (relativePath) => regexp.test(relativePath.replaceAll('\\', '/')),
+    matches: (relativePath) => matchesPath(rest, relativePath),
   };
 }
 

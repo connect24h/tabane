@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, readdir, rm, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { collect } from '../src/app/collect.ts';
@@ -391,15 +391,93 @@ describe('git storage with a local bare remote', () => {
     await writeFile(join(first, 'data/machine-a/2026-11.json.age'), 'synthetic ciphertext');
     await writeFile(join(first, 'data/machine-a/machine.key'), 'synthetic misplaced key');
     await writeFile(join(first, 'data/machine-a/notes.txt'), 'synthetic notes');
+    for (const suffix of ['.key', '.bak', '~']) {
+      await writeFile(join(first, 'data', 'machine-a', '2026-12.json' + suffix), 'synthetic fixture');
+    }
+    await mkdir(join(first, 'data/machine-a/2026-10.json'));
+    await writeFile(join(first, 'data/machine-a/2026-10.json/nested'), 'synthetic fixture');
     expect(await store.publish('machine-a', 'synthetic', ['2026-12.json', '2026-11.json.age'])).toBe(true);
-    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: first })).stdout.trim()).toBe(
+    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: remote })).stdout.trim()).toBe(
       'data/machine-a/2026-11.json.age\ndata/machine-a/2026-12.json',
     );
     await unlink(join(first, 'data/machine-a/2026-11.json.age'));
     expect(await store.publish('machine-a', 'synthetic', [])).toBe(true);
-    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: first })).stdout.trim()).toBe(
+    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: remote })).stdout.trim()).toBe(
       'data/machine-a/2026-12.json',
     );
+  });
+
+  it('publishes an already staged deletion of the last ledger file', async () => {
+    const store = openStore({ type: 'git', path: first }, { run });
+    await write(first, 'machine-a', 'synthetic');
+    expect(await store.publish('machine-a', 'seed', ['2026-12.json'])).toBe(true);
+    await run('git', ['rm', '--', 'data/machine-a/2026-12.json'], { cwd: first });
+    expect(await store.publish('machine-a', 'remove', [])).toBe(true);
+    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: remote })).stdout.trim()).toBe('');
+  });
+
+  it('warns about tracked non-ledger files in the current env even on a no-op publish', async () => {
+    const legacyKey = 'data/machine-a/machine.key';
+    const misplaced = [legacyKey, 'data/machine-a/nested/2026-12.json', 'data/machine-a/old copy.bak'];
+    const other = 'data/machine-b/other.key';
+    const untracked = 'data/machine-a/untracked.bak';
+    for (const path of [...misplaced, other, untracked]) {
+      await mkdir(dirname(join(first, path)), { recursive: true });
+      await writeFile(join(first, path), 'synthetic fixture contents');
+    }
+    await run('git', ['add', '-f', '--', ...misplaced, other], { cwd: first });
+    await run(
+      'git',
+      [
+        '-c',
+        'user.name=synthetic',
+        '-c',
+        'user.email=synthetic',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '-m',
+        'legacy',
+      ],
+      {
+        cwd: first,
+      },
+    );
+    await run('git', ['push', 'origin', 'HEAD:main'], { cwd: first });
+
+    const ctx: AppContext = {
+      environment: { platform: process.platform, homeDir: temporary, variables: {} },
+      localTimeZone: 'UTC',
+      now: () => new Date('2026-12-05T00:00:00Z'),
+      fetch: () => Promise.reject(new Error('Unexpected network request')),
+      run,
+    };
+    const config = parseConfig(
+      {
+        env: 'machine-a',
+        storage: { type: 'git', path: first },
+        encryption: { enabled: false },
+        sources: { claude: false, codex: false, agy: false, grok: false, openrouter: false },
+      },
+      { ...ctx.environment, localTimeZone: ctx.localTimeZone },
+    );
+    expect((await collect(config, ctx, { publish: false })).problems).toEqual([]);
+    expect((await collect(config, ctx)).published).toBe(true);
+    await run('git', ['rm', '--cached', '--', legacyKey], { cwd: first });
+
+    const result = await collect(config, ctx);
+    expect(result.published).toBe(false);
+    const warnings = result.problems.join('\n');
+    for (const path of misplaced) expect(warnings).toContain(path);
+    expect(warnings).toMatch(/history.*rotate.*keys/i);
+    for (const excluded of [other, untracked, 'data/machine-a/2026-12.json', 'synthetic fixture contents']) {
+      expect(warnings).not.toContain(excluded);
+    }
+    const listing = await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: remote });
+    for (const path of misplaced) {
+      expect(listing.stdout).toContain(path);
+      expect(await readFile(join(first, path), 'utf8')).toBe('synthetic fixture contents');
+    }
   });
 
   it('does not include an already staged temporary file in a scoped commit', async () => {

@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": ">=22.5"
+    "node": "^22.13.0 || >=23.4.0"
   },
   "bin": {
     "tabane": "dist/tabane.mjs"
@@ -29,7 +29,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
-    "check": "pnpm typecheck && pnpm lint && pnpm format:check && node scripts/generate-schemas.ts --check && pnpm test",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && node --experimental-strip-types scripts/generate-schemas.ts --check && pnpm test",
     "prepack": "pnpm build"
   },
   "keywords": [

@@ -1,5 +1,5 @@
 import { errorMessage } from '../core/errors.ts';
-import type { Source, SourceOutcome } from '../sources/source.ts';
+import { isValidEventTimestamp, withDroppedEvents, type Source, type SourceOutcome } from '../sources/source.ts';
 
 /** A reader that hangs (a stuck network call, a huge log) must not hold up the daily run forever. */
 export const SOURCE_TIMEOUT_MS = 5 * 60 * 1000;
@@ -31,7 +31,16 @@ export async function readSources(sources: readonly Source[], options: ReadOptio
       });
       try {
         const reading = await Promise.race([source.read({ since: options.since, now: options.now, signal }), timedOut]);
-        return { id: source.id, ok: true, reading };
+        const events = reading.events.filter(({ at }) => isValidEventTimestamp(at, options.now));
+        const rejected = reading.events.length - events.length;
+        return {
+          id: source.id,
+          ok: true,
+          reading:
+            rejected === 0
+              ? reading
+              : withDroppedEvents({ ...reading, events }, rejected + (reading.droppedEvents ?? 0)),
+        };
       } catch (error) {
         const reason = signal.aborted ? 'timed out' : errorMessage(error);
         return { id: source.id, ok: false, error: reason };

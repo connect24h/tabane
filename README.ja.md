@@ -52,7 +52,7 @@ server      ─ tabane collect ─┘   (git, 同期フォルダ, rclone)       
 
 ## インストール
 
-Node.js 22.5 以上が要る。
+Node.js は 22 系なら 22.13 以上、23 系なら 23.4 以上が必要。24 以降も使える。
 
 ```sh
 git clone https://github.com/connect24h/tabane.git
@@ -126,13 +126,13 @@ tabane build -o report.html  # 1ファイルの HTML
 上限に近い枠、収集の停止、ストレージの問題があれば画面上部に件数を表示する。
 グラフの項目にポインターを合わせるか、フォーカスまたはタップすると詳細を確認できる。
 
-| ダッシュボード設定項目        | 既定値     | 内容                                                                                                             |
-| ----------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------- |
-| `dashboard.lang`              | `"en"`     | 画面と通知の言語（`"en"` または `"ja"`）。日付には設定した `timeZone` を使う。                                   |
-| `dashboard.defaultTheme`      | `"system"` | 初期配色。 `"system"`、`"dark"`、`"light"` から選ぶ。                                                            |
-| `dashboard.links`             | `[]`       | 上部のバーに `{ "label": "...", "href": "/..." }` 形式でリンクを最大6件表示する。相対パスと HTTPS URL が使える。 |
-| `dashboard.identityFile`      | 未設定     | 台帳を復号するダッシュボードの秘密鍵。                                                                           |
-| `dashboard.staleCollectHours` | `26`       | 収集を停止と判定するまでの時間。設定範囲は1〜2,160時間。                                                         |
+| ダッシュボード設定項目        | 既定値     | 内容                                                                                                                                 |
+| ----------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `dashboard.lang`              | `"en"`     | 画面と通知の言語（`"en"` または `"ja"`）。日付には設定した `timeZone` を使う。                                                       |
+| `dashboard.defaultTheme`      | `"system"` | 初期配色。 `"system"`、`"dark"`、`"light"` から選ぶ。                                                                                |
+| `dashboard.links`             | `[]`       | 上部のバーに `{ "label": "...", "href": "/..." }` 形式でリンクを最大6件表示する。相対パスと認証情報を含まない HTTP(S) URL が使える。 |
+| `dashboard.identityFile`      | 未設定     | 台帳を復号するダッシュボードの秘密鍵。                                                                                               |
+| `dashboard.staleCollectHours` | `26`       | 収集を停止と判定するまでの時間。設定範囲は1〜2,160時間。                                                                             |
 
 CLI ごとに1アカウントなら `sources.claude.account` または `sources.codex.account` に仮名を設定し、複数なら対応する `accounts` を使う。
 Claude のステータスラインでは `tabane hook claude-statusline --account <label>` または環境変数 `TABANE_ACCOUNT` で仮名を指定する。
@@ -203,6 +203,7 @@ Slack Bot には `chat:write` スコープを付け、投稿先のチャンネ�
 ### ステータスライン
 
 `tabane hook install all` で Claude Code、Antigravity CLI（agy）、Codex のステータスラインを設定する。
+3つの CLI とも、既存設定が同じなら書き込みを行わない。置き換えるには `--force` が必要。置き換える前に権限 `0600` のバックアップを設定ファイルと同じ場所に作り、UTC の時刻を含む保存先を表示する。
 個別に設定するには `claude`、`agy`、`codex` のいずれかを指定する。
 `--dry-run` で設定の変更内容を確認できる。
 tabane の実行ファイル名やパスを指定するには `--command <bin>` を使う。既定値は `tabane`。
@@ -270,7 +271,7 @@ OpenRouter は設定で有効にする。
 | コマンド                                                                                                                                                       | 内容                                                                                                                                                                                                                            |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tabane init --env <name> --storage <folder\|git\|rclone> --path <dir> [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>]` | この機械の鍵と設定を作る                                                                                                                                                                                                        |
-| `tabane collect [--backfill] [--no-publish] [--reencrypt]`                                                                                                     | ログを読み、この機械の月ファイルを書いて送る（宛先の鍵を変えたあとは `--reencrypt` で全月を暗号化し直す）                                                                                                                       |
+| `tabane collect [--backfill] [--no-publish] [--reencrypt] [--json]`                                                                                            | ログを読み、この機械の月ファイルを書いて送る（宛先の鍵を変えたあとは `--reencrypt` で全月を暗号化し直す）                                                                                                                       |
 | `tabane preview`                                                                                                                                               | 台帳に反映する予定の変更を JSON で表示する                                                                                                                                                                                      |
 | `tabane status [--json]`                                                                                                                                       | 手元の上限の枠をアカウントごとに表示する。同じ CLI と枠に複数のアカウントがあるときは、テキスト出力で `account 1/2` のように番号を付ける。JSON には `account` と `accounts` が含まれる。警告の閾値に達すると終了コード 2 を返す |
 | `tabane watch [--once] [--ledger] [--interval <minutes>]`                                                                                                      | 注意と警告の閾値で通知する。`--ledger` では全機械の台帳を点検し、収集停止も通知する                                                                                                                                             |
@@ -278,7 +279,7 @@ OpenRouter は設定で有効にする。
 | `tabane build [-o, --output <file>]`                                                                                                                           | ダッシュボードを1ファイルの HTML にする                                                                                                                                                                                         |
 | `tabane source test <definition.json> [--days <n>]`                                                                                                            | 宣言型の定義を試す                                                                                                                                                                                                              |
 | `tabane hook <claude-statusline\|agy-statusline> [--print\|--rich]`                                                                                            | Claude Code または agy の残量を保存し、オプションに応じて表示する                                                                                                                                                               |
-| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--command <bin>]`                                                                                  | 指定した CLI のステータスラインを設定する                                                                                                                                                                                       |
+| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--force] [--command <bin>]`                                                                        | 指定した CLI のステータスラインを設定する                                                                                                                                                                                       |
 | `tabane doctor`                                                                                                                                                | 設定、鍵、保存先、読み取り対象を点検する                                                                                                                                                                                        |
 
 ## プライバシーとセキュリティ

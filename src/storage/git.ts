@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { TabaneError } from '../core/errors.ts';
 import { idSchema } from '../core/usage.ts';
 import { DASHBOARD_IDENTITY, gitBranchSchema } from '../core/rules.ts';
+import { MONTH_FILE_NAME_PATTERN } from './month-files.ts';
 import type { CollectionStore, StorageConfig, Store, StoreDeps } from './store.ts';
 import { withGitLock } from './git-lock.ts';
 
@@ -90,11 +91,27 @@ class GitStore implements Store {
   }
 
   private async publishChanges(env: string, message: string): Promise<boolean> {
-    // Only month ledgers (YYYY-MM.json and .json.age) are published; a misplaced key or note stays untracked.
-    // One pathspec covers both, because git rejects a pathspec that matches nothing.
-    const paths = [`:(glob)data/${env}/[0-9][0-9][0-9][0-9]-[0-9][0-9].json*`];
-    if ((await this.git(env, ['status', '--porcelain', '--untracked-files=all', '--', ...paths])) !== '') {
-      await this.git(env, ['add', '-A', '--', ...paths]);
+    const month = `:(glob)data/${env}/[0-9][0-9][0-9][0-9]-[0-9][0-9].json`;
+    const paths: string[] = [];
+    for (const path of [month, month + '.age']) {
+      const status = await this.git(env, [
+        'status',
+        '--porcelain=v1',
+        '-z',
+        '--untracked-files=all',
+        '--no-renames',
+        '--',
+        path,
+      ]);
+      if (status === '') continue;
+      // Git rejects an unmatched pathspec. A staged deletion is already absent from the index.
+      if (status.split('\0').some((entry) => entry !== '' && !entry.startsWith('D  '))) {
+        await this.git(env, ['add', '-A', '--', path]);
+      }
+      // Staging can clear a change, e.g. a new file that was staged and then removed.
+      if ((await this.git(env, ['diff', '--cached', '--name-only', '--', path])) !== '') paths.push(path);
+    }
+    if (paths.length > 0) {
       // --only prevents an unrelated, already staged file from entering this machine's commit.
       await this.git(env, ['commit', '--quiet', '--only', '-m', message, '--', ...paths]);
     }
@@ -119,8 +136,38 @@ class GitStore implements Store {
     }
   }
 
-  private async publishEnv(env: string, message: string): Promise<boolean> {
+  private async warnAboutTrackedExtras(env: string, warn: (problem: string) => void): Promise<void> {
+    const directory = `data/${env}/`;
+    const indexed = await this.git(env, ['ls-files', '--cached', '-z', '--', directory]);
+    // A staged deletion can still be in HEAD because the scoped commit leaves it staged.
+    const deleted = await this.git(env, [
+      'diff',
+      '--cached',
+      '--name-only',
+      '--no-renames',
+      '--diff-filter=D',
+      '-z',
+      '--',
+      directory,
+    ]);
+    const extras = [...new Set((indexed + deleted).split('\0'))].filter(
+      (path) => path.startsWith(directory) && !MONTH_FILE_NAME_PATTERN.test(path.slice(directory.length)),
+    );
+    if (extras.length === 0) return;
+    const names = extras
+      .toSorted()
+      .map((path) =>
+        JSON.stringify(path).replace(
+          /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+          (char) => `\\u{${char.codePointAt(0)?.toString(16)}}`,
+        ),
+      );
+    warn(`Git tracks non-ledger files: ${names.join(', ')}. Files may remain in Git history. Rotate any exposed keys.`);
+  }
+
+  private async publishEnv(env: string, message: string, warn?: (problem: string) => void): Promise<boolean> {
     try {
+      if (warn !== undefined) await this.warnAboutTrackedExtras(env, warn);
       return await this.publishChanges(env, message);
     } catch {
       throw new TabaneError('STORAGE_FAILED', 'Cannot publish git storage');
@@ -131,7 +178,7 @@ class GitStore implements Store {
     return withGitLock(this.root, this.deps.gitLock, () =>
       operation({
         sync: (env) => this.syncEnv(env),
-        publish: (env, message) => this.publishEnv(env, message),
+        publish: (env, message, _written, warn) => this.publishEnv(env, message, warn),
       }),
     );
   }

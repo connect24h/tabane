@@ -25,9 +25,8 @@ const count = z
 export const activityRowSchema = z.looseObject({
   /** UTC day; a time part, if the API ever adds one, is dropped */
   date: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}/)
-    .transform((value) => value.slice(0, 10)),
+    .unknown()
+    .transform((value) => (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : '')),
   model: modelNameSchema,
   prompt_tokens: count,
   completion_tokens: count,

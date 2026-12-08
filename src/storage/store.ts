@@ -7,7 +7,7 @@ import { createRcloneStore } from './rclone.ts';
 export interface CollectionStore {
   sync(env: string): Promise<void>;
   /** Publishes changes; written contains month filenames (including their format) from this run. */
-  publish(env: string, message: string, written: readonly string[]): Promise<boolean>;
+  publish(env: string, message: string, written: readonly string[], warn?: (problem: string) => void): Promise<boolean>;
 }
 
 /** A local data root with optional synchronization to user-owned storage. */

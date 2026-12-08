@@ -610,7 +610,14 @@ describe('CLI', () => {
     const log = join(home, 'usage.jsonl');
     await writeFile(
       log,
-      '{"time":"2026-12-03T10:00:00Z","model":"synthetic-model","input":12,"output":7,"cost":0.25}\n',
+      [
+        { type: 'session_start' },
+        { time: '2026-12-03T10:00:00Z', model: 'synthetic-model', input: 12, output: 7, cost: 0.25 },
+        { time: '2026-12-05T12:00:00Z', model: 'within-time-tolerance', input: 2 },
+        { time: '2026-12-05T12:00:01Z', model: 'outside-time-tolerance', input: 1 },
+      ]
+        .map((record) => JSON.stringify(record))
+        .join('\n'),
     );
     await writeFile(
       definition,
@@ -628,6 +635,10 @@ describe('CLI', () => {
     expect(result.stdout).toContain('filesMatched');
     expect(result.stdout).toContain('synthetic-model');
     expect(result.stdout).toContain('0.25');
+    expect(result.stdout).toContain('within-time-tolerance');
+    expect(result.stdout).not.toContain('outside-time-tolerance');
+    expect(result.stdout).toMatch(/^skipped\.no-time\s+1$/m);
+    expect(result.stdout).toMatch(/^skipped\.no-usage\s+1$/m);
   });
 
   it.each(
@@ -659,6 +670,50 @@ describe('CLI', () => {
     expect(result.code).toBe(0);
     expect(result.stderr).toContain('Warning:');
     expect((await invoke(['doctor'])).stdout).toContain('warn  source');
+  });
+
+  it.each([false, true])('drops bad timestamps while collecting two sources (json: %s)', async (json) => {
+    expect((await init()).code).toBe(0);
+    const claude = join(home, '.claude', 'projects', 'synthetic');
+    const codex = join(home, '.codex', 'sessions');
+    await Promise.all([mkdir(claude, { recursive: true }), mkdir(codex, { recursive: true })]);
+    const valid = '2026-12-03T10:00:00Z';
+    await writeFile(
+      join(claude, 'synthetic.jsonl'),
+      [
+        valid,
+        '+010000-01-01T00:00:00Z',
+        'broken',
+        '2026-11-31T00:00:00Z',
+        '1999-12-31T23:59:59Z',
+        '2026-12-05T12:00:00.001Z',
+      ]
+        .map((timestamp, index) =>
+          JSON.stringify({
+            timestamp,
+            message: { id: String(index), role: 'assistant', model: 'synthetic-claude', usage: { input_tokens: 17 } },
+          }),
+        )
+        .join('\n'),
+    );
+    await writeFile(
+      join(codex, 'rollout-synthetic.jsonl'),
+      JSON.stringify({
+        timestamp: valid,
+        payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 23 } } },
+      }),
+    );
+
+    const result = await invoke(['collect', '--no-publish', ...(json ? ['--json'] : [])]);
+    expect(result.code, result.stderr).toBe(0);
+    if (json) expect(JSON.parse(result.stdout)).toMatchObject({ droppedEvents: { claude: 5 } });
+    else expect(result.stderr).toContain('Warning: claude: dropped 5 events with invalid timestamps');
+    const { months } = await loadDashboardInput(await loadAppConfig(ctx), ctx);
+    expect(months.flatMap((month) => Object.keys(month.days))).toEqual(['2026-12-03']);
+    expect(months[0]?.days['2026-12-03']).toMatchObject({
+      claude: { 'synthetic-claude': { input: 17, events: 1 } },
+      codex: { codex: { input: 23, events: 1 } },
+    });
   });
 
   it('prints source read failures as warnings while collection succeeds', async () => {

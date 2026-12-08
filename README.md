@@ -49,7 +49,7 @@ Give each machine a distinct environment name so it writes to its own folder. De
 
 ## Install
 
-Requires Node.js 22.5 or later. To build from Git, install pnpm 10 and npm.
+Requires Node.js 22.13 or later in the 22.x series, 23.4 or later in the 23.x series, or Node.js 24 and newer. To build from Git, install pnpm 10 and npm.
 
 ```sh
 git clone https://github.com/connect24h/tabane.git
@@ -111,13 +111,13 @@ tabane build -o report.html  # one self-contained HTML file
 
 The dashboard starts with 30 days grouped by work location. Account cards show remaining and used quota together, pair weekly and five-hour windows when they belong to the same account, and can be filtered by CLI. An attention banner summarizes active limit alerts, stopped collection, and storage problems. Hover, focus, or tap a chart item for details.
 
-| Dashboard config field        | Default    | Description                                                                                                 |
-| ----------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
-| `dashboard.lang`              | `"en"`     | Dashboard and notification language (`"en"` or `"ja"`). Dates use the configured `timeZone`.                |
-| `dashboard.defaultTheme`      | `"system"` | Initial theme, `"system"`, `"dark"`, or `"light"`.                                                          |
-| `dashboard.links`             | `[]`       | Up to six `{ "label": "...", "href": "/..." }` links in the top bar. Accepts relative paths and HTTPS URLs. |
-| `dashboard.identityFile`      | unset      | Private dashboard key used to decrypt the ledger.                                                           |
-| `dashboard.staleCollectHours` | `26`       | Hours until a collector is marked stopped. Range 1–2,160 hours.                                             |
+| Dashboard config field        | Default    | Description                                                                                                                       |
+| ----------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `dashboard.lang`              | `"en"`     | Dashboard and notification language (`"en"` or `"ja"`). Dates use the configured `timeZone`.                                      |
+| `dashboard.defaultTheme`      | `"system"` | Initial theme, `"system"`, `"dark"`, or `"light"`.                                                                                |
+| `dashboard.links`             | `[]`       | Up to six `{ "label": "...", "href": "/..." }` links in the top bar. Accepts relative paths and HTTP(S) URLs without credentials. |
+| `dashboard.identityFile`      | unset      | Private dashboard key used to decrypt the ledger.                                                                                 |
+| `dashboard.staleCollectHours` | `26`       | Hours until a collector is marked stopped. Range 1–2,160 hours.                                                                   |
 
 Use `sources.claude.account` and `sources.codex.account` to label one account per collector, or their `accounts` lists for multiple profiles. Set Claude's label with `tabane hook claude-statusline --account <label>` or `TABANE_ACCOUNT`. See [multi-account setup](docs/OPERATIONS.md#multiple-claude-or-codex-accounts).
 
@@ -186,6 +186,7 @@ binary. [Setup and retention](docs/OPERATIONS.md#herdr-workspace-usage-experimen
 ### Status lines
 
 Run `tabane hook install all` to set up Claude Code, Antigravity CLI (agy), and Codex.
+For all three clients, matching settings are left intact. Replacing an existing status line requires `--force`. The installer first saves a mode-`0600` copy alongside the settings file and prints the timestamped backup path.
 Pass `claude`, `agy`, or `codex` to configure one client.
 Use `--dry-run` to preview the settings changes and `--command <bin>` to specify a tabane executable other than `tabane`.
 
@@ -252,7 +253,7 @@ OpenRouter is opt-in. This configuration enables it in `credits` mode.
 | Command                                                                                                                                                        |                                                                                                                                                                                                                              |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tabane init --env <name> --storage <folder\|git\|rclone> --path <dir> [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>]` | Create keys and config for this machine                                                                                                                                                                                      |
-| `tabane collect [--backfill] [--no-publish] [--reencrypt]`                                                                                                     | Read logs, write and publish this machine's months (`--reencrypt` after changing recipients)                                                                                                                                 |
+| `tabane collect [--backfill] [--no-publish] [--reencrypt] [--json]`                                                                                            | Read logs, write and publish this machine's months (`--reencrypt` after changing recipients)                                                                                                                                 |
 | `tabane preview`                                                                                                                                               | Print planned ledger changes as JSON without writing month files                                                                                                                                                             |
 | `tabane status [--json]`                                                                                                                                       | Show local rate-limit windows by account. Text output numbers multiple accounts for the same CLI window as `account 1/2` and so on. JSON includes `account` and `accounts` fields. Exit with code 2 at the warning threshold |
 | `tabane watch [--once] [--ledger] [--interval <minutes>]`                                                                                                      | Notify at caution and critical thresholds. With `--ledger`, check all machines and alert on stopped collections                                                                                                              |
@@ -260,7 +261,7 @@ OpenRouter is opt-in. This configuration enables it in `credits` mode.
 | `tabane build [-o, --output <file>]`                                                                                                                           | Dashboard as one HTML file                                                                                                                                                                                                   |
 | `tabane source test <definition.json> [--days <n>]`                                                                                                            | Try a declarative source definition                                                                                                                                                                                          |
 | `tabane hook <claude-statusline\|agy-statusline> [--print\|--rich]`                                                                                            | Save Claude Code or agy rate limits and optionally show them in the terminal                                                                                                                                                 |
-| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--command <bin>]`                                                                                  | Configure status lines for the selected clients                                                                                                                                                                              |
+| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--force] [--command <bin>]`                                                                        | Configure status lines for the selected clients                                                                                                                                                                              |
 | `tabane doctor`                                                                                                                                                | Check config, keys, storage and sources                                                                                                                                                                                      |
 
 ## Privacy and security

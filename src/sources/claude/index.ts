@@ -6,7 +6,14 @@ import { z } from 'zod';
 import { idSchema, modelNameSchema, sessionIdSchema } from '../../core/usage.ts';
 import type { Id, LimitSnapshot, LimitWindow, UsageEvent } from '../../core/usage.ts';
 import { findFiles, readJsonFile, readJsonLines } from '../files.ts';
-import type { Source, SourceContext } from '../source.ts';
+import {
+  isValidEventTimestamp,
+  parseEventTimestamp,
+  withDroppedEvents,
+  type Source,
+  type SourceContext,
+  type SourceReading,
+} from '../source.ts';
 import { claudeCostUsd, claudeUsageSchema } from './pricing.ts';
 import {
   claudeStatusEntries,
@@ -16,7 +23,7 @@ import {
 } from './status.ts';
 
 const lineSchema = z.object({
-  timestamp: z.string().optional(),
+  timestamp: z.unknown().optional(),
   requestId: z.string().min(1).optional().catch(undefined),
   uuid: z.string().min(1).optional().catch(undefined),
   message: z
@@ -62,7 +69,8 @@ export function claudeDefaults(options: {
   };
 }
 
-async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): Promise<readonly UsageEvent[]> {
+async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): Promise<SourceReading> {
+  const invalidIds = new Set<string>();
   const byId = new Map<string, UsageEvent>();
   const seen = new Set<string>();
   for (const dir of new Set(projectsDirs)) {
@@ -76,11 +84,15 @@ async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): 
         lineNumber++;
         const message = line.message;
         if (message?.role !== 'assistant' || !message.usage || message.model === '<synthetic>') continue;
-        const at = new Date(line.timestamp ?? '');
-        if (!Number.isFinite(at.getTime())) continue;
+        const key = message.id ?? line.requestId ?? line.uuid ?? `${file}:${lineNumber}`;
+        const at = parseEventTimestamp(line.timestamp);
+        if (!isValidEventTimestamp(at, ctx.now)) {
+          if (!byId.has(key)) invalidIds.add(key);
+          continue;
+        }
+        invalidIds.delete(key);
         const model = message.model ?? 'unknown';
         const usage = message.usage;
-        const key = message.id ?? line.requestId ?? line.uuid ?? `${file}:${lineNumber}`;
         // One response spans multiple content blocks with the same message.id. Only its last
         // line carries the final output count; summing the blocks would count the response twice.
         byId.set(key, {
@@ -98,7 +110,7 @@ async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): 
       }
     }
   }
-  return [...byId.values()].filter((event) => event.at >= ctx.since);
+  return withDroppedEvents({ events: [...byId.values()].filter((event) => event.at >= ctx.since) }, invalidIds.size);
 }
 
 function newestEntry(entries: readonly ClaudeStatusEntry[]): ClaudeStatusEntry | undefined {
@@ -214,9 +226,9 @@ export function createClaudeSource(options: ClaudeSourceOptions): Source {
     id: 'claude',
     async read(ctx) {
       ctx.signal.throwIfAborted();
-      const events = await readEvents(projectsDirs, ctx);
+      const reading = await readEvents(projectsDirs, ctx);
       const limits = await readLimits(profiles, sharedPaths, ctx);
-      return { events, limits };
+      return { ...reading, limits };
     },
   };
 }

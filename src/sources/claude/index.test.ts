@@ -49,6 +49,20 @@ it('deduplicates assistant messages across files with the last valid line winnin
   expect(result.events[1]?.costUsd).toBeNull();
 });
 
+it('counts each omitted Claude message once and keeps messages with a valid copy', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const line = (id: string, output_tokens: number, timestamp?: string) =>
+    JSON.stringify({ timestamp, message: { id, role: 'assistant', usage: { output_tokens } } });
+  const valid = since.toISOString();
+  await writeFile(join(root, 'a.jsonl'), [line('first', 4), line('second', 7, valid), line('omitted', 8)].join('\n'));
+  await writeFile(join(root, 'b.jsonl'), [line('first', 5, valid), line('second', 9), line('omitted', 10)].join('\n'));
+
+  const result = await createClaudeSource({ projectsDirs: [root] }).read(ctx);
+  expect(result.events.map(({ tokens }) => tokens.output).toSorted()).toEqual([5, 7]);
+  expect(result.droppedEvents).toBe(1);
+});
+
 it('parses status input with epoch or ISO resets and strips unrelated fields', () => {
   const iso = '2026-01-04T00:00:00.000Z';
   const result = parseClaudeStatusInput({

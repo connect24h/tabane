@@ -47,7 +47,7 @@ If you use `tabane serve` instead of `tabane build`, `tabane serve` pulls storag
 
 You need the dashboard machine's public key (`age1...`). It was printed when you ran `tabane init` on the dashboard machine, and it is also stored in the header comment of `dashboard.key` and in `encryption.recipients` in the dashboard machine's `config.json`.
 
-1. Install tabane on the new machine with Node.js 22.5 or later. Follow the [Git installation steps](../README.md#install), or install a verified package archive built from the same revision.
+1. Install tabane on the new machine with Node.js 22.13+ (22.x) or 23.4+. Follow the [Git installation steps](../README.md#install), or install a verified package archive built from the same revision.
 
 2. Prepare the shared storage on the new machine:
    - **git**: clone the private ledger repository locally and configure a deploy key (or SSH key) for this machine.

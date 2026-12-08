@@ -9,7 +9,7 @@ it('documents the generated schema check in pnpm check', async () => {
     readFile(new URL('../../CONTRIBUTING.md', import.meta.url), 'utf8'),
   ]);
   const { scripts } = z.object({ scripts: z.object({ check: z.string() }) }).parse(JSON.parse(manifest));
-  expect(scripts.check).toContain('node scripts/generate-schemas.ts --check');
+  expect(scripts.check).toContain('node --experimental-strip-types scripts/generate-schemas.ts --check');
   const command = contributing.split('\n').find((line) => line.startsWith('pnpm check '));
   expect(command).toContain('schema check');
 });
@@ -23,7 +23,7 @@ const configSchema = createConfigSchema({ platform: 'linux', homeDir: '/syntheti
 
 it('defaults the dashboard theme and accepts explicit themes and safe dashboard links', () => {
   expect(configSchema.parse(base).dashboard).toMatchObject({ defaultTheme: 'system', links: [] });
-  const links = ['/overview', './report', '../reports', 'https://example.invalid/report'].map((href) => ({
+  const links = ['/overview', './report', '../reports', 'https://example.invalid/report#section'].map((href) => ({
     label: 'Reports',
     href,
   }));
@@ -46,8 +46,11 @@ it('rejects unsafe dashboard navigation and bounds link labels and counts', () =
     '/with space',
     '/with\u007fcontrol',
     '/with\u0085control',
-    'http://example.invalid',
     'https://',
+    'https://user@example.invalid',
+    'https://example.invalid/?signature=',
+    '/overview?mockBearerHint=example',
+    './report#mode=demo',
     'report',
     '/' + 'a'.repeat(256),
   ]) {

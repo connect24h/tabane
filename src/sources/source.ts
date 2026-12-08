@@ -13,6 +13,8 @@ export interface SourceContext {
 export interface SourceReading {
   readonly events: readonly UsageEvent[];
   readonly limits?: LimitSnapshot;
+  /** Usage records discarded because their timestamp could not be accepted. */
+  readonly droppedEvents?: number;
 }
 
 export interface Source {
@@ -24,3 +26,30 @@ export interface Source {
 export type SourceOutcome =
   | { readonly id: Id; readonly ok: true; readonly reading: SourceReading }
   | { readonly id: Id; readonly ok: false; readonly error: string };
+
+const EARLIEST_EVENT_MS = Date.UTC(2000, 0, 1);
+const FUTURE_TOLERANCE_MS = 2 * 24 * 60 * 60 * 1000;
+const FIRST_EXTENDED_YEAR_MS = Date.UTC(10_000, 0, 1);
+const CALENDAR_DATE = /^\s*(\d{4}-\d{2}-\d{2})(?=[Tt\s]|$)/;
+
+/** Parses a log timestamp while rejecting dates that Date would silently roll into the next month. */
+export function parseEventTimestamp(value: unknown): Date {
+  if (typeof value !== 'string') return new Date(NaN);
+  const day = CALENDAR_DATE.exec(value)?.[1];
+  if (day !== undefined) {
+    const midnight = new Date(day + 'T00:00:00Z');
+    if (!Number.isFinite(midnight.getTime()) || !midnight.toISOString().startsWith(day)) return new Date(NaN);
+  }
+  return new Date(value);
+}
+
+/** Tests the timestamp independently of the recount window, which may omit valid older events. */
+export function isValidEventTimestamp(at: Date, now: Date): boolean {
+  const time = at.getTime();
+  return time >= EARLIEST_EVENT_MS && time < FIRST_EXTENDED_YEAR_MS && time <= now.getTime() + FUTURE_TOLERANCE_MS;
+}
+
+/** Adds a rejection count when a source encountered bad timestamps. */
+export function withDroppedEvents(reading: SourceReading, count: number): SourceReading {
+  return count === 0 ? reading : { ...reading, droppedEvents: count };
+}

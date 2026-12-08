@@ -21,7 +21,13 @@ import { z } from 'zod';
 import { errorMessage, TabaneError } from '../core/errors.ts';
 import { customSourceIdSchema, modelNameSchema, tokenCount, type Id } from '../core/usage.ts';
 import { describeIssues } from '../core/issues.ts';
-import type { Source, SourceContext, SourceReading } from './source.ts';
+import {
+  isValidEventTimestamp,
+  withDroppedEvents,
+  type Source,
+  type SourceContext,
+  type SourceReading,
+} from './source.ts';
 
 /**
  * The plugin contract: the shape of a plugin module's default export. This is the one default
@@ -50,7 +56,7 @@ const instant = z
   .refine((date) => Number.isFinite(date.getTime()), 'must be a valid time');
 
 const pluginEventSchema = z.object({
-  at: instant,
+  at: instant.catch(() => new Date(NaN)),
   model: modelNameSchema,
   tokens: z
     .object({
@@ -102,7 +108,11 @@ const pluginShapeSchema = z.object({
  * `since` cannot rewrite days outside the recount window.
  * @throws TabaneError SOURCE_INVALID
  */
-export function parsePluginReading(raw: unknown, id: Id, since: Date): SourceReading {
+export function parsePluginReading(
+  raw: unknown,
+  id: Id,
+  { since, now }: Pick<SourceContext, 'since' | 'now'>,
+): SourceReading {
   const result = pluginReadingSchema.safeParse(raw);
   if (!result.success) {
     throw new TabaneError(
@@ -110,8 +120,13 @@ export function parsePluginReading(raw: unknown, id: Id, since: Date): SourceRea
       `plugin ${id} returned invalid data: ${describeIssues(result.error.issues).join('; ')}`,
     );
   }
-  const events = result.data.events.filter((event) => event.at >= since);
-  return result.data.limits === undefined ? { events } : { events, limits: result.data.limits };
+  const valid = result.data.events.filter(({ at }) => isValidEventTimestamp(at, now));
+  const events = valid.filter(({ at }) => at >= since);
+  const { limits } = result.data;
+  return withDroppedEvents(
+    limits === undefined ? { events } : { events, limits },
+    result.data.events.length - valid.length,
+  );
 }
 
 /**
@@ -180,7 +195,7 @@ export async function loadPlugin(file: string, options: LoadPluginOptions): Prom
       } catch (error) {
         throw new Error(`plugin ${id} failed: ${errorMessage(error)}`, { cause: error });
       }
-      return parsePluginReading(raw, id, ctx.since);
+      return parsePluginReading(raw, id, ctx);
     },
   };
 }

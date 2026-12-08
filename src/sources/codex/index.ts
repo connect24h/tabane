@@ -7,7 +7,13 @@ import { clusterLimitCycles, newestReading } from '../../core/limit-cycles.ts';
 import { idSchema, modelNameSchema, SESSION_ID_PATTERN, tokenCount } from '../../core/usage.ts';
 import type { Id, LimitSnapshot, LimitWindow, TokenCounts, UsageEvent } from '../../core/usage.ts';
 import { findFiles, readJsonLines } from '../files.ts';
-import type { Source, SourceContext } from '../source.ts';
+import {
+  isValidEventTimestamp,
+  parseEventTimestamp,
+  withDroppedEvents,
+  type Source,
+  type SourceContext,
+} from '../source.ts';
 
 const FIRST_FIVE_DIGIT_YEAR_SECONDS = Date.UTC(10_000, 0, 1) / 1000;
 const rolloutSessionId = new RegExp(`(?:^|-)(${SESSION_ID_PATTERN})(?:-|$)`, 'i');
@@ -37,7 +43,7 @@ const limitsSchema = z.object({
     .catch(undefined),
 });
 const lineSchema = z.object({
-  timestamp: z.string().nullish(),
+  timestamp: z.unknown().optional(),
   type: z.string().nullish(),
   payload: z
     .object({
@@ -90,6 +96,7 @@ interface WindowReading extends LimitWindow {
 }
 
 interface SessionReading {
+  readonly droppedEvents: number;
   readonly events: readonly UsageEvent[];
   readonly windows: readonly WindowReading[];
 }
@@ -118,6 +125,7 @@ export function codexDefaults(options: {
 
 async function readSession(file: string, ctx: SourceContext): Promise<SessionReading> {
   const events: UsageEvent[] = [];
+  let droppedEvents = 0;
   const windows: WindowReading[] = [];
   const sessionId = rolloutSessionId.exec(basename(file, '.jsonl'))?.[1]?.toLowerCase();
   let model = 'codex';
@@ -128,8 +136,20 @@ async function readSession(file: string, ctx: SourceContext): Promise<SessionRea
       continue;
     }
     if (line.payload?.type !== 'token_count') continue;
-    const at = new Date(line.timestamp ?? '');
-    if (!Number.isFinite(at.getTime())) continue;
+    const totals = line.payload.info?.total_token_usage;
+    const current = totals == null ? null : rawTokens(totals);
+    const delta = current === null ? null : deltaTokens(current, previous);
+    // Advance the baseline even for bad timestamps and pre-window rows. Usage at a bad
+    // timestamp is discarded, so it cannot be attributed to the next valid timestamp.
+    previous = current ?? previous;
+    // Codex includes cached input in input_tokens; split only the resulting usage delta.
+    const tokens = delta === null ? null : { ...delta, input: Math.max(0, delta.input - delta.cachedInput) };
+    const hasUsage = tokens !== null && Object.values(tokens).some((value) => value > 0);
+    const at = parseEventTimestamp(line.timestamp);
+    if (!isValidEventTimestamp(at, ctx.now)) {
+      if (hasUsage) droppedEvents++;
+      continue;
+    }
     const limits = line.payload.rate_limits;
     for (const window of [limits?.primary, limits?.secondary]) {
       if (window != null)
@@ -140,18 +160,10 @@ async function readSession(file: string, ctx: SourceContext): Promise<SessionRea
           note: limits?.rate_limit_reached_type ?? null,
         });
     }
-    const totals = line.payload.info?.total_token_usage;
-    if (!totals) continue;
-    const current = rawTokens(totals);
-    const delta = deltaTokens(current, previous);
-    // Codex includes cached input in input_tokens; split only the resulting usage delta.
-    const tokens = { ...delta, input: Math.max(0, delta.input - delta.cachedInput) };
-    // Keep baselines before since so the first included record only contributes new usage.
-    previous = current;
-    if (Object.values(tokens).some((value) => value > 0) && at >= ctx.since)
+    if (hasUsage && at >= ctx.since)
       events.push({ at, model, tokens, costUsd: null, ...(sessionId === undefined ? {} : { sessionId }) });
   }
-  return { events, windows };
+  return { events, windows, droppedEvents };
 }
 
 function latestCycles(windows: readonly WindowReading[], now: Date): WindowReading[] {
@@ -226,7 +238,11 @@ export function createCodexSource(options: CodexSourceOptions): Source {
       for (const profile of profiles) {
         for (const window of await readSessions(profile, ctx, sessions)) windows.push(window);
       }
-      return { events: [...sessions.values()].flatMap((session) => session.events), limits: snapshot(windows) };
+      const readings = [...sessions.values()];
+      return withDroppedEvents(
+        { events: readings.flatMap(({ events }) => events), limits: snapshot(windows) },
+        readings.reduce((total, { droppedEvents }) => total + droppedEvents, 0),
+      );
     },
   };
 }

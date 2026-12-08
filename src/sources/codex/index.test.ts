@@ -47,6 +47,40 @@ it('converts cumulative totals to deltas, subtracts cached input and handles res
   expect(result.events.every((event) => event.model === 'synthetic-model' && event.costUsd === null)).toBe(true);
 });
 
+it('discards Codex usage at invalid timestamps while advancing the cumulative baseline', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  const count = (timestamp: string, input_tokens: number, cached_input_tokens: number, output_tokens: number) =>
+    JSON.stringify({
+      timestamp,
+      payload: {
+        type: 'token_count',
+        info: { total_token_usage: { input_tokens, cached_input_tokens, output_tokens } },
+      },
+    });
+  const valid = since.toISOString();
+  await writeFile(
+    join(root, 'rollout-dropped.jsonl'),
+    [
+      count('2026-01-01T23:00:00Z', 80, 30, 6),
+      count(valid, 100, 40, 10),
+      count('invalid', 130, 50, 15),
+      count('invalid', 130, 50, 15),
+      count(valid, 150, 55, 17),
+      count('2026-01-06T00:00:00Z', 20, 4, 2),
+      count(valid, 30, 7, 5),
+    ].join('\n'),
+  );
+
+  const result = await createCodexSource({ sessionsDir: root }).read(ctx);
+  expect(result.events.map(({ tokens }) => tokens)).toEqual([
+    { input: 10, cachedInput: 10, cacheWrite: 0, output: 4 },
+    { input: 15, cachedInput: 5, cacheWrite: 0, output: 2 },
+    { input: 7, cachedInput: 3, cacheWrite: 0, output: 3 },
+  ]);
+  expect(result.droppedEvents).toBe(2);
+});
+
 it('selects the latest rate limits including secondary-only records', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
   roots.push(root);
