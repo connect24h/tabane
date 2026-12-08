@@ -156,10 +156,20 @@ describe('files', () => {
     const file = join(dir, 'key');
     await writeFile(file, `${KEY}\n`, { mode: 0o600 });
     const deps = { variables: {}, platform: 'linux' };
-    expect(
-      await readCredential({ envName: 'OR_KEY', file }, { ...deps, variables: { OR_KEY: 'from-env-12345' } }),
-    ).toBe('from-env-12345');
+    const variables = {
+      // Synthetic credential used only to distinguish the environment from the file.
+      OR_KEY: 'from-env-12345', // gitleaks:allow
+    };
+    expect(await readCredential({ envName: 'OR_KEY', file }, { ...deps, variables })).toBe(variables.OR_KEY);
     expect(await readCredential({ envName: 'OR_KEY', file }, deps)).toBe(KEY);
+  });
+
+  it('falls back to the private file when the environment credential is blank', async () => {
+    const file = join(dir, 'key');
+    await writeFile(file, `${KEY}\n`, { mode: 0o600 });
+    await expect(
+      readCredential({ envName: 'OR_KEY', file }, { variables: { OR_KEY: '  ' }, platform: 'linux' }),
+    ).resolves.toBe(KEY);
   });
 
   it('refuses a key file others can read, without revealing the key', async () => {
