@@ -125,7 +125,7 @@ function profileEntries(
   if (name === undefined) return valid;
   const matching = valid.filter((entry) => entry.account === name);
   if (shared || matching.length > 0) return matching;
-  const legacy = valid.length === 1 ? valid[0] : newestEntry(valid.filter((entry) => entry.account === undefined));
+  const legacy = newestEntry(valid.filter((entry) => entry.account === undefined && !entry.invalidAccount));
   return legacy === undefined ? [] : [{ ...legacy, account: name }];
 }
 
@@ -254,7 +254,13 @@ export function createAgySource(options: AgySourceOptions): Source {
     options.profiles ??
     (options.baseDir === undefined
       ? []
-      : [{ name: options.account, baseDir: options.baseDir, snapshotPaths: options.snapshotPaths ?? [] }])
+      : [
+          {
+            name: options.account ?? options.accountAlias,
+            baseDir: options.baseDir,
+            snapshotPaths: options.snapshotPaths ?? [],
+          },
+        ])
   ).map((profile) => ({
     ...profile,
     name: agyAccountNameSchema.safeParse(profile.name).data,

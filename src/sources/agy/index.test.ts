@@ -194,6 +194,28 @@ it('labels single-account snapshots and combines multiple named Antigravity prof
   ]);
 });
 
+it.each(['beta', 'invalid alias'])('does not relabel a dedicated snapshot explicitly named %s', async (account) => {
+  const root = await setup();
+  const snapshot = join(root, 'dedicated.json');
+  await writeFile(
+    snapshot,
+    JSON.stringify({
+      account,
+      observedAt: '2026-01-03T00:00:00Z',
+      quota: { 'gemini-weekly': { remaining_fraction: 0.75 } },
+    }),
+  );
+  const source = createAgySource({
+    profiles: [
+      { name: 'alpha', baseDir: root, snapshotPaths: [snapshot] },
+      { name: 'beta', baseDir: join(root, 'other'), snapshotPaths: [] },
+    ],
+  });
+  expect((await source.read(ctx)).limits?.windows).toEqual([]);
+  const withAlias = createAgySource({ baseDir: root, snapshotPaths: [snapshot], accountAlias: 'alpha' });
+  expect((await withAlias.read(ctx)).limits?.windows).toEqual([]);
+});
+
 it('does not give multiple profiles the same unlabelled Antigravity log or snapshot', async () => {
   const root = await setup();
   const snapshot = join(root, 'shared.json');

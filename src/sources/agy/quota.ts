@@ -38,7 +38,7 @@ export const agyAccountNameSchema = idSchema.refine((name) => !isSecretLike(name
 
 const statusInputSchema = z.object({
   observedAt: z.string().optional(),
-  account: agyAccountNameSchema.optional().catch(undefined),
+  account: z.unknown().optional(),
   quota: z.record(z.string(), bucketEntrySchema).nullish(),
   command: z
     .object({
@@ -91,6 +91,8 @@ function collectBuckets(
 
 export interface AgyStatusEntry extends LimitSnapshot {
   readonly account?: Id;
+  /** The input supplied a name that cannot identify a configured profile. */
+  readonly invalidAccount?: true;
 }
 
 function parseEntry(json: unknown): AgyStatusEntry {
@@ -104,8 +106,10 @@ function parseEntry(json: unknown): AgyStatusEntry {
     const usedPercent = Math.round((1 - clampedRemaining) * 1000) / 10;
     return [{ name, usedPercent, resetsAt: parseIsoTimestamp(match.reset_time, false) }];
   });
+  const account = agyAccountNameSchema.safeParse(parsed.data.account).data;
   return {
-    ...(parsed.data.account === undefined ? {} : { account: parsed.data.account }),
+    ...(account === undefined ? {} : { account }),
+    ...(parsed.data.account !== undefined && account === undefined ? { invalidAccount: true } : {}),
     windows,
     observedAt: parseIsoTimestamp(parsed.data.observedAt, true),
     notes: windows.length === 0 ? ['Antigravity has not reported quota buckets yet'] : [],
