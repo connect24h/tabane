@@ -372,7 +372,9 @@ it.each(['2026-12-05T10:00:00Z', null])(
     expect((await watch.check([alpha])).sent).toEqual([expect.stringContaining('[alpha] 93%')]);
     expect((await watch.check([alpha, beta])).sent).toEqual([expect.stringContaining(`[${beta.account}] 93%`)]);
     const state = savedState.parse(JSON.parse(await watch.readState()));
-    for (const channel of ['desktop', 'webhook', 'slack']) {
+    // Windows has no desktop notifier, so no desktop alert is recorded there.
+    const channels = process.platform === 'win32' ? ['webhook', 'slack'] : ['desktop', 'webhook', 'slack'];
+    for (const channel of channels) {
       for (const account of [alpha.account, beta.account]) {
         expect(state.notified).toContainEqual(expect.stringContaining(`${channel}|critical|claude|5h|${account}|`));
       }
