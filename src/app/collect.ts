@@ -162,6 +162,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
         config.env,
         `usage: ${config.env} ${dayIn(now, config.timeZone)}`,
         written.map((p) => basename(p)),
+        (problem) => problems.push(problem),
       )
     : false;
   return { ...result, written, published };

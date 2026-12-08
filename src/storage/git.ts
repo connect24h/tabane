@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { TabaneError } from '../core/errors.ts';
 import { idSchema } from '../core/usage.ts';
 import { DASHBOARD_IDENTITY, gitBranchSchema } from '../core/rules.ts';
+import { MONTH_FILE_NAME_PATTERN } from './month-files.ts';
 import type { CollectionStore, StorageConfig, Store, StoreDeps } from './store.ts';
 import { withGitLock } from './git-lock.ts';
 
@@ -135,8 +136,38 @@ class GitStore implements Store {
     }
   }
 
-  private async publishEnv(env: string, message: string): Promise<boolean> {
+  private async warnAboutTrackedExtras(env: string, warn: (problem: string) => void): Promise<void> {
+    const directory = `data/${env}/`;
+    const indexed = await this.git(env, ['ls-files', '--cached', '-z', '--', directory]);
+    // A staged deletion can still be in HEAD because the scoped commit leaves it staged.
+    const deleted = await this.git(env, [
+      'diff',
+      '--cached',
+      '--name-only',
+      '--no-renames',
+      '--diff-filter=D',
+      '-z',
+      '--',
+      directory,
+    ]);
+    const extras = [...new Set((indexed + deleted).split('\0'))].filter(
+      (path) => path.startsWith(directory) && !MONTH_FILE_NAME_PATTERN.test(path.slice(directory.length)),
+    );
+    if (extras.length === 0) return;
+    const names = extras
+      .toSorted()
+      .map((path) =>
+        JSON.stringify(path).replace(
+          /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+          (char) => `\\u{${char.codePointAt(0)?.toString(16)}}`,
+        ),
+      );
+    warn(`Git tracks non-ledger files: ${names.join(', ')}. Files may remain in Git history. Rotate any exposed keys.`);
+  }
+
+  private async publishEnv(env: string, message: string, warn?: (problem: string) => void): Promise<boolean> {
     try {
+      if (warn !== undefined) await this.warnAboutTrackedExtras(env, warn);
       return await this.publishChanges(env, message);
     } catch {
       throw new TabaneError('STORAGE_FAILED', 'Cannot publish git storage');
@@ -147,7 +178,7 @@ class GitStore implements Store {
     return withGitLock(this.root, this.deps.gitLock, () =>
       operation({
         sync: (env) => this.syncEnv(env),
-        publish: (env, message) => this.publishEnv(env, message),
+        publish: (env, message, _written, warn) => this.publishEnv(env, message, warn),
       }),
     );
   }
