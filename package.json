@@ -12,6 +12,7 @@
   },
   "files": [
     "dist/tabane.mjs",
+    "dist/THIRD_PARTY_NOTICES.md",
     "schemas/",
     "docs/",
     "examples/",
