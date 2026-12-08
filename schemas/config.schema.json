@@ -228,6 +228,23 @@
       "properties": {
         "desktop": { "default": false, "type": "boolean" },
         "webhookUrlFile": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "agmsg": {
+          "type": "object",
+          "properties": {
+            "team": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+            "from": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+            "to": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
+            "sendScript": {
+              "default": "~/.agents/skills/agmsg/scripts/send.sh",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024,
+              "pattern": "^(?:~/|/|\\\\|[A-Za-z]:[/\\\\])"
+            }
+          },
+          "required": ["team", "from", "to"],
+          "additionalProperties": false
+        },
         "slack": {
           "anyOf": [
             {

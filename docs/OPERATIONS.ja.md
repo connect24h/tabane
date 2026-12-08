@@ -367,6 +367,15 @@ Incoming Webhook の代わりに Slack アプリの Bot トークンを使う構
 - **Linux**：`notify-send` を使う（通知デーモンと `DBUS_SESSION_BUS_ADDRESS` などのセッションバスが必要）。
 - **Windows**：デスクトップ通知には対応していないため、Webhook か Slack Bot を使う。
 
+### agmsg への通知
+
+`config.json` に `"notify": { "agmsg": { "team": "team-a", "from": "tabane", "to": "worker-1" } }` を設定します。
+各名前は半角英数字で始め、半角英数字、ピリオド、アンダースコア、ハイフンを使って64文字以内で指定します。設定を省くと無効になります。
+
+tabane は Bash で agmsg の送信スクリプトを実行し、使用枠の通知を送ります。既定のスクリプトは
+`~/.agents/skills/agmsg/scripts/send.sh` です。別の場所にあるスクリプトを使うには、
+`notify.agmsg.sendScript` に絶対パスか `~/` で始まるパスを指定します。収集停止の通知は従来の経路で送ります。
+
 ## 更新と切り戻し
 
 ### 更新手順

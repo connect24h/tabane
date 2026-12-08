@@ -211,6 +211,15 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
     .string()
     .max(80)
     .regex(/^(?:[CGD][A-Z0-9]{6,}|#[a-z0-9_-]+)$/, 'must be a Slack channel ID or #name');
+  const agmsgName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, 'must be an agmsg name');
+  const agmsgScript = z
+    .string()
+    .min(1)
+    .max(1024)
+    .refine((value) => path.isAbsolute(value) || value.startsWith('~/'), 'must be an absolute path or start with ~/')
+    .meta({ pattern: String.raw`^(?:~/|/|\\|[A-Za-z]:[/\\])` })
+    .pipe(pathSchema)
+    .prefault('~/.agents/skills/agmsg/scripts/send.sh');
 
   return z
     .strictObject({
@@ -264,6 +273,10 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
           desktop: z.boolean().default(false),
           /** File (mode 600) holding the webhook URL; the URL itself is a secret */
           webhookUrlFile: pathSchema.optional(),
+          agmsg: z
+            .strictObject({ team: agmsgName, from: agmsgName, to: agmsgName, sendScript: agmsgScript })
+            .readonly()
+            .optional(),
           slack: z
             .union([
               z.strictObject({

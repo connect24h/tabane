@@ -312,6 +312,16 @@ Set `"desktop": true` under `notify` in `config.json`:
 - **Linux**: uses `notify-send` (requires a desktop notification daemon and a session bus such as `DBUS_SESSION_BUS_ADDRESS`).
 - **Windows**: desktop notifications are not supported; use a webhook or Slack bot instead.
 
+### agmsg notifications
+
+Set `"notify": { "agmsg": { "team": "team-a", "from": "tabane", "to": "worker-1" } }` in `config.json`.
+Each name must start with an ASCII letter or digit and may contain up to 63 more ASCII letters,
+digits, periods, underscores or hyphens. The channel is off when the setting is omitted.
+
+tabane calls the agmsg send script with Bash to deliver quota alerts. The script defaults to
+`~/.agents/skills/agmsg/scripts/send.sh`. Set `notify.agmsg.sendScript` to an absolute path or a path
+starting with `~/` to use a different installation. Collection-stop alerts stay on the existing channels.
+
 ## Upgrading and rollback
 
 ### Upgrading

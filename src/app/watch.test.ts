@@ -25,7 +25,7 @@ interface Reading {
   readonly account?: string;
 }
 
-async function watchFixture(options: { desktop?: boolean; webhook?: boolean } = {}) {
+async function watchFixture(options: { desktop?: boolean; webhook?: boolean; notify?: Record<string, unknown> } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'tabane-watch-'));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
   const statePath = join(root, 'watch-state.json');
@@ -41,6 +41,7 @@ async function watchFixture(options: { desktop?: boolean; webhook?: boolean } = 
         desktop: options.desktop ?? false,
         ...(options.webhook ? { webhookUrlFile } : {}),
         slack: { channel: '#alerts', botTokenEnv: 'BOT_TOKEN' },
+        ...options.notify,
       },
     },
     { platform: 'linux', homeDir: root, localTimeZone: 'UTC' },
@@ -59,6 +60,7 @@ async function watchFixture(options: { desktop?: boolean; webhook?: boolean } = 
     fetch,
   };
   return {
+    root,
     fetch,
     run,
     writeState: (state: unknown, padding = '') =>
@@ -85,6 +87,39 @@ async function watchFixture(options: { desktop?: boolean; webhook?: boolean } = 
     },
   };
 }
+
+const agmsg = { team: 'team-a', from: 'tabane', to: 'worker_1' };
+
+it('sends the quota alert to agmsg in argument order and deduplicates it on disk', async () => {
+  const watch = await watchFixture({ notify: { agmsg } });
+  const reading = { env: 'machine-a', resetsAt: '2026-12-05T10:00:00Z' };
+  const message = 'tabane: claude 5h window 93% (critical, resets 2026-12-05 10:00, in 3 h)';
+  expect((await watch.check([reading])).sent).toEqual([message]);
+  expect(watch.run).toHaveBeenCalledWith(
+    'bash',
+    [join(watch.root, '.agents', 'skills', 'agmsg', 'scripts', 'send.sh'), 'team-a', 'tabane', 'worker_1', message],
+    {},
+  );
+  expect((await watch.check([reading])).sent).toEqual([]);
+  expect(watch.run).toHaveBeenCalledTimes(1);
+});
+
+it.each([{ team: '-team' }, { from: 'two words' }, { to: 'x'.repeat(65) }, { sendScript: 'relative-script' }])(
+  'rejects invalid agmsg settings %j',
+  async (invalid) => {
+    await expect(watchFixture({ notify: { agmsg: { ...agmsg, ...invalid } } })).rejects.toThrow(/notify\.agmsg\./);
+  },
+);
+
+it('returns a fixed agmsg failure and skips collection alerts for agmsg', async () => {
+  const watch = await watchFixture({ notify: { agmsg } });
+  watch.run.mockRejectedValue(new Error('synthetic private command output'));
+  const result = await watch.check([{ env: 'machine-a', resetsAt: null }], NOW, [
+    { env: 'machine-b', stale: true, lastCollectedAt: '2026-12-04T00:00:00Z', source: 'heartbeat' },
+  ]);
+  expect(result.errors).toEqual(['agmsg: command failed']);
+  expect(watch.run).toHaveBeenCalledTimes(1);
+});
 
 it('deduplicates overlapping reset clusters one-to-one across runs', async () => {
   const watch = await watchFixture();
