@@ -39,8 +39,9 @@ async function run(): Promise<void> {
 }
 
 const [major = 0, minor = 0] = process.version.slice(1).split('.').map(Number);
-if (major < 22 || (major === 22 && minor < 13)) {
-  process.stderr.write(`tabane requires Node.js 22.13 or later (found ${process.version})\n`);
+// SQLite was unflagged in Node 22.13.0 and 23.4.0: https://nodejs.org/api/cli.html#--no-experimental-sqlite
+if (major < 22 || (major === 22 && minor < 13) || (major === 23 && minor < 4)) {
+  process.stderr.write(`tabane requires Node.js 22.13+ (22.x) or 23.4+ (found ${process.version})\n`);
   process.exitCode = 1;
 } else {
   await run();

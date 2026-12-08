@@ -52,7 +52,7 @@ server      ─ tabane collect ─┘   (git, 同期フォルダ, rclone)       
 
 ## インストール
 
-Node.js 22.13 以上が要る。
+Node.js は 22 系なら 22.13 以上、23 系なら 23.4 以上が必要。24 以降も使える。
 
 ```sh
 git clone https://github.com/connect24h/tabane.git

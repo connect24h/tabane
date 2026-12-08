@@ -7,6 +7,11 @@ import { expect, it } from 'vitest';
 
 const execute = promisify(execFile);
 
+async function versionWithRuntime(executable: string, cwd: string, version: string) {
+  const preload = `data:text/javascript,Object.defineProperty(process,"version",{value:${JSON.stringify(version)}})`;
+  return execute(process.execPath, ['--no-experimental-sqlite', '--import', preload, executable, '--version'], { cwd });
+}
+
 it('builds one executable with bundled dependencies and the package version', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'tabane-bundle-'));
   const repository = join(import.meta.dirname, '../..');
@@ -27,18 +32,18 @@ it('builds one executable with bundled dependencies and the package version', as
     await rename(built, executable);
     await rm(buildRoot, { recursive: true });
     // The moved executable has no node_modules or package.json anywhere in its temporary root.
-    const oldVersion = 'data:text/javascript,Object.defineProperty(process,"version",{value:"v22.12.0"})';
-    await expect(
-      execute(process.execPath, ['--no-experimental-sqlite', '--import', oldVersion, executable, '--version'], {
-        cwd: temporary,
-      }),
-    ).rejects.toMatchObject({
-      code: 1,
-      stdout: '',
-      stderr: 'tabane requires Node.js 22.13 or later (found v22.12.0)\n',
-    });
+    for (const version of ['v22.12.0', 'v23.0.0', 'v23.3.9']) {
+      await expect(versionWithRuntime(executable, temporary, version)).rejects.toMatchObject({
+        code: 1,
+        stdout: '',
+        stderr: `tabane requires Node.js 22.13+ (22.x) or 23.4+ (found ${version})\n`,
+      });
+    }
     const { stdout, stderr } = await execute(process.execPath, [executable, '--version'], { cwd: temporary });
     expect(stdout, stderr).not.toBe('');
+    for (const version of ['v22.13.0', 'v23.4.0', 'v24.0.0']) {
+      await expect(versionWithRuntime(executable, temporary, version)).resolves.toMatchObject({ stdout, stderr: '' });
+    }
     const manifest = await readFile(join(repository, 'package.json'), 'utf-8');
     expect(manifest).toContain(`"version": "${stdout.trim()}"`);
     expect((await execute(process.execPath, [executable, '--help'], { cwd: temporary })).stdout).toContain(
