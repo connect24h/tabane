@@ -36,3 +36,23 @@ it('declares tokens once and keeps styles free of external resources', () => {
   expect(DASHBOARD_STYLES).not.toMatch(/@import|url\(|@font-face|https?:/);
   expect(DASHBOARD_STYLES).toContain('prefers-reduced-motion: reduce');
 });
+
+it('gives every light-theme environment colour at least 3:1 contrast on the surface', () => {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((at) => {
+      const channel = Number.parseInt(hex.slice(at, at + 2), 16) / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const contrast = (a: string, b: string) => {
+    const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (high! + 0.05) / (low! + 0.05);
+  };
+  for (const theme of ['light', 'dark'] as const) {
+    const tokens: Readonly<Record<string, string>> = THEME_TOKENS[theme];
+    const series = Object.keys(tokens).filter((name) => name.startsWith('--series-'));
+    expect(series).toHaveLength(8);
+    for (const name of series) expect(contrast(tokens[name]!, tokens['--surface']!)).toBeGreaterThanOrEqual(3);
+  }
+});

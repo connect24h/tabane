@@ -38,6 +38,14 @@ The dashboard's colours, type, spacing, radii, shadows and motion are defined on
 | `--h2`               | `#aebdd8`                                                                                                  | `#2f4a73`                                                                     | Sequential scale 2                                                                     |
 | `--h3`               | `#5872a6`                                                                                                  | `#6a8bc4`                                                                     | Sequential scale 3 (text on it uses --surface)                                         |
 | `--h4`               | `#2c4680`                                                                                                  | `#a9c1ec`                                                                     | Sequential scale 4: heaviest usage (text on it uses --surface)                         |
+| `--series-1`         | `#3378b7`                                                                                                  | `#4085c4`                                                                     | Environment series 1 (blue)                                                            |
+| `--series-2`         | `#b17a0d`                                                                                                  | `#d5972c`                                                                     | Environment series 2 (amber)                                                           |
+| `--series-3`         | `#934273`                                                                                                  | `#c06b9d`                                                                     | Environment series 3 (plum)                                                            |
+| `--series-4`         | `#2f998f`                                                                                                  | `#5bbeb4`                                                                     | Environment series 4 (teal)                                                            |
+| `--series-5`         | `#5e6b0b`                                                                                                  | `#899939`                                                                     | Environment series 5 (olive)                                                           |
+| `--series-6`         | `#6655a0`                                                                                                  | `#9787d7`                                                                     | Environment series 6 (violet)                                                          |
+| `--series-7`         | `#a85b5c`                                                                                                  | `#cf7e7e`                                                                     | Environment series 7 (rose)                                                            |
+| `--series-8`         | `#5e7988`                                                                                                  | `#6c8897`                                                                     | Environment series 8 (slate)                                                           |
 | `--shadow-card`      | `0 0 0 1px rgba(15, 23, 42, .035), 0 1px 2px rgba(15, 23, 42, .05), 0 4px 12px -6px rgba(15, 23, 42, .06)` | `inset 0 1px 0 rgba(255, 255, 255, .035), 0 0 0 1px rgba(255, 255, 255, .03)` | Resting card elevation: a faint ring and soft shadow instead of a border               |
 | `--shadow-control`   | `0 1px 2px rgba(15, 23, 42, .10), 0 0 0 1px rgba(15, 23, 42, .04)`                                         | `inset 0 1px 0 rgba(255, 255, 255, .06), 0 1px 2px rgba(0, 0, 0, .5)`         | Raised selected segment                                                                |
 | `--shadow-lift`      | `0 24px 48px -16px rgba(15, 23, 42, .30), 0 6px 14px -4px rgba(15, 23, 42, .10)`                           | `0 28px 56px -12px rgba(0, 0, 0, .75), 0 0 0 1px rgba(255, 255, 255, .06)`    | Panel picked up while dragging                                                         |
@@ -73,19 +81,20 @@ The dashboard's colours, type, spacing, radii, shadows and motion are defined on
 
 ## Data colours
 
-Series colours are not CSS variables because the server writes them into SVG and table markup. They live in [`src/dashboard/colors.ts`](../src/dashboard/colors.ts) and are the same in both themes:
+CLI colours are fixed hex values in [`src/dashboard/colors.ts`](../src/dashboard/colors.ts) and are the same in both themes. Environments use `--series-1` to `--series-8` from the table above, assigned in sorted name order, so the light theme can use darker values:
 
-| Series                        | Colour                                                                                 |
-| ----------------------------- | -------------------------------------------------------------------------------------- |
-| Claude                        | `#d97757`                                                                              |
-| Codex                         | `#10a37f`                                                                              |
-| Gemini (agy)                  | `#3b82f6`                                                                              |
-| Grok                          | `#737a86`                                                                              |
-| OpenRouter                    | `#8b5cf6`                                                                              |
-| Other                         | `#98a2b3`                                                                              |
-| Environments, in sorted order | `#3b88c9`, `#d4962a`, `#bf6a9c`, `#57b0c8`, `#8a9a3a`, `#9686d6`, `#d07f7f`, `#6b8796` |
+| Series                         | Colour                                                                                                                      |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| Claude                         | `#d97757`                                                                                                                   |
+| Codex                          | `#10a37f`                                                                                                                   |
+| Gemini (agy)                   | `#3b82f6`                                                                                                                   |
+| Grok                           | `#737a86`                                                                                                                   |
+| OpenRouter                     | `#8b5cf6`                                                                                                                   |
+| Other                          | `#98a2b3`                                                                                                                   |
+| Environments, in sorted order  | `var(--series-1)` … `var(--series-8)`                                                                                       |
+| CLIs other than the five above | the dark `--series-N` values as hex: `#4085c4`, `#d5972c`, `#c06b9d`, `#5bbeb4`, `#899939`, `#9787d7`, `#cf7e7e`, `#6c8897` |
 
-The environment colours share a lightness of about 0.61 to 0.72 and a chroma of about 0.09 to 0.14 in OKLCH, except the eighth, a low-chroma slate. The first four stay distinguishable under simulated protanopia, deuteranopia and tritanopia (Machado 2009, minimum OKLab distance 0.07), and all have at least 4.8:1 contrast on the dark surface. Environment markers are round and CLI markers are square, so the two families are not mistaken for each other where they appear together.
+In the dark theme the environment colours share an OKLCH lightness of about 0.60 to 0.74; in the light theme they are darker (about 0.50 to 0.62) so that every one has at least 3:1 contrast on the white surface (3.46:1 or more). In both themes the first four stay distinguishable under simulated protanopia, deuteranopia and tritanopia (Machado 2009, minimum OKLab distance 0.06), and the dark values have at least 4.6:1 contrast on the dark surface. The eighth colour is a low-chroma slate. Environment markers are round and CLI markers are square, so the two families are not mistaken for each other where they appear together.
 
 Models take a lighter tint of their CLI's colour. Status colours (`--ok`, `--warn`, `--crit`) are reserved for state and are not used for series.
 
