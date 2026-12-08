@@ -97,14 +97,19 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const limits = new Map<Id, LimitSnapshot>();
   const aliases = config.accountAliases[config.env];
   const failures: SourceFailure[] = [];
+  const problems = [...built.problems];
   for (const outcome of outcomes) {
     if (!outcome.ok) {
       failures.push({ id: outcome.id, error: outcome.error });
       continue;
     }
     events.set(outcome.id, outcome.reading.events);
-    if (outcome.reading.limits)
-      limits.set(outcome.id, labelLimitSnapshot(outcome.reading.limits, aliases?.[outcome.id]));
+    if (outcome.reading.limits === undefined) continue;
+    const snapshot = labelLimitSnapshot(outcome.reading.limits, aliases?.[outcome.id]);
+    if (snapshot.windows.some((window) => window.account === undefined && window.usedPercent !== null)) {
+      problems.push(`${outcome.id}: quota account label is missing; set accountAliases or name the source profiles`);
+    }
+    limits.set(outcome.id, snapshot);
   }
 
   const merged = mergeLedger({
@@ -129,7 +134,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
     { env: config.env, now, timeZone: config.timeZone },
     allowIdleHeartbeat,
   );
-  const result = { changed, months, failures, problems: built.problems };
+  const result = { changed, months, failures, problems };
   if (!write) return { ...result, written: [], published: false };
 
   const written =

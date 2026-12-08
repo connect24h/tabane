@@ -10,6 +10,8 @@ export interface CliIO {
   readonly stdout: TextOutput;
   readonly stderr: TextOutput;
   readonly stdin: AsyncIterable<string | Uint8Array>;
+  /** Available for commands initiated in an interactive terminal. */
+  readonly prompt?: (question: string) => Promise<string>;
   readonly context: AppContext;
   readonly signal?: AbortSignal;
   readonly exitCode?: (code: number) => void;

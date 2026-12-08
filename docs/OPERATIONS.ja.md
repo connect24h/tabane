@@ -101,6 +101,25 @@ git 保存先への操作では、clone の `.git` ディレクトリにある�
 
 7. `examples/` のひな型を使って、1時間ごとの `tabane collect` を定期実行へ登録する。
 
+## 初期設定でアカウント名を登録する
+
+CLIごとにログイン中のアカウントを確認して仮名を決める。
+同じアカウントを複数の機械で使うときは、仮名をそろえる。
+対話端末で `tabane init` を実行すると、Claude、Codex、Gemini（`agy`）の名前を入力できる。
+使わないCLIはEnterで飛ばせる。
+スクリプトやほかのCLIには、収集元ごとに `--account <source=label>` を指定する。
+
+```sh
+tabane init --env workstation --storage folder --path ~/ledger \
+  --account claude=personal --account codex=personal --account agy=work-gemini
+tabane status --json
+tabane collect
+```
+
+`status` で、その機械が観測した枠とアカウント名を確認できる。
+初回収集から仮名が暗号化台帳に入り、ダッシュボードに反映される。
+名前が付いていない枠がある場合は収集時に警告が出る。
+
 ## Claude と Codex の複数アカウント
 
 1台で CLI ごとに1アカウントを収集する場合は、`sources.claude.account` または `sources.codex.account` に仮名を設定する。
@@ -131,6 +150,9 @@ Claude のステータスラインでは `tabane hook claude-statusline --accoun
 両方を指定した場合はフラグが優先される。
 Claude のプロファイルでは `snapshot` に専用のスナップショットを指定することもできる。
 同じ CLI アカウントを複数の機械で収集するときは、同じ仮名を使う。
+
+初期セットアップでプロファイルを登録するには、例の `sources` の中身を `sources.json` に保存し、`tabane init` に `--source-config sources.json` を付ける。
+収集する機械で `tabane status --json` を実行し、プロファイルごとの名前を確認する。
 
 ## 認証付きでダッシュボード HTML を公開する
 

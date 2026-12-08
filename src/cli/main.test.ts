@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { appConfigPath } from '../app/config.ts';
+import { appConfigPath, loadAppConfig } from '../app/config.ts';
 import type { AppContext } from '../app/context.ts';
+import { loadDashboardInput } from '../app/dashboard-data.ts';
 import { encrypt } from '../crypto/age.ts';
+import type { CliIO } from './io.ts';
 import { main } from './main.ts';
 
 let home: string;
@@ -26,7 +28,7 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true });
 });
 
-async function invoke(args: readonly string[], stdin = '', signal?: AbortSignal) {
+async function invoke(args: readonly string[], stdin = '', signal?: AbortSignal, prompt?: CliIO['prompt']) {
   let stdout = '';
   let stderr = '';
   let exitCode = -1;
@@ -47,6 +49,7 @@ async function invoke(args: readonly string[], stdin = '', signal?: AbortSignal)
       exitCode = value;
     },
     ...(signal === undefined ? {} : { signal }),
+    ...(prompt === undefined ? {} : { prompt }),
   });
   expect(exitCode).toBe(code);
   return { code, stdout, stderr };
@@ -93,6 +96,89 @@ describe('CLI', () => {
     expect(result.stdout).toContain('--dashboard-key');
     expect(result.stdout).not.toContain('AGE-SECRET-KEY');
     expect(await readFile(appConfigPath(ctx), 'utf-8')).toContain('"timeZone": "UTC"');
+  });
+
+  it('carries setup account names through status, the first encrypted collection and the dashboard', async () => {
+    const ledgerPath = join(home, 'ledger');
+    expect(
+      (
+        await invoke([
+          'init',
+          '--env',
+          'laptop',
+          '--storage',
+          'folder',
+          '--path',
+          ledgerPath,
+          '--account',
+          'claude=primary',
+          '--account',
+          'agy=gemini-primary',
+        ])
+      ).code,
+    ).toBe(0);
+    await invoke(
+      ['hook', 'claude-statusline'],
+      JSON.stringify({ rate_limits: { five_hour: { used_percentage: 42, resets_at: 1796306400 } } }),
+    );
+    await invoke(
+      ['hook', 'agy-statusline'],
+      JSON.stringify({ quota: { 'gemini-5h': { remaining_fraction: 0.9, reset_time: '2026-12-03T15:00:00Z' } } }),
+    );
+    const status = await invoke(['status']);
+    expect(status.stdout).toContain('claude 5h [primary]');
+    expect(status.stdout).toContain('agy 5h [gemini-primary]');
+    expect((await invoke(['collect', '--no-publish'])).code).toBe(0);
+    expect(await stat(join(ledgerPath, 'data', 'laptop', '2026-12.json.age'))).toBeDefined();
+    const input = await loadDashboardInput(await loadAppConfig(ctx), ctx);
+    expect(input.months[0]?.limits['2026-12-03']).toMatchObject({
+      claude: [{ account: 'primary' }],
+      agy: [{ account: 'gemini-primary' }],
+    });
+    const report = join(home, 'report.html');
+    expect((await invoke(['build', '-o', report])).code).toBe(0);
+    const html = await readFile(report, 'utf-8');
+    expect(html).toContain('<span class="limit-account">primary</span>');
+    expect(html).toContain('<span class="limit-account">gemini-primary</span>');
+  });
+
+  it('reports an unlabelled quota at collection when setup skipped the account name', async () => {
+    await init();
+    await invoke(
+      ['hook', 'claude-statusline'],
+      JSON.stringify({ rate_limits: { five_hour: { used_percentage: 42, resets_at: 1796306400 } } }),
+    );
+    const result = await invoke(['collect', '--no-publish']);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain('claude: quota account label is missing');
+  });
+
+  it('asks for account names when setting up in a terminal and keeps the selected labels', async () => {
+    const prompt = vi.fn((question: string) => Promise.resolve(question.includes('Claude') ? 'team' : ''));
+    const result = await invoke(
+      ['init', '--env', 'laptop', '--storage', 'folder', '--path', join(home, 'ledger')],
+      '',
+      undefined,
+      prompt,
+    );
+    expect(result.code).toBe(0);
+    expect(prompt).toHaveBeenCalled();
+    expect(JSON.parse(await readFile(appConfigPath(ctx), 'utf-8'))).toMatchObject({
+      accountAliases: { laptop: { claude: 'team' } },
+    });
+  });
+
+  it('accepts separately named source profiles at setup and rejects duplicate default names for one source', async () => {
+    const manifest = join(home, 'sources.json');
+    const accounts = [{ name: 'team' }, { name: 'personal', dir: join(home, 'profiles', 'personal') }];
+    await writeFile(manifest, JSON.stringify({ claude: { accounts } }));
+    const args = ['init', '--env', 'laptop', '--storage', 'folder', '--path', join(home, 'ledger')];
+    expect((await invoke([...args, '--account', 'claude=team', '--account', 'claude=personal'])).code).toBe(1);
+    await expect(stat(appConfigPath(ctx))).rejects.toThrow();
+    expect((await invoke([...args, '--source-config', manifest])).code).toBe(0);
+    expect(JSON.parse(await readFile(appConfigPath(ctx), 'utf-8'))).toMatchObject({
+      sources: { claude: { accounts } },
+    });
   });
 
   it.each(

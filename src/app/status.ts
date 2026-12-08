@@ -5,6 +5,7 @@
 import type { Config } from '../config/schema.ts';
 import { accountWindows, type AccountWindow } from '../core/goals/accounts.ts';
 import { observationDate } from '../core/limit-cycles.ts';
+import { labelLimitSnapshot } from '../core/ledger/account-aliases.ts';
 import { LEDGER_VERSION, type LedgerMonth } from '../core/ledger/schema.ts';
 import { dayIn, monthOf } from '../core/time.ts';
 import type { AppContext } from './context.ts';
@@ -32,13 +33,14 @@ export async function localStatus(config: Config, ctx: AppContext): Promise<Loca
 
   const months: LedgerMonth[] = [];
   const failures: string[] = [...built.problems];
+  const aliases = config.accountAliases[config.env];
   for (const outcome of outcomes) {
     if (!outcome.ok) {
       failures.push(`${outcome.id}: ${outcome.error}`);
       continue;
     }
-    const snapshot = outcome.reading.limits;
-    if (snapshot === undefined) continue;
+    if (outcome.reading.limits === undefined) continue;
+    const snapshot = labelLimitSnapshot(outcome.reading.limits, aliases?.[outcome.id]);
     let invalidTimestamp = false;
     for (const { observedAt: perWindow, ...window } of snapshot.windows) {
       const observedAt = perWindow ?? snapshot.observedAt;

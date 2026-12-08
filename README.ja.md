@@ -70,6 +70,11 @@ Linux と macOS での既定の設定ファイルは `~/.config/tabane/config.js
 tabane init --env workstation --storage folder --path ~/synced-folder/tabane --dashboard-key age1... --time-zone UTC
 ```
 
+対話端末では `tabane init` でClaude、Codex、Gemini（`agy`）のアカウント名を入力できる。
+スクリプトでは `--account claude=personal --account agy=work-gemini` のように指定する。
+同じアカウントを収集する機械では名前をそろえる。
+プロファイルを個別に命名する場合は `--source-config` を使う。[初期設定でのアカウント名の登録](docs/OPERATIONS.ja.md#初期設定でアカウント名を登録する)
+
 ### 3. 集める
 
 ```sh

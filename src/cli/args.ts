@@ -10,7 +10,7 @@ export function parseOptions(
   options: ParseArgsConfig['options'] = {},
   allowPositionals = false,
 ): {
-  readonly values: Readonly<Record<string, string | boolean | undefined>>;
+  readonly values: Readonly<Record<string, string | boolean | readonly string[] | readonly boolean[] | undefined>>;
   readonly positionals: readonly string[];
 } {
   try {

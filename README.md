@@ -65,6 +65,8 @@ Set the same time zone on all machines to align day boundaries.
 tabane init --env workstation --storage folder --path ~/synced-folder/tabane --dashboard-key age1... --time-zone UTC
 ```
 
+In a terminal, `tabane init` asks for Claude, Codex and Gemini (`agy`) account labels. In scripts, use `--account claude=personal --account agy=work-gemini`. Reuse the same label on machines that share an account. Use `--source-config` to name profiles individually. [Account setup](docs/OPERATIONS.md#register-account-labels-at-setup)
+
 ### 3. Collect
 
 ```sh

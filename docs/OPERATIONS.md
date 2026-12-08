@@ -87,6 +87,19 @@ You need the dashboard machine's public key (`age1...`). It was printed when you
 
 7. Enable the hourly `tabane collect` timer or scheduled task using one of the templates in `examples/`.
 
+## Register account labels at setup
+
+Verify the account signed into each CLI and choose a pseudonym for it. Use the same pseudonym for the same account on every collector. A terminal `tabane init` prompts for Claude, Codex and Gemini (`agy`). Press Enter for an unused source. For scripts and additional sources, repeat `--account <source=label>`.
+
+```sh
+tabane init --env workstation --storage folder --path ~/ledger \
+  --account claude=personal --account codex=personal --account agy=work-gemini
+tabane status --json
+tabane collect
+```
+
+`status` shows names on the available local quotas. The first collection records those names in the encrypted ledger for the dashboard. Collection warns about quotas whose names still need to be set.
+
 ## Multiple Claude or Codex accounts
 
 Set `sources.claude.account` or `sources.codex.account` to a pseudonym if that collector reads one account for the CLI. For multiple accounts on one collector, use an `accounts` array in place of `account`. Give each profile a unique `name` and point `dir` at its Claude projects or Codex sessions directory so token logs stay distinct.
@@ -111,6 +124,8 @@ Set `sources.claude.account` or `sources.codex.account` to a pseudonym if that c
 ```
 
 Set each Claude profile's status-line command to `tabane hook claude-statusline --account primary` or the matching profile name. You can alternatively set `TABANE_ACCOUNT` in that profile's environment. The flag takes precedence. A profile can also set `snapshot` to read a dedicated Claude status-line snapshot. Reuse the same pseudonym on collectors that read the same account for a given CLI.
+
+To register profiles at setup, save the contents of `sources` as a JSON object and pass it to `tabane init --source-config sources.json`. Run `tabane status --json` on the collector to check the individual profile names.
 
 ## Serving the dashboard behind authentication
 
