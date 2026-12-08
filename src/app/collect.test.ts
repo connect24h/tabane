@@ -245,10 +245,13 @@ it.each(['EIO', 'ENOENT'])('preserves Claude usage and recounts Codex when a Cla
   expect(result.failures).toEqual(code === 'EIO' ? [{ id: 'claude', error: injectedError.message }] : []);
 });
 
-it('keeps legacy agy totals and only adds step usage from complete days after the legacy write', async () => {
+it('counts agy steps after the last recorded agy day even when Claude updated the month later', async () => {
   const oldDay = '2026-12-01';
   const legacy = { agy: { agy: { input: 24, output: 18, cachedInput: 10, cacheWrite: 0, events: 2, costUsd: null } } };
-  await storeMonth({ ...existing, days: { [oldDay]: legacy } });
+  const claude = {
+    claude: { 'synthetic-model': { input: 1, output: 0, cachedInput: 0, cacheWrite: 0, events: 1, costUsd: null } },
+  };
+  await storeMonth({ ...existing, days: { [oldDay]: legacy, '2026-12-02': claude } });
   const directory = join(root, '.gemini', 'antigravity-cli', 'conversations');
   await mkdir(directory, { recursive: true });
   const db = new DatabaseSync(join(directory, 'synthetic.db'));
@@ -270,10 +273,13 @@ it('keeps legacy agy totals and only adds step usage from complete days after th
     db.close();
   }
   const first = await runCollect();
+  const step = { agy: { agy: { input: 12, output: 9, cachedInput: 5, cacheWrite: 0, events: 1, costUsd: null } } };
   expect(first.months['2026-12']?.days).toEqual({
     [oldDay]: legacy,
-    '2026-12-03': { agy: { agy: { input: 12, output: 9, cachedInput: 5, cacheWrite: 0, events: 1, costUsd: null } } },
+    '2026-12-02': { ...claude, ...step },
+    '2026-12-03': step,
   });
+  expect(first.months['2026-12']?.agyStepDaysFrom).toBe('2026-12-02');
   const second = await runCollect();
   expect(second.months['2026-12']?.days).toEqual(first.months['2026-12']?.days);
   expect(second.changed).toEqual([]);

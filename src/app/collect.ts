@@ -87,18 +87,20 @@ function hasAgyUsage(month: LedgerMonth): boolean {
   return Object.values(month.days).some((sources) => sources.agy !== undefined);
 }
 
-function agyStepHistory(existing: Readonly<Record<string, LedgerMonth>>, timeZone: string) {
+function agyStepHistory(existing: Readonly<Record<string, LedgerMonth>>) {
   const months = Object.values(existing);
   const recorded = months
     .flatMap((month) => month.agyStepDaysFrom ?? [])
     .sort()
     .at(-1);
   if (recorded !== undefined) return { start: recorded };
-  const legacy = months.filter(hasAgyUsage).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
-  if (legacy === undefined) return { start: '1970-01-01' };
-  // A legacy total may already contain any step recorded through its last write.
-  // Start on a whole new day so future recounts never replace a full day with a partial one.
-  return { start: addDays(dayIn(new Date(legacy.updatedAt), timeZone), 1), migrate: legacy.month };
+  const lastAgyDay = months
+    .flatMap((month) => Object.keys(month.days).filter((day) => month.days[day]?.agy !== undefined))
+    .sort()
+    .at(-1);
+  if (lastAgyDay === undefined) return { start: '1970-01-01' };
+  // Preserve whole days already counted by the legacy reader.
+  return { start: addDays(lastAgyDay, 1), migrate: lastAgyDay.slice(0, 7) };
 }
 
 async function collectWithStore(config: Config, ctx: AppContext, run: CollectionRun): Promise<CollectResult> {
@@ -129,7 +131,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
     .map((key) => existing[key]?.timeZone)
     .find((zone) => zone !== undefined);
   const timeZone = recordedZone ?? config.timeZone;
-  const agyHistory = agyStepHistory(existing, timeZone);
+  const agyHistory = agyStepHistory(existing);
   const agySince = startOfDay(agyHistory.start, timeZone);
   // A heartbeat-only ledger still needs an initial backfill when logs become available.
   const firstRun = Object.values(existing).every(
