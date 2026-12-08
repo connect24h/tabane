@@ -1,15 +1,17 @@
 import type { AccountWindow } from '../core/goals/accounts.ts';
 
 /** Fixed series palette, separate from warning and critical status colours. */
+// Matched lightness and chroma; the first four stay distinct under simulated protan, deutan and tritan vision.
+// Environment markers are round and CLI markers square, so the two families are not read as one another.
 export const PALETTE = [
-  '#0ea5e9',
-  '#6366f1',
-  '#d946ef',
-  '#84cc16',
-  '#06b6d4',
-  '#f472b6',
-  '#a78bfa',
-  '#22c55e',
+  '#3b88c9',
+  '#d4962a',
+  '#bf6a9c',
+  '#57b0c8',
+  '#8a9a3a',
+  '#9686d6',
+  '#d07f7f',
+  '#6b8796',
 ] as const;
 const SOURCE_COLORS = new Map([
   ['claude', '#d97757'],

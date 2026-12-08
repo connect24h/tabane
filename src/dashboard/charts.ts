@@ -10,6 +10,7 @@ import type { BarChart, CalendarView, Group } from './types.ts';
 // The native tooltip also supplies the live readout, so each detail string is stored once.
 const tip = { 'data-tip': '', tabindex: 0 };
 const coord = (value: number): number => Math.round(value * 100) / 100;
+const tenth = (value: number): number => Math.round(value * 10) / 10;
 
 /** A compact sparkline of the supplied daily KPI values. */
 export function sparkline(values: readonly (number | null)[], title: string): ViewNode {
@@ -19,7 +20,7 @@ export function sparkline(values: readonly (number | null)[], title: string): Vi
     .join(' ');
   return h('svg', { class: 'spark', viewBox: '0 0 96 32', role: 'img', 'aria-label': title }, [
     h('title', {}, title),
-    h('polyline', { points: `0,32 ${points} 96,32`, fill: 'var(--accent)', opacity: 0.12 }),
+    h('polyline', { points: `0,32 ${points} 96,32`, fill: 'var(--accent)', opacity: 0.06 }),
     h('polyline', { points, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 1.5, 'stroke-linejoin': 'round' }),
   ]);
 }
@@ -47,20 +48,29 @@ export function barChart(
   for (let grid = 0; grid <= 4; grid++) {
     const y = height - (grid / 4) * height;
     nodes.push(
-      h('line', { x1: pad, x2: width, y1: y, y2: y, stroke: 'var(--grid)' }),
+      h('line', { x1: pad, x2: width, y1: y, y2: y, stroke: grid === 0 ? 'var(--axis)' : 'var(--grid)' }),
       h('text', { x: pad - 6, y: y + 4, 'text-anchor': 'end' }, formatNumber((max * grid) / 4)),
     );
   }
   chart.buckets.forEach((bucket, i) => {
     let y = height;
     const x = coord(pad + i * step + step * 0.15);
+    const barWidth = Math.max(1, step * 0.7);
+    const top = chart.series.findLastIndex((series) => (series.values[i] ?? 0) > 0);
     const values = chart.series.flatMap((series, index) => {
       const amount = series.values[i] ?? 0;
       if (amount === 0) return [];
       const barHeight = (amount / max) * height;
       y -= barHeight;
+      const segment = Math.max(0.5, barHeight - 0.6);
+      // The top segment of each stack gets 2px rounded corners; one decimal keeps the embedded data small.
+      const r = index === top ? Math.min(2, barWidth / 2, segment) : 0;
+      const cap = r === 2 ? 'q0-2 2-2' : `q0 ${tenth(-r)} ${tenth(r)} ${tenth(-r)}`;
+      const capEnd = r === 2 ? 'q2 0 2 2' : `q${tenth(r)} 0 ${tenth(r)} ${tenth(r)}`;
       paths[index] =
-        `${paths[index] ?? ''}M${x} ${coord(y)}h${coord(Math.max(1, step * 0.7))}v${coord(Math.max(0.5, barHeight - 0.6))}H${x}z`;
+        `${paths[index] ?? ''}M${tenth(x)} ${tenth(y + r)}` +
+        (r > 0 ? `${cap}h${tenth(barWidth - 2 * r)}${capEnd}` : `h${tenth(barWidth)}`) +
+        `v${tenth(segment - r)}H${tenth(x)}z`;
       const name = series.other
         ? t.other
         : options.group === 'source'
@@ -76,7 +86,7 @@ export function barChart(
     hitAreas.push(
       h('g', tip, [
         h('title', {}, title),
-        h('rect', { x: coord(pad + i * step), y: 0, width: coord(step), height, fill: 'transparent' }),
+        h('rect', { x: tenth(pad + i * step), y: 0, width: tenth(step), height, fill: 'transparent' }),
       ]),
     );
     if (i % Math.ceil(chart.buckets.length / 6) === 0 || i === chart.buckets.length - 1)
@@ -140,7 +150,7 @@ export function historyChart(accounts: readonly AccountWindow[], lang: Lang, tim
         x2: width,
         y1: y,
         y2: y,
-        stroke: 'var(--grid)',
+        stroke: percentage === 0 ? 'var(--axis)' : 'var(--grid)',
         'stroke-dasharray': percentage === 100 ? '3 3' : 'none',
       }),
       h('text', { x: pad - 6, y: y + 4, 'text-anchor': 'end' }, `${percentage}%`),
@@ -228,7 +238,8 @@ export function calendarChart(calendar: CalendarView, lang: Lang): ViewNode {
       ),
     );
   });
-  return h('svg', { width: 788, height: 116, role: 'group', 'aria-label': t.calendar }, [
+  // Scales to the panel width; the stylesheet sets a minimum width and scrolls below it.
+  return h('svg', { viewBox: '0 0 766 116', width: '100%', role: 'group', 'aria-label': t.calendar }, [
     h('title', {}, t.calendar),
     ...nodes,
   ]);

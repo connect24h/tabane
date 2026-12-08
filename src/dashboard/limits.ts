@@ -111,7 +111,8 @@ function resetTime(window: AccountWindow, input: DashboardInput): ViewNode {
 }
 
 function limitTitle(provider: string, name: string, color: string): ViewNode {
-  return h('h3', {}, [
+  // Long names are clamped to two lines; the title and keyboard focus reveal the full name.
+  return h('h3', { title: name, tabindex: 0 }, [
     h('span', { class: 'limit-provider' }, [
       h('i', { class: 'cli-chip', style: `background:${color}`, 'aria-hidden': 'true' }),
       h('span', {}, provider),
@@ -135,7 +136,7 @@ function accountHeader(card: AccountCard, input: DashboardInput, color: string):
 function shortGauge(window: AccountWindow, name: string, input: DashboardInput): ViewNode {
   return h('div', { class: 'short-gauge' }, [
     h('div', { class: 'limit-meta' }, [
-      h('div', { class: 'short-usage' }, [
+      h('div', { class: 'short-usage', title: name }, [
         h('b', {}, windowLabel(window.window, input.lang)),
         h('span', { class: 'short-account' }, name),
         ...usageLabels(window.usedPercent, input),

@@ -69,3 +69,15 @@ it('exposes focusable items and native titles in token, history and calendar cha
     }
   }
 });
+
+it('rounds only the top segment of each stacked bar and scales the calendar to the panel width', () => {
+  const input = syntheticDashboardInput();
+  const view = buildDashboardView(input);
+  const chart = view.ranges[7].charts.env;
+  const html = renderNode(barChart(chart, { lang: 'en', group: 'env', color: () => '#000000', title: 'Daily tokens' }));
+  const caps = html.match(/q0-2 2-2/g) ?? [];
+  expect(caps).toHaveLength(chart.buckets.filter((bucket) => bucket.total > 0).length);
+  const calendar = calendarChart(view.calendar, 'en');
+  expect(calendar.attrs).toMatchObject({ viewBox: '0 0 766 116', width: '100%' });
+  expect(calendar.attrs).not.toHaveProperty('height');
+});
