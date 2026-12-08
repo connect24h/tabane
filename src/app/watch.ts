@@ -35,6 +35,8 @@ interface NotificationChannel {
 }
 
 const MAX_STATE_BYTES = 1024 * 1024;
+const MAX_NOTIFICATIONS = 5000;
+const STATE_HORIZON_MS = 45 * 24 * 60 * 60 * 1000;
 const MAX_DELIVERIES_PER_CHECK = 20;
 const MAX_WINDOW_PREFIX_LENGTH = 32 + 1 + 50 + 1 + 32; // Source id, ledger window name and optional account label.
 const notificationKey = /^(desktop|webhook|slack|agmsg|herdr)\|(caution|critical|stopped)\|([\s\S]+)$/;
@@ -114,24 +116,37 @@ function compactState(
   const time = now.getTime();
   const oldestDay = dayIn(new Date(time - ACCOUNT_STALE_MS), config.timeZone);
   const today = dayIn(now, config.timeZone);
-  const retained = [...state.notified].filter((key) => {
+  const retained = [...state.notified].flatMap((key) => {
     const [, , level, target] = notificationKey.exec(key) ?? [];
-    if (target === undefined || retention?.present?.has(target) === false) return false;
-    if (level === 'stopped') return true;
+    if (target === undefined || retention?.present?.has(target) === false) return [];
     const reset = state.resetTimes.get(target);
+    const entry = { key, target, reset };
+    if (level === 'stopped') return [entry];
     // Allow a late reset correction to match before expiring the old cycle on disk.
-    if (reset !== undefined) return reset > time || (retention === undefined && reset >= time - RESET_TOLERANCE_MS);
+    if (reset !== undefined) {
+      const unexpired = reset > time || (retention === undefined && reset >= time - RESET_TOLERANCE_MS);
+      return unexpired && reset <= time + STATE_HORIZON_MS ? [entry] : [];
+    }
     const cycle = target.slice(target.lastIndexOf('|') + 1);
     const day = cycle.slice(0, 10);
-    return day >= oldestDay && day <= today;
+    return day >= oldestDay && day <= today ? [entry] : [];
   });
+  const notified = new Set<string>();
   const resetTimes = new Map<string, number>();
-  for (const key of retained) {
-    const target = key.slice(key.indexOf('|', key.indexOf('|') + 1) + 1);
-    const reset = state.resetTimes.get(target);
-    if (reset !== undefined) resetTimes.set(target, reset);
+  // Keep the saved JSON within the same byte budget used when reading it back.
+  let bytes = Buffer.byteLength('{"notified":[],"resetTimes":{}}\n');
+  for (const { key, target, reset } of retained.sort((a, b) => (a.reset ?? time) - (b.reset ?? time))) {
+    if (notified.size >= MAX_NOTIFICATIONS) break;
+    const newReset = reset !== undefined && !resetTimes.has(target) ? reset : undefined;
+    bytes += Buffer.byteLength(JSON.stringify(key)) + Number(notified.size > 0);
+    if (newReset !== undefined) {
+      bytes += Buffer.byteLength(`${JSON.stringify(target)}:${newReset}`) + Number(resetTimes.size > 0);
+    }
+    if (bytes > MAX_STATE_BYTES) break;
+    notified.add(key);
+    if (newReset !== undefined) resetTimes.set(target, newReset);
   }
-  return { notified: new Set(retained), resetTimes };
+  return { notified, resetTimes };
 }
 
 function remainingTime(ms: number, ja: boolean): string {

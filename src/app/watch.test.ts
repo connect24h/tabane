@@ -25,7 +25,14 @@ interface Reading {
   readonly account?: string;
 }
 
-async function watchFixture(options: { desktop?: boolean; webhook?: boolean; notify?: Record<string, unknown> } = {}) {
+async function watchFixture(
+  options: {
+    desktop?: boolean;
+    webhook?: boolean;
+    notify?: Record<string, unknown>;
+    problems?: readonly string[];
+  } = {},
+) {
   const root = await mkdtemp(join(tmpdir(), 'tabane-watch-'));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
   const statePath = join(root, 'watch-state.json');
@@ -82,7 +89,9 @@ async function watchFixture(options: { desktop?: boolean; webhook?: boolean; not
         }),
       );
       const windows = accountWindows(months, new Date(now), config.goals.warnPercent);
-      vi.mocked(loadDashboardInput).mockResolvedValue(dashboardInput({ windows, collection }));
+      vi.mocked(loadDashboardInput).mockResolvedValue(
+        dashboardInput({ windows, collection, problems: options.problems ?? [] }),
+      );
       return watchOnce(config, { ...ctx, now: () => new Date(now) }, { ledger: true });
     },
   };
@@ -294,6 +303,54 @@ it('caps all deliveries in one check and deduplicates 600 warning windows on the
   expect(Object.keys(resetTimes)).toHaveLength(600);
   expect((await watch.check(readings)).sent).toEqual([]);
   expect(watch.fetch).toHaveBeenCalledTimes(20);
+});
+
+it('drops notification state more than 45 days ahead even when the ledger reports problems', async () => {
+  const watch = await watchFixture({ problems: ['Ignored synthetic plaintext month'] });
+  const farReset = '2027-02-01T07:00:00.000Z';
+  const farTarget = `claude|far|${farReset}`;
+  const nearTarget = 'claude|near|2027-01-19T07:00:00.000Z';
+  const notified = [nearTarget, farTarget].map((target) => `slack|critical|${target}`);
+  await watch.writeState({ notified, resetTimes: {} });
+
+  await watch.check([{ env: 'machine-a', name: 'far', resetsAt: farReset }]);
+
+  expect(savedState.parse(JSON.parse(await watch.readState()))).toEqual({
+    notified: [`slack|critical|${nearTarget}`],
+    resetTimes: { [nearTarget]: Date.parse('2027-01-19T07:00:00Z') },
+  });
+});
+
+it('keeps at most 5000 notifications and drops the farthest reset first when the ledger reports problems', async () => {
+  const watch = await watchFixture({ problems: ['Ignored synthetic plaintext month'] });
+  const closest = 'slack|critical|claude|closest|2026-12-05T08:00:00.000Z';
+  const farthest = 'slack|critical|claude|farthest|2026-12-07T07:00:00.000Z';
+  const ordinary = Array.from(
+    { length: 4999 },
+    (_, index) => `slack|critical|claude|window-${index}|2026-12-06T07:00:00.000Z`,
+  );
+  await watch.writeState({ notified: [closest, farthest, ...ordinary], resetTimes: {} });
+
+  await watch.check([]);
+
+  const { notified, resetTimes } = savedState.parse(JSON.parse(await watch.readState()));
+  expect(notified).toHaveLength(5000);
+  expect(notified).toContain(closest);
+  expect(notified).not.toContain(farthest);
+  expect(Object.keys(resetTimes)).toHaveLength(5000);
+});
+
+it('keeps serialized watch state readable when long window names approach the byte limit', async () => {
+  const watch = await watchFixture({ problems: ['Ignored synthetic plaintext month'] });
+  const resetsAt = '2026-12-05T10:00:00.000Z';
+  const base = '界'.repeat(45);
+  const notified = Array.from({ length: 4000 }, (_, index) => `slack|critical|claude|${base}${index}|${resetsAt}`);
+  await watch.writeState({ notified, resetTimes: {} });
+
+  await watch.check([]);
+
+  expect(Buffer.byteLength(await watch.readState())).toBeLessThanOrEqual(1024 * 1024);
+  expect((await watch.check([{ env: 'machine-a', name: `${base}0`, resetsAt }])).sent).toEqual([]);
 });
 
 it('drops expired and missing cycles and stopped-machine episodes from the saved state', async () => {
