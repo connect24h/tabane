@@ -9,7 +9,7 @@ The interface language follows `dashboard.lang` (`"en"` or `"ja"`). Dates and da
 The top bar shows when the page was generated, the ledger time zone, and the date range. Choose 7, 30, 90 days, or one year to update **Work locations**, the KPI cards, the token chart, and **Model share**. Use **Group by** in the token chart to switch between work location, CLI, and model.
 
 - `dashboard.defaultTheme` sets the initial theme to `"system"` (the default), `"dark"`, or `"light"`. The theme button switches between light and dark for the current view.
-- `dashboard.links` adds up to six links to the top bar. Each entry has a `label` of 1–40 characters and an `href` of 1–256 characters. Use a path starting with `/`, `./`, or `../`, or a valid `https://` URL. Whitespace, control characters, backslashes, and a leading `//` are rejected. Links are loaded only when followed.
+- `dashboard.links` adds up to six links to the top bar. Each entry has a `label` of 1–40 characters and an `href` of 1–256 characters. Use a path starting with `/`, `./`, or `../`, or an HTTP(S) URL without user info or credential-like query names. Whitespace, control characters, backslashes, and a leading `//` are rejected. Links are loaded only when followed.
 
 Settings are kept for the current view. Reloading restores 30 days grouped by work location, the configured theme, and all providers. The initial view is available with JavaScript disabled.
 

@@ -46,8 +46,9 @@ it('rejects unsafe dashboard navigation and bounds link labels and counts', () =
     '/with space',
     '/with\u007fcontrol',
     '/with\u0085control',
-    'http://example.invalid',
     'https://',
+    'https://user@example.invalid',
+    'https://example.invalid/?signature=',
     'report',
     '/' + 'a'.repeat(256),
   ]) {

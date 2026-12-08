@@ -313,7 +313,7 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
             .array(
               z.strictObject({
                 label: z.string().min(1).max(40),
-                href: z.string().min(1).max(256).refine(isSafeDashboardHref, 'must be a relative path or HTTPS URL'),
+                href: z.string().min(1).max(256).refine(isSafeDashboardHref, 'must be a relative path or HTTP(S) URL'),
               }),
             )
             .max(6)

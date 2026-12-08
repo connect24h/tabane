@@ -7,8 +7,8 @@ export const RESERVED_OBJECT_KEYS: ReadonlySet<string> = new Set(['__proto__', '
 export const RESERVED_SOURCE_IDS: ReadonlySet<string> = new Set(['claude', 'codex', 'agy', 'grok', 'openrouter']);
 
 /**
- * Shapes of credentials a tabane user is likely to have at hand. No config field takes a URL, so
- * any URL is treated as a possible webhook (Slack and Discord webhook URLs are bearer secrets).
+ * Shapes of credentials a tabane user is likely to have at hand. URLs may carry secrets
+ * including bearer credentials embedded in webhook URLs.
  */
 const SECRET_PATTERNS: readonly RegExp[] = [
   /AGE-SECRET-KEY-1/i,
@@ -89,13 +89,20 @@ export function storableModelName(name: string): string {
 /** Identity used for operations that read every machine rather than publish one machine's data. */
 export const DASHBOARD_IDENTITY = 'tabane-dashboard';
 
-/** Accepts only dashboard-relative navigation and valid HTTPS destinations. */
+const DASHBOARD_AUTHORITY = /^https?:\/\/([^/?#]+)/i;
+const CREDENTIAL_QUERY_NAME = /token|key|secret|sig|auth|password/i;
+
+/** Checks that an absolute dashboard link uses HTTP(S) without embedded credentials. */
+export function isPublicDashboardUrl(href: string): boolean {
+  const authority = DASHBOARD_AUTHORITY.exec(href)?.[1];
+  if (authority === undefined || authority.includes('@') || /[\s\p{Cc}\\]/u.test(href)) return false;
+  const url = URL.parse(href);
+  if (url === null || isSecretLike(href.slice(href.indexOf('://') + 3))) return false;
+  return ![...url.searchParams.keys()].some((name) => CREDENTIAL_QUERY_NAME.test(name));
+}
+
+/** Accepts dashboard-relative navigation and public HTTP(S) destinations. */
 export function isSafeDashboardHref(href: string): boolean {
   if (href.startsWith('//') || /[\s\p{Cc}\\]/u.test(href)) return false;
-  return (
-    href.startsWith('/') ||
-    href.startsWith('./') ||
-    href.startsWith('../') ||
-    (href.startsWith('https://') && URL.canParse(href))
-  );
+  return href.startsWith('/') || href.startsWith('./') || href.startsWith('../') || isPublicDashboardUrl(href);
 }

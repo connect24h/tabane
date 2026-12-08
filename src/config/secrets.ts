@@ -3,7 +3,7 @@
 // to move it into a file, before anything else reads the config.
 
 import { formatPath } from '../core/issues.ts';
-import { isSecretLike } from '../core/rules.ts';
+import { isPublicDashboardUrl, isSecretLike } from '../core/rules.ts';
 
 const MAX_DEPTH = 32;
 
@@ -18,7 +18,13 @@ export function findSecretLikeValues(raw: unknown): string[] {
     // The top-level $schema points editors at the JSON Schema and is expected to be a URL.
     if (path.length === 1 && path[0] === '$schema') return;
     if (typeof value === 'string') {
-      if (isSecretLike(value)) found.push(formatPath(path));
+      const dashboardHref =
+        path.length === 4 &&
+        path[0] === 'dashboard' &&
+        path[1] === 'links' &&
+        typeof path[2] === 'number' &&
+        path[3] === 'href';
+      if (isSecretLike(value) && !(dashboardHref && isPublicDashboardUrl(value))) found.push(formatPath(path));
     } else if (Array.isArray(value)) {
       value.forEach((item: unknown, index) => {
         walk(item, [...path, index]);

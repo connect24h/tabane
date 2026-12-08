@@ -111,13 +111,13 @@ tabane build -o report.html  # one self-contained HTML file
 
 The dashboard starts with 30 days grouped by work location. Account cards show remaining and used quota together, pair weekly and five-hour windows when they belong to the same account, and can be filtered by CLI. An attention banner summarizes active limit alerts, stopped collection, and storage problems. Hover, focus, or tap a chart item for details.
 
-| Dashboard config field        | Default    | Description                                                                                                 |
-| ----------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
-| `dashboard.lang`              | `"en"`     | Dashboard and notification language (`"en"` or `"ja"`). Dates use the configured `timeZone`.                |
-| `dashboard.defaultTheme`      | `"system"` | Initial theme, `"system"`, `"dark"`, or `"light"`.                                                          |
-| `dashboard.links`             | `[]`       | Up to six `{ "label": "...", "href": "/..." }` links in the top bar. Accepts relative paths and HTTPS URLs. |
-| `dashboard.identityFile`      | unset      | Private dashboard key used to decrypt the ledger.                                                           |
-| `dashboard.staleCollectHours` | `26`       | Hours until a collector is marked stopped. Range 1–2,160 hours.                                             |
+| Dashboard config field        | Default    | Description                                                                                                                       |
+| ----------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `dashboard.lang`              | `"en"`     | Dashboard and notification language (`"en"` or `"ja"`). Dates use the configured `timeZone`.                                      |
+| `dashboard.defaultTheme`      | `"system"` | Initial theme, `"system"`, `"dark"`, or `"light"`.                                                                                |
+| `dashboard.links`             | `[]`       | Up to six `{ "label": "...", "href": "/..." }` links in the top bar. Accepts relative paths and HTTP(S) URLs without credentials. |
+| `dashboard.identityFile`      | unset      | Private dashboard key used to decrypt the ledger.                                                                                 |
+| `dashboard.staleCollectHours` | `26`       | Hours until a collector is marked stopped. Range 1–2,160 hours.                                                                   |
 
 Use `sources.claude.account` and `sources.codex.account` to label one account per collector, or their `accounts` lists for multiple profiles. Set Claude's label with `tabane hook claude-statusline --account <label>` or `TABANE_ACCOUNT`. See [multi-account setup](docs/OPERATIONS.md#multiple-claude-or-codex-accounts).
 
