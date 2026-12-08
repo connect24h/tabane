@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Dashboard: panels can be reordered by dragging their grip (mouse, pen or touch) or with the keyboard, and
+  resized on wide screens. The layout is kept only in the browser's `localStorage` and can be reset from the
+  top bar.
+- `docs/design-tokens.md` lists the dashboard's colour, type, spacing, radius, shadow and motion tokens.
+
+### Changed
+
+- Dashboard: refreshed visual design with one token set for light and dark themes, a neutral ink accent,
+  a blue-grey usage scale and clearer empty and attention states.
+
 ## [0.7.0] - 2026-12-08
 
 First public **beta** release. The ledger format may still change before 1.0.
