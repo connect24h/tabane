@@ -41,8 +41,18 @@ server      ─ tabane collect ─┘   (git, 同期フォルダ, rclone)       
 Node.js 22.5 以上が要る。
 
 ```sh
-npm install -g tabane
+git clone https://github.com/connect24h/tabane.git
+cd tabane
+pnpm install --frozen-lockfile
+pnpm pack --out ./tabane.tgz
+npm install -g ./tabane.tgz
+tabane --version
 ```
+
+Gitからビルドするにはpnpm 10とnpmが必要です。
+配布アーカイブにはCLIと依存コードが入っており、インストール後は元のチェックアウトの外でも動きます。
+収集とダッシュボードはtabaneだけで使えます。
+タスク管理や残量に応じたワーカー実行には、[tabane-work](https://github.com/connect24h/tabane-work)を追加できます。
 
 ## 使い始める
 

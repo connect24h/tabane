@@ -47,11 +47,7 @@ If you use `tabane serve` instead of `tabane build`, `tabane serve` pulls storag
 
 You need the dashboard machine's public key (`age1...`). It was printed when you ran `tabane init` on the dashboard machine, and it is also stored in the header comment of `dashboard.key` and in `encryption.recipients` in the dashboard machine's `config.json`.
 
-1. Install tabane on the new machine (Node.js 22.5 or later):
-
-   ```sh
-   npm install -g tabane
-   ```
+1. Install tabane on the new machine with Node.js 22.5 or later. Follow the [Git installation steps](../README.md#install), or install a verified package archive built from the same revision.
 
 2. Prepare the shared storage on the new machine:
    - **git**: clone the private ledger repository locally and configure a deploy key (or SSH key) for this machine.
@@ -320,10 +316,10 @@ Set `"desktop": true` under `notify` in `config.json`:
 
 ### Upgrading
 
-1. Install the newer release on each machine:
+1. Build the intended Git revision following the [installation steps](../README.md#install) and install its archive on each machine:
 
    ```sh
-   npm install -g tabane@latest
+   npm install -g ./tabane.tgz
    ```
 
 2. Verify the configuration and local sources:
@@ -344,10 +340,10 @@ Ledger files use a versioned JSON schema (`version: 1`). Existing history is pre
 
 ### Rollback
 
-1. Reinstall the previous known-good version:
+1. Reinstall the archive from the previous known-good Git revision:
 
    ```sh
-   npm install -g tabane@<previous-version>
+   npm install -g ./tabane-previous.tgz
    ```
 
 2. Check `tabane doctor`. Because `config.json` uses strict schema validation, remove any configuration keys that were introduced in the newer release and are unknown to the older version.

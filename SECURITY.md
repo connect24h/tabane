@@ -24,4 +24,6 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md). In short:
 - Each machine holds only its own key and the dashboard's public key.
 - tabane sends nothing to any server of its own. The only network traffic is to the storage you
   configured (git, rclone) and to APIs you enabled (OpenRouter).
-- Prompts, file paths, project names, host names and account ids are never stored.
+- Stored account labels are user-configured pseudonyms. The ledger omits provider account identifiers, prompts, file paths, project names and host names.
+- A writer to the shared storage can replace ledger files. Control write access to the ledger and keep decrypted dashboards private.
+- Run `pnpm check` and `pnpm audit` against the lockfile before releasing a build.

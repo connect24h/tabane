@@ -34,11 +34,19 @@ Give each machine a distinct environment name so it writes to its own folder. De
 
 ## Install
 
-Requires Node.js 22.5 or later.
+Requires Node.js 22.5 or later. To build from Git, install pnpm 10 and npm.
 
 ```sh
-npm install -g tabane
+git clone https://github.com/connect24h/tabane.git
+cd tabane
+pnpm install --frozen-lockfile
+pnpm pack --out ./tabane.tgz
+npm install -g ./tabane.tgz
+tabane --version
 ```
+
+The installed archive contains the CLI and its bundled dependencies. It works outside the source checkout.
+Use tabane by itself for collection and dashboards, or add [tabane-work](https://github.com/connect24h/tabane-work) for local tasks and quota-aware workers.
 
 ## Quick start
 

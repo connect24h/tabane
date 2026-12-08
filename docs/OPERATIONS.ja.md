@@ -58,11 +58,7 @@ git 保存先への操作では、clone の `.git` ディレクトリにある�
 追加先の機械には、ダッシュボード機械の公開鍵（`age1...`）を渡す。
 この公開鍵はダッシュボード機械で `tabane init` を実行したときに表示され、`dashboard.key` のコメント行やダッシュボード機械の `config.json` にある `encryption.recipients` からも確認できる。
 
-1. 新しい機械へ tabane を入れる（Node.js 22.5 以上が必要）。
-
-   ```sh
-   npm install -g tabane
-   ```
+1. 新しい機械でNode.js 22.5以降を用意し、[Gitからのインストール手順](../README.ja.md#インストール)に従う。
 
 2. 共有の保存先を用意する。
    - **git**：非公開の台帳リポジトリを clone し、この機械用の deploy key（または SSH 鍵）を設定する。
@@ -374,10 +370,10 @@ Incoming Webhook の代わりに Slack アプリの Bot トークンを使う構
 
 ### 更新手順
 
-1. 各機械で新しいバージョンを入れる。
+1. [インストール手順](../README.ja.md#インストール)に沿って更新するGitリビジョンをビルドし、各機械にそのアーカイブを入れる。
 
    ```sh
-   npm install -g tabane@latest
+   npm install -g ./tabane.tgz
    ```
 
 2. 設定とローカルの読み取り対象を点検する。
@@ -398,10 +394,10 @@ Incoming Webhook の代わりに Slack アプリの Bot トークンを使う構
 
 ### 切り戻し手順
 
-1. 動作していた以前のバージョンを入れ直す。
+1. 動作を確認済みのGitリビジョンから作ったアーカイブを入れ直す。
 
    ```sh
-   npm install -g tabane@<previous-version>
+   npm install -g ./tabane-previous.tgz
    ```
 
 2. `tabane doctor` を実行する。
