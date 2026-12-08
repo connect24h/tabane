@@ -10,7 +10,8 @@ import { writePrivateFile } from '../io/files.ts';
 
 const monthNameSchema = z.string().regex(/^\d{4}-(?:0[1-9]|1[0-2])$/);
 /** Allowed month filenames at the local and remote storage boundary. */
-export const monthFileNameSchema = z.string().regex(/^\d{4}-(?:0[1-9]|1[0-2])\.json(?:\.age)?$/);
+export const MONTH_FILE_NAME_PATTERN = /^\d{4}-(?:0[1-9]|1[0-2])\.json(?:\.age)?$/;
+export const monthFileNameSchema = z.string().regex(MONTH_FILE_NAME_PATTERN);
 
 /** Maximum ciphertext or plaintext month file size: 8 MiB. */
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;

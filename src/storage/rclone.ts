@@ -3,12 +3,14 @@ import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { TabaneError } from '../core/errors.ts';
 import { rcloneRemoteSchema } from '../core/rules.ts';
-import { envDir, listMonthFiles, monthFileNameSchema } from './month-files.ts';
+import { envDir, listMonthFiles, MONTH_FILE_NAME_PATTERN, monthFileNameSchema } from './month-files.ts';
 import type { StorageConfig, Store, StoreDeps } from './store.ts';
 
 const failureSchema = z.object({ stderr: z.string() });
 const outputSchema = z.object({ stdout: z.string() });
 const listingSchema = z.array(z.object({ Path: z.string() }));
+const MONTH_FILTER = `{{${MONTH_FILE_NAME_PATTERN.source.slice(1, -1)}}}`;
+const ENV_FILTER = '{{[a-z0-9][a-z0-9-]{0,31}}}';
 
 function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
@@ -68,7 +70,7 @@ class RcloneStore implements Store {
       await prepareDataDirectory(this.root);
       await createDirectory(local);
       try {
-        await this.command(['copy', '--update', '--exclude', '.tabane-*.tmp', '--', this.remoteDir(env), local]);
+        await this.command(['copy', '--update', '--include', `/${MONTH_FILTER}`, '--', this.remoteDir(env), local]);
       } catch (error) {
         const failure = failureSchema.safeParse(error);
         if (!failure.success || !failure.data.stderr.includes('directory not found')) throw error;
@@ -83,7 +85,21 @@ class RcloneStore implements Store {
       const local = await prepareDataDirectory(this.root);
       const remote = `${this.remote}${this.remote.endsWith(':') ? '' : '/'}data`;
       try {
-        await this.command(['copy', '--update', '--exclude', '.tabane-*.tmp', '--', remote, local]);
+        await this.command([
+          'copy',
+          '--update',
+          '--filter',
+          '- /constructor/**',
+          '--filter',
+          '- /prototype/**',
+          '--filter',
+          `+ /${ENV_FILTER}/${MONTH_FILTER}`,
+          '--filter',
+          '- **',
+          '--',
+          remote,
+          local,
+        ]);
       } catch (error) {
         const failure = failureSchema.safeParse(error);
         if (!failure.success || !failure.data.stderr.includes('directory not found')) throw error;
@@ -98,15 +114,17 @@ class RcloneStore implements Store {
       const files = z.array(monthFileNameSchema).parse(written);
       const local = envDir(this.root, env);
       const remote = this.remoteDir(env);
-      const duplicates = (await listMonthFiles(this.root, env)).filter((file) => file.duplicates !== undefined);
-      // Sync can pull stale plaintext back into the cache after a partial migration.
-      const exclude = duplicates.flatMap((file) => ['--exclude', `/${file.month}.json`]);
-      await this.command(['copy', '--exclude', '.tabane-*.tmp', ...exclude, '--', local, remote]);
+      const months = await listMonthFiles(this.root, env);
+      if (months.length === 0) return false;
+      const include = months.flatMap((file) => ['--include', `/${basename(file.path)}`]);
+      await this.command(['copy', ...include, '--', local, remote]);
 
-      const encrypted = new Set([
-        ...files.filter((name) => name.endsWith('.json.age')),
-        ...duplicates.map((file) => basename(file.path)),
-      ]);
+      // Sync can pull stale plaintext back into the cache after a partial migration.
+      const encrypted = new Set(
+        months
+          .filter((file) => file.encrypted && (file.duplicates !== undefined || files.includes(basename(file.path))))
+          .map((file) => basename(file.path)),
+      );
       if (encrypted.size > 0) await this.removeSupersededPlaintext(remote, encrypted);
       return true;
     } catch {
@@ -130,7 +148,7 @@ class RcloneStore implements Store {
   }
 }
 
-/** Creates an rclone copy backend, excluding unfinished atomic writes from uploads. */
+/** Creates an rclone copy backend restricted to monthly ledgers. */
 export function createRcloneStore(config: Extract<StorageConfig, { type: 'rclone' }>, deps: StoreDeps): Store {
   return new RcloneStore(config, deps);
 }
