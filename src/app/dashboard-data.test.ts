@@ -74,6 +74,62 @@ it('passes the configured language, caution threshold and shared-account observa
   });
 });
 
+it('unifies a confirmed account across environments without rewriting old ledger entries', async () => {
+  const now = new Date('2026-12-04T12:00:00Z');
+  const week = { name: '7d', usedPercent: 15, resetsAt: '2026-12-07T00:00:00Z', observedAt: now.toISOString() };
+  const short = { name: '5h', usedPercent: 25, resetsAt: '2026-12-04T14:00:00Z', observedAt: now.toISOString() };
+  for (const [env, claude] of [
+    ['server', [{ ...week, account: 'primary' }]],
+    ['laptop', [{ ...week, usedPercent: 64, observedAt: '2026-12-04T10:00:00Z' }, short]],
+    ['desktop', [week, { ...week, account: 'secondary' }]],
+  ] as const) {
+    const month: LedgerMonth = {
+      version: 1,
+      env,
+      month: '2026-12',
+      updatedAt: now.toISOString(),
+      days: {},
+      limits: { '2026-12-04': { claude } },
+    };
+    await writeMonths(root, env, { months: { [month.month]: month }, changed: [month.month], recipients: null });
+  }
+  const config = parseConfig(
+    {
+      env: 'server',
+      storage: { type: 'folder', path: root },
+      encryption: { enabled: false },
+      accountAliases: { laptop: { claude: 'primary' }, desktop: { claude: 'primary' } },
+    },
+    { platform: process.platform, homeDir: root, localTimeZone: 'UTC' },
+  );
+  const ctx: AppContext = {
+    environment: { platform: process.platform, homeDir: root, variables: {} },
+    localTimeZone: 'UTC',
+    now: () => now,
+    fetch: () => Promise.reject(new Error('Unexpected network access')),
+    run: () => Promise.reject(new Error('Unexpected command execution')),
+  };
+
+  const input = await loadDashboardInput(config, ctx);
+  expect(input.windows).toHaveLength(3);
+  expect(input.windows).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        window: '7d',
+        accountLabel: 'primary',
+        envs: ['desktop', 'server', 'laptop'],
+        usedPercent: 15,
+      }),
+      expect.objectContaining({ window: '5h', accountLabel: 'primary' }),
+      expect.objectContaining({ window: '7d', accountLabel: 'secondary' }),
+    ]),
+  );
+  expect(input.months.find(({ env }) => env === 'laptop')?.limits['2026-12-04']?.claude).toEqual([
+    { ...week, usedPercent: 64, observedAt: '2026-12-04T10:00:00Z' },
+    short,
+  ]);
+});
+
 it('reports ignored duplicate plaintext without reading or revealing its contents', async () => {
   const pair = await generateKeyPair();
   const identityFile = join(root, 'dashboard.key');

@@ -21,6 +21,8 @@ A card shows the remaining quota alongside the used percentage. When tabane can 
 
 Set `sources.claude.account` or `sources.codex.account` for one account per collector, or use the corresponding `accounts` list for multiple profiles. Run Claude's status-line hook with `tabane hook claude-statusline --account <label>` or set `TABANE_ACCOUNT` for the hook process. Use the same pseudonym wherever a provider account is shared. Collectors send the pseudonym to the dashboard through the encrypted ledger. See [multi-account setup](OPERATIONS.md#multiple-claude-or-codex-accounts).
 
+`accountAliases` maps an environment and source to a confirmed account name. For example, `"accountAliases": { "laptop": { "claude": "primary" }, "desktop": { "claude": "primary" } }` identifies both collectors' unlabelled Claude quotas as `primary`. The dashboard applies this to existing observations when it renders. Add the same entry to each collector's config to include the account name in new ledger observations. Reports that already carry a name keep it. Use this setting when the unlabelled observations for a given environment and source all belong to that account.
+
 For readings without a label, tabane tracks active cycles per work location. It compares the latest readings within the same CLI and window, using reset times within five minutes and compatible usage to infer shared accounts. The heading names the reporting locations and adds a number when it needs to distinguish multiple accounts. When an identical reset time and nearby usage identify one named candidate, the heading labels it as a candidate. Each account keeps its own quota and history. The card footer shows the primary observation's location and age.
 
 ### Bar colours and pace marker

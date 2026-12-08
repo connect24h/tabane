@@ -167,6 +167,16 @@
       },
       "additionalProperties": false
     },
+    "accountAliases": {
+      "default": {},
+      "type": "object",
+      "propertyNames": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
+        "additionalProperties": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" }
+      }
+    },
     "customSources": {
       "maxItems": 100,
       "type": "array",

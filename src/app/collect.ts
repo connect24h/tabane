@@ -3,6 +3,7 @@
 
 import { basename } from 'node:path';
 import type { Config } from '../config/schema.ts';
+import { labelLimitSnapshot } from '../core/ledger/account-aliases.ts';
 import { aggregateDays } from '../core/ledger/aggregate.ts';
 import { mergeLedger, recountStart, withCollectionHeartbeat } from '../core/ledger/merge.ts';
 import type { LedgerMonth } from '../core/ledger/schema.ts';
@@ -94,6 +95,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
 
   const events = new Map<Id, readonly UsageEvent[]>();
   const limits = new Map<Id, LimitSnapshot>();
+  const aliases = config.accountAliases[config.env];
   const failures: SourceFailure[] = [];
   for (const outcome of outcomes) {
     if (!outcome.ok) {
@@ -101,7 +103,8 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
       continue;
     }
     events.set(outcome.id, outcome.reading.events);
-    if (outcome.reading.limits) limits.set(outcome.id, outcome.reading.limits);
+    if (outcome.reading.limits)
+      limits.set(outcome.id, labelLimitSnapshot(outcome.reading.limits, aliases?.[outcome.id]));
   }
 
   const merged = mergeLedger({

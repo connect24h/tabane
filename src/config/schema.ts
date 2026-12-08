@@ -200,6 +200,8 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
         })
         .prefault({})
         .readonly(),
+      /** Environment -> source -> confirmed account pseudonym for otherwise unlabelled quota observations. */
+      accountAliases: z.record(idSchema, z.record(idSchema, idSchema).readonly()).readonly().default({}),
       /** Declarative source definition files. They never run code. */
       customSources: z.array(pathSchema).max(MAX_CUSTOM_SOURCES).readonly().default([]),
       /** Local code plugins (ES modules). Only files listed here are ever loaded. */
