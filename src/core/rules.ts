@@ -78,7 +78,8 @@ export const storableModelSchema = z
   .string()
   .max(200)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._:+-]{0,99}(?:\/[A-Za-z0-9][A-Za-z0-9._:+-]{0,99})?$/)
-  .refine((name) => !RESERVED_OBJECT_KEYS.has(name), 'reserved name');
+  .refine((name) => !RESERVED_OBJECT_KEYS.has(name), 'reserved name')
+  .refine((name) => !isSecretLike(name), 'credential-like name');
 
 /** Uses a model id when it is safe to store, otherwise the neutral name "unknown". */
 export function storableModelName(name: string): string {
