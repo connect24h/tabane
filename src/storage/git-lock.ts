@@ -10,11 +10,12 @@ const STALE_MS = 30 * 60_000;
 const MAX_BACKOFF_MS = 5_000;
 const ownerSchema = z.object({ pid: z.int().min(1).max(2_147_483_647), startedAt: z.int() });
 
-/** Clock, delay and process probe for the git advisory lock. */
+/** Clock, delay and process information for the git advisory lock. */
 export interface GitLockDeps {
   readonly now: () => number;
   readonly sleep: (ms: number) => Promise<void>;
   readonly isPidAlive: (pid: number) => boolean;
+  readonly platform: NodeJS.Platform;
 }
 
 function hasCode(error: unknown, code: string): boolean {
@@ -31,12 +32,17 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-async function tryCreate(path: string, deps: GitLockDeps): Promise<boolean> {
+/** Returns the original contention error, or undefined after acquiring the lock. */
+async function tryCreate(path: string, deps: GitLockDeps): Promise<Error | undefined> {
   const file = await open(path, 'wx', 0o600).catch((error: unknown) => {
-    if (hasCode(error, 'EEXIST')) return undefined;
+    if (
+      error instanceof Error &&
+      (hasCode(error, 'EEXIST') || (deps.platform === 'win32' && (hasCode(error, 'EPERM') || hasCode(error, 'EACCES'))))
+    )
+      return error;
     throw error;
   });
-  if (file === undefined) return false;
+  if (file instanceof Error) return file;
   try {
     try {
       await file.writeFile(`${JSON.stringify({ pid: process.pid, startedAt: deps.now() })}\n`);
@@ -47,7 +53,7 @@ async function tryCreate(path: string, deps: GitLockDeps): Promise<boolean> {
     await unlink(path);
     throw error;
   }
-  return true;
+  return undefined;
 }
 
 function parseOwner(text: string): z.infer<typeof ownerSchema> | undefined {
@@ -83,8 +89,9 @@ async function reapStaleLock(path: string, deps: GitLockDeps): Promise<boolean> 
 
   // Serialize the compare and unlink among reapers so one cannot unlink a successor's lock.
   const claim = `${path}.reap`;
-  if (!(await tryCreate(claim, deps))) {
-    await reapStaleLock(claim, deps);
+  const busy = await tryCreate(claim, deps);
+  if (busy !== undefined) {
+    if (hasCode(busy, 'EEXIST')) await reapStaleLock(claim, deps);
     return false;
   }
   try {
@@ -101,16 +108,23 @@ async function reapStaleLock(path: string, deps: GitLockDeps): Promise<boolean> 
 }
 
 async function acquire(path: string, overrides: Partial<GitLockDeps>): Promise<void> {
-  const deps = { now: Date.now, sleep: setTimeout, isPidAlive, ...overrides };
+  const deps = { now: Date.now, sleep: setTimeout, isPidAlive, platform: process.platform, ...overrides };
   const elapsedNow = overrides.now ?? (() => performance.now());
   const deadline = elapsedNow() + WAIT_MS;
   let delay = 100;
+  let permissionError: Error | undefined;
   for (;;) {
-    if (await tryCreate(path, deps)) return;
-    const reaped = await reapStaleLock(path, deps);
+    const busy = await tryCreate(path, deps);
+    if (busy === undefined) return;
+    const exists = hasCode(busy, 'EEXIST');
+    // A delete-pending Windows file can also deny the reads used for stale-lock detection.
+    if (!exists) permissionError ??= busy;
+    const reaped = exists && (await reapStaleLock(path, deps));
     const remaining = deadline - elapsedNow();
     if (remaining <= 0)
-      throw new TabaneError('STORAGE_FAILED', 'Timed out after 10 minutes waiting for git storage lock');
+      throw new TabaneError('STORAGE_FAILED', 'Timed out after 10 minutes waiting for git storage lock', {
+        cause: permissionError ?? busy,
+      });
     if (!reaped) {
       await deps.sleep(Math.min(delay, remaining));
       delay = Math.min(delay * 2, MAX_BACKOFF_MS);
@@ -129,7 +143,7 @@ export async function withGitLock<T>(
     await acquire(path, deps ?? {});
   } catch (error) {
     if (error instanceof TabaneError) throw error;
-    throw new TabaneError('STORAGE_FAILED', 'Cannot acquire git storage lock in .git');
+    throw new TabaneError('STORAGE_FAILED', 'Cannot acquire git storage lock in .git', { cause: error });
   }
   try {
     return await operation();

@@ -185,13 +185,20 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
   const encryptionInputSchema = z.strictObject({
     /** Set to false to store plain JSON. Encryption is on unless this is stated explicitly. */
     enabled: z.boolean().default(true),
+    /** Temporarily trust legacy plaintext month files during migration. */
+    allowPlaintextMigration: z.boolean().default(false),
     recipients: z.array(ageRecipientSchema).min(1).max(MAX_RECIPIENTS).optional(),
     /** This machine's age identity file (mode 600) */
     identityFile: pathSchema.optional(),
   });
 
   type EncryptionConfig =
-    | { readonly enabled: true; readonly recipients: readonly string[]; readonly identityFile: string }
+    | {
+        readonly enabled: true;
+        readonly recipients: readonly string[];
+        readonly identityFile: string;
+        readonly allowPlaintextMigration: boolean;
+      }
     | { readonly enabled: false };
 
   const encryptionSchema = encryptionInputSchema.transform((value, ctx): EncryptionConfig => {
@@ -203,7 +210,12 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
         ctx.addIssue({ code: 'custom', path: ['identityFile'], message: 'is required while encryption is enabled' });
       return z.NEVER;
     }
-    return { enabled: true, recipients: value.recipients, identityFile: value.identityFile };
+    return {
+      enabled: true,
+      recipients: value.recipients,
+      identityFile: value.identityFile,
+      allowPlaintextMigration: value.allowPlaintextMigration,
+    };
   });
 
   // The strict alternatives also express mutually exclusive token references in JSON Schema.

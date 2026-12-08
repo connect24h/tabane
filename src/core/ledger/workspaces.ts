@@ -29,10 +29,17 @@ export function aggregateWorkspaces(
 
 /** Replaces recounted sources as a unit so moving a session cannot double-count its tokens. */
 export function mergeWorkspaceDay(current: WorkspaceDay, incoming: WorkspaceDay, inWindow: boolean): WorkspaceDay {
-  const sources = workspaceSourceSchema.options.filter(
-    (source) => inWindow || !Object.values(current).some((usage) => usage[source] !== undefined),
-  );
-  const replaced = sources.filter((source) => Object.values(incoming).some((usage) => usage[source] !== undefined));
+  const replaced = workspaceSourceSchema.options.filter((source) => {
+    const fresh = Object.values(incoming).flatMap((usage) => usage[source] ?? []);
+    if (fresh.length === 0) return false;
+    const recorded = Object.values(current).flatMap((usage) => usage[source] ?? []);
+    return (
+      recorded.length === 0 ||
+      (inWindow &&
+        fresh.reduce((sum, value) => sum + BigInt(value), 0n) >=
+          recorded.reduce((sum, value) => sum + BigInt(value), 0n))
+    );
+  });
   return Object.fromEntries(
     [...new Set([...Object.keys(current), ...Object.keys(incoming)])].flatMap((label) => {
       const totals = Object.fromEntries(

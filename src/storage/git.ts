@@ -93,7 +93,7 @@ class GitStore implements Store {
   private async publishChanges(env: string, message: string): Promise<boolean> {
     const month = `:(glob)data/${env}/[0-9][0-9][0-9][0-9]-[0-9][0-9].json`;
     const paths: string[] = [];
-    for (const path of [month, month + '.age']) {
+    for (const path of this.deps.encryptedOnly === true ? [month + '.age'] : [month, month + '.age']) {
       const status = await this.git(env, [
         'status',
         '--porcelain=v1',

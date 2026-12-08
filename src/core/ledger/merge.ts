@@ -18,6 +18,7 @@ import {
   type LedgerDays,
   type LedgerMonth,
   type LimitObservation,
+  type ModelDays,
   type SourceDays,
   type WorkspaceDays,
 } from './schema.ts';
@@ -62,12 +63,21 @@ function emptyMonth(
   return { version: LEDGER_VERSION, env, month, timeZone, updatedAt: stamp, days: {}, limits: {} };
 }
 
+function sourceTotal(models: ModelDays): bigint {
+  let total = 0n;
+  for (const { input, cachedInput, cacheWrite, output } of Object.values(models)) {
+    total += BigInt(input) + BigInt(cachedInput) + BigInt(cacheWrite) + BigInt(output);
+  }
+  return total;
+}
+
 function mergeDay(existing: SourceDays | undefined, counted: SourceDays, inWindow: boolean): SourceDays {
   const current = existing ?? {};
-  // Inside the window a recount replaces the sources it reports. A source that reports nothing for a
-  // day keeps its recorded value: CLIs delete logs (even within two weeks), and a recount that no
-  // longer sees them must not erase history. Older days only gain sources that had no value.
-  const fresh = Object.entries(counted).filter(([source]) => inWindow || !Object.hasOwn(current, source));
+  // Log deletion can leave a partial recount even inside the window. Replace only whole sources.
+  const fresh = Object.entries(counted).filter(([source, models]) => {
+    const recorded = current[source];
+    return recorded === undefined || (inWindow && sourceTotal(models) >= sourceTotal(recorded));
+  });
   return { ...current, ...Object.fromEntries(fresh) };
 }
 

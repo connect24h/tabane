@@ -3,6 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
+import { aggregateDays } from '../../core/ledger/aggregate.ts';
+import { mergeLedger } from '../../core/ledger/merge.ts';
+import { totalTokens } from '../../core/usage.ts';
 import { agyDefaults, createAgySource } from './index.ts';
 import { decodeAgyUsage } from './protobuf.ts';
 
@@ -23,12 +26,29 @@ async function setup(): Promise<string> {
   return root;
 }
 
-function database(path: string): void {
+function insertStep(db: DatabaseSync, idx: number, at: Date): void {
+  const seconds = [];
+  let value = BigInt(at.getTime() / 1000);
+  while (value >= 128n) {
+    seconds.push(Number(value & 127n) | 128);
+    value >>= 7n;
+  }
+  seconds.push(Number(value));
+  const metadata = new Uint8Array([10, seconds.length + 1, 8, ...seconds]);
+  db.prepare('INSERT INTO steps VALUES (?, ?)').run(idx, metadata);
+  db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(idx, usage);
+}
+
+function database(path: string, at: Date | null = ctx.now): void {
   const db = new DatabaseSync(path);
   try {
-    db.exec('CREATE TABLE gen_metadata(idx INTEGER, data BLOB)');
+    db.exec('CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY, data BLOB)');
     const insert = db.prepare('INSERT INTO gen_metadata VALUES (?, ?)');
-    insert.run(1, usage);
+    if (at === null) insert.run(1, usage);
+    else {
+      db.exec('CREATE TABLE steps(idx INTEGER PRIMARY KEY, metadata BLOB)');
+      insertStep(db, 1, at);
+    }
     insert.run(2, new Uint8Array([255]));
     insert.run(3, null);
   } finally {
@@ -36,10 +56,10 @@ function database(path: string): void {
   }
 }
 
-it('reads synthetic SQLite protobuf usage using the earliest history timestamp', async () => {
+it('uses the matching SQLite step timestamp instead of conversation history', async () => {
   const root = await setup();
-  database(join(root, 'conversations/recent.db'));
-  database(join(root, 'conversations/old.db'));
+  database(join(root, 'conversations/recent.db'), since);
+  database(join(root, 'conversations/old.db'), new Date(since.getTime() - 1000));
   await writeFile(join(root, 'conversations/broken.db'), 'invalid database');
   const history = (conversationId: string, timestamp: number) => JSON.stringify({ conversationId, timestamp });
   await writeFile(
@@ -47,8 +67,8 @@ it('reads synthetic SQLite protobuf usage using the earliest history timestamp',
     [
       history('recent', ctx.now.getTime()),
       '{broken',
-      history('recent', since.getTime()),
-      history('old', since.getTime() - 1),
+      history('recent', since.getTime() - 1000),
+      history('old', ctx.now.getTime()),
       '{"conversationId":4,"timestamp":0}',
     ].join('\n'),
   );
@@ -61,14 +81,68 @@ it('reads synthetic SQLite protobuf usage using the earliest history timestamp',
   expect(result.limits?.notes).toContain('Token counts are estimates read from the record structure');
 });
 
-it('falls back to database mtime when history is missing', async () => {
+it('skips usage without a step timestamp rather than moving it with the database mtime', async () => {
   const root = await setup();
   const path = join(root, 'conversations/fallback.db');
-  database(path);
+  database(path, null);
   await utimes(path, ctx.now, ctx.now);
   const result = await createAgySource({ baseDir: root }).read(ctx);
-  expect(result.events).toHaveLength(1);
-  expect(result.events[0]?.at.getTime()).toBeGreaterThanOrEqual(since.getTime());
+  expect(result.events).toEqual([]);
+  expect(result.droppedEvents).toBe(1);
+});
+
+it('recounts a conversation across midnight without counting its earlier steps again', async () => {
+  const root = await setup();
+  const path = join(root, 'conversations/crossing.db');
+  database(path, since);
+  const source = createAgySource({ baseDir: root });
+  const collect = async (run: typeof ctx, existing: Parameters<typeof mergeLedger>[0]['existing']) =>
+    mergeLedger({
+      existing,
+      env: 'lab',
+      counted: aggregateDays(new Map([['agy', (await source.read(run)).events]]), 'UTC'),
+      limits: new Map(),
+      now: run.now,
+      timeZone: 'UTC',
+    }).months;
+  await utimes(path, since, since);
+  const first = await collect({ ...ctx, now: since }, {});
+  const db = new DatabaseSync(path);
+  try {
+    insertStep(db, 4, ctx.now);
+  } finally {
+    db.close();
+  }
+  await utimes(path, ctx.now, ctx.now);
+  const second = await collect(ctx, first);
+  expect(
+    Object.fromEntries(
+      Object.entries(second['2026-01']?.days ?? {}).map(([day, sources]) => [
+        day,
+        sources.agy?.agy === undefined ? undefined : totalTokens(sources.agy.agy),
+      ]),
+    ),
+  ).toEqual({ '2026-01-02': 26, '2026-01-03': 26 });
+  expect(await collect({ ...ctx, since: ctx.now }, second)).toEqual(second);
+});
+
+it('reads new steps from the WAL of a conversation older than the recount window', async () => {
+  const root = await setup();
+  const path = join(root, 'conversations/old.db');
+  const old = new Date('2025-12-01T00:00:00Z');
+  database(path, old);
+  await writeFile(join(root, 'history.jsonl'), JSON.stringify({ conversationId: 'old', timestamp: old.getTime() }));
+  const db = new DatabaseSync(path);
+  try {
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0');
+    insertStep(db, 4, ctx.now);
+    await utimes(path, old, old);
+    await utimes(path + '-wal', ctx.now, ctx.now);
+    const result = await createAgySource({ baseDir: root }).read(ctx);
+    expect(result.events.map((event) => event.at)).toEqual([ctx.now]);
+  } finally {
+    db.close();
+  }
 });
 
 it('interprets quota timestamps in local time and distinguishes active and reset hits', async () => {

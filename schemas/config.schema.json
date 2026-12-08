@@ -49,6 +49,7 @@
       "type": "object",
       "properties": {
         "enabled": { "default": true, "type": "boolean" },
+        "allowPlaintextMigration": { "default": false, "type": "boolean" },
         "recipients": {
           "minItems": 1,
           "maxItems": 20,

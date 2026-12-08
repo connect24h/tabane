@@ -35,8 +35,9 @@ interface NotificationChannel {
 }
 
 const MAX_STATE_BYTES = 1024 * 1024;
-const MAX_NOTIFICATIONS = 1000;
-const STATE_HORIZON_MS = 90 * 24 * 60 * 60 * 1000;
+const MAX_NOTIFICATIONS = 5000;
+const STATE_HORIZON_MS = 45 * 24 * 60 * 60 * 1000;
+const MAX_DELIVERIES_PER_CHECK = 20;
 const MAX_WINDOW_PREFIX_LENGTH = 32 + 1 + 50 + 1 + 32; // Source id, ledger window name and optional account label.
 const notificationKey = /^(desktop|webhook|slack|agmsg|herdr)\|(caution|critical|stopped)\|([\s\S]+)$/;
 const legacyKey = /^(desktop|webhook|slack)\|([\s\S]+)$/;
@@ -107,31 +108,45 @@ function restoreState(saved: z.output<typeof stateSchema>): WatchState {
   return { notified, resetTimes };
 }
 
-function compactState(state: WatchState, { now, config }: AlertSettings): WatchState {
+function compactState(
+  state: WatchState,
+  { now, config }: AlertSettings,
+  retention?: { readonly present?: ReadonlySet<string> },
+): WatchState {
   const time = now.getTime();
   const oldestDay = dayIn(new Date(time - ACCOUNT_STALE_MS), config.timeZone);
   const today = dayIn(now, config.timeZone);
-  const retained = [...state.notified]
-    .filter((key) => {
-      const [, , level, target] = notificationKey.exec(key) ?? [];
-      if (target === undefined) return false;
-      // An ongoing stopped-machine episode can outlast the usage cycle retention period.
-      if (level === 'stopped') return true;
-      const reset = state.resetTimes.get(target);
-      // A correction may arrive after the previously reported reset has passed.
-      if (reset !== undefined) return reset >= time - RESET_TOLERANCE_MS && reset <= time + STATE_HORIZON_MS;
-      const cycle = target.slice(target.lastIndexOf('|') + 1);
-      const day = cycle.slice(0, 10);
-      return day >= oldestDay && day <= today;
-    })
-    .slice(-MAX_NOTIFICATIONS);
-  const resetTimes = new Map<string, number>();
-  for (const key of retained) {
-    const target = key.slice(key.indexOf('|', key.indexOf('|') + 1) + 1);
+  const retained = [...state.notified].flatMap((key) => {
+    const [, , level, target] = notificationKey.exec(key) ?? [];
+    if (target === undefined || retention?.present?.has(target) === false) return [];
     const reset = state.resetTimes.get(target);
-    if (reset !== undefined) resetTimes.set(target, reset);
+    const entry = { key, target, reset };
+    if (level === 'stopped') return [entry];
+    // Allow a late reset correction to match before expiring the old cycle on disk.
+    if (reset !== undefined) {
+      const unexpired = reset > time || (retention === undefined && reset >= time - RESET_TOLERANCE_MS);
+      return unexpired && reset <= time + STATE_HORIZON_MS ? [entry] : [];
+    }
+    const cycle = target.slice(target.lastIndexOf('|') + 1);
+    const day = cycle.slice(0, 10);
+    return day >= oldestDay && day <= today ? [entry] : [];
+  });
+  const notified = new Set<string>();
+  const resetTimes = new Map<string, number>();
+  // Keep the saved JSON within the same byte budget used when reading it back.
+  let bytes = Buffer.byteLength('{"notified":[],"resetTimes":{}}\n');
+  for (const { key, target, reset } of retained.sort((a, b) => (a.reset ?? time) - (b.reset ?? time))) {
+    if (notified.size >= MAX_NOTIFICATIONS) break;
+    const newReset = reset !== undefined && !resetTimes.has(target) ? reset : undefined;
+    bytes += Buffer.byteLength(JSON.stringify(key)) + Number(notified.size > 0);
+    if (newReset !== undefined) {
+      bytes += Buffer.byteLength(`${JSON.stringify(target)}:${newReset}`) + Number(resetTimes.size > 0);
+    }
+    if (bytes > MAX_STATE_BYTES) break;
+    notified.add(key);
+    if (newReset !== undefined) resetTimes.set(target, newReset);
   }
-  return { notified: new Set(retained), resetTimes };
+  return { notified, resetTimes };
 }
 
 function remainingTime(ms: number, ja: boolean): string {
@@ -351,27 +366,63 @@ function notificationChannels(config: Config, ctx: AppContext): readonly Notific
   return channels;
 }
 
-async function deliverAlert(
-  alert: Alert,
+interface PendingNotification {
+  readonly alert: Alert;
+  readonly channel: NotificationChannel;
+  readonly key: string;
+}
+
+function pendingNotifications(
+  alerts: readonly Alert[],
   channels: readonly NotificationChannel[],
+  notified: ReadonlySet<string>,
+): readonly PendingNotification[] {
+  return alerts.flatMap((alert) =>
+    channels.flatMap((channel) => {
+      if (alert.level === 'stopped' && channel.quotaOnly) return [];
+      const key = `${channel.name}|${alert.level}|${alert.target}`;
+      if (notified.has(key) || (alert.level === 'caution' && notified.has(`${channel.name}|critical|${alert.target}`)))
+        return [];
+      return [{ alert, channel, key }];
+    }),
+  );
+}
+
+function recordDelivery(notified: Set<string>, { alert, channel, key }: PendingNotification): void {
+  if (alert.level === 'critical') notified.add(`${channel.name}|caution|${alert.target}`);
+  notified.add(key);
+}
+
+async function deliverNotifications(
+  pending: readonly PendingNotification[],
   notified: Set<string>,
-): Promise<{ delivered: boolean; errors: readonly string[] }> {
-  const { target, level, message } = alert;
+  lang: Config['dashboard']['lang'],
+): Promise<{ sent: readonly string[]; errors: readonly string[] }> {
+  const detailed = new Set<Alert>();
+  const summaries = new Set<string>();
   const errors: string[] = [];
-  let delivered = false;
-  for (const channel of channels) {
-    if (level === 'stopped' && channel.quotaOnly) continue;
-    const key = `${channel.name}|${level}|${target}`;
-    if (notified.has(key) || (level === 'caution' && notified.has(`${channel.name}|critical|${target}`))) continue;
-    const failed = await channel.send(message);
+  const channels = new Set(pending.map((item) => item.channel));
+  const detailCount =
+    pending.length <= MAX_DELIVERIES_PER_CHECK ? pending.length : MAX_DELIVERIES_PER_CHECK - channels.size;
+  for (const item of pending.slice(0, detailCount)) {
+    const failed = await item.channel.send(item.alert.message);
     errors.push(...failed);
     if (failed.length > 0) continue;
-
-    if (level === 'critical') notified.add(`${channel.name}|caution|${target}`);
-    notified.add(key);
-    delivered = true;
+    detailed.add(item.alert);
+    recordDelivery(notified, item);
   }
-  return { delivered, errors };
+  const overflow = pending.slice(detailCount);
+  for (const channel of channels) {
+    const remaining = overflow.filter((item) => item.channel === channel);
+    if (remaining.length === 0) continue;
+    const summary = lang === 'ja' ? `tabane: ほか ${remaining.length} 件` : `tabane: ${remaining.length} more alerts`;
+    const failed = await channel.send(summary);
+    errors.push(...failed);
+    if (failed.length > 0) continue;
+    summaries.add(summary);
+    for (const item of remaining) recordDelivery(notified, item);
+  }
+  return { sent: [...[...detailed].map((alert) => alert.message), ...summaries], errors };
 }
 
 function matchResetCycles(
@@ -493,25 +544,25 @@ export async function watchOnce(
   const { state, original } = await readState(statePath, ctx.environment.platform, settings);
   const { targets, notified, resetTimes } = windowTargets(status.windows, config, state);
   const channels = notificationChannels(config, ctx);
-  const alerts = [
-    ...windowAlerts(warnings, targets, settings),
-    ...(ledger?.collection.filter((health) => health.stale).map((health) => stoppedAlert(health, settings)) ?? []),
-  ];
-
-  const sent: string[] = [];
-  const errors: string[] = [...status.failures];
-  for (const alert of alerts) {
-    const result = await deliverAlert(alert, channels, notified);
-    errors.push(...result.errors);
-    if (result.delivered) sent.push(alert.message);
-  }
+  const stopped =
+    ledger?.collection.filter((health) => health.stale).map((health) => stoppedAlert(health, settings)) ?? [];
+  const alerts = [...windowAlerts(warnings, targets, settings), ...stopped];
+  const { sent, errors } = await deliverNotifications(
+    pendingNotifications(alerts, channels, notified),
+    notified,
+    config.dashboard.lang,
+  );
   if (original !== undefined || sent.length > 0) {
-    const compact = compactState({ notified, resetTimes }, settings);
+    const present =
+      ledger?.problems.length === 0
+        ? new Set([...targets.values(), ...stopped.map((alert) => alert.target)])
+        : undefined;
+    const compact = compactState({ notified, resetTimes }, settings, present === undefined ? {} : { present });
     const updated = `${JSON.stringify({
       notified: [...compact.notified],
       resetTimes: Object.fromEntries(compact.resetTimes),
     })}\n`;
     if (updated !== original) await writePrivateFile(statePath, updated);
   }
-  return { warnings, sent, errors };
+  return { warnings, sent, errors: [...status.failures, ...errors] };
 }

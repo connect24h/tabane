@@ -28,6 +28,8 @@ export type StorageConfig =
 /** Command execution is injected so backends never read the process environment. */
 export interface StoreDeps {
   readonly gitLock?: Partial<GitLockDeps>;
+  /** Excludes plaintext months from publication unless a format migration is requested. */
+  readonly encryptedOnly?: boolean;
   /** Both command backends receive this environment (empty when omitted); git removes identity overrides. */
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly run: (

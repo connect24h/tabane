@@ -61,6 +61,20 @@ it('replaces recounted workspace usage for one source and preserves older worksp
   });
 });
 
+it('keeps the entire workspace breakdown when a source recount is smaller', () => {
+  const day = '2026-12-03';
+  const initial = merge({ workspaces: { [day]: { First: { claude: 90 }, Second: { claude: 10, codex: 5 } } } });
+  const result = merge({
+    existing: initial.months,
+    workspaces: { [day]: { Renamed: { claude: 10, codex: 5 } } },
+  });
+  expect(result.months['2026-12']?.workspaces?.[day]).toEqual({
+    First: { claude: 90 },
+    Second: { claude: 10 },
+    Renamed: { codex: 5 },
+  });
+});
+
 describe('aggregateDays', () => {
   it('sums per day in the zone, source and model, counting events and known costs', () => {
     const days = aggregateDays(
@@ -172,10 +186,38 @@ describe('mergeLedger', () => {
   it('replaces recounted sources inside the window and keeps older days', () => {
     const { months } = merge({
       existing,
-      counted: { '2026-11-01': { claude: { opus: usage(1) } }, '2026-11-25': { claude: { opus: usage(2) } } },
+      counted: { '2026-11-01': { claude: { opus: usage(1) } }, '2026-11-25': { claude: { opus: usage(201) } } },
     });
     expect(months['2026-11']?.days['2026-11-01']).toEqual({ claude: { opus: usage(100) } });
-    expect(months['2026-11']?.days['2026-11-25']).toEqual({ claude: { opus: usage(2) }, codex: { gpt: usage(7) } });
+    expect(months['2026-11']?.days['2026-11-25']).toEqual({ claude: { opus: usage(201) }, codex: { gpt: usage(7) } });
+  });
+
+  it('keeps a smaller recount out and replaces all models on an equal-token recount', () => {
+    const day = '2026-12-03';
+    const initial = merge({ counted: { [day]: { claude: { opus: usage(30), sonnet: usage(3) } } } });
+    const smaller = merge({ existing: initial.months, counted: { [day]: { claude: { sonnet: usage(3) } } } });
+    expect(smaller.months['2026-12']?.days[day]).toEqual({ claude: { opus: usage(30), sonnet: usage(3) } });
+    expect(smaller.changed).toEqual([]);
+    const equal = merge({
+      existing: initial.months,
+      counted: { [day]: { claude: { renamed: { ...usage(0), cacheWrite: 99 } } } },
+    });
+    expect(equal.months['2026-12']?.days[day]).toEqual({ claude: { renamed: { ...usage(0), cacheWrite: 99 } } });
+  });
+
+  it('distinguishes totals one token apart even above the safe integer range', () => {
+    const day = '2026-12-03';
+    const max = Number.MAX_SAFE_INTEGER;
+    const counted = { [day]: { claude: { opus: { ...usage(0), cachedInput: max, output: 2 } } } };
+    const workspaces = { [day]: { Large: { claude: max }, Small: { claude: 2 } } };
+    const initial = merge({ counted, workspaces });
+    const result = merge({
+      existing: initial.months,
+      counted: { [day]: { claude: { opus: { ...usage(0), cachedInput: max, output: 1 } } } },
+      workspaces: { [day]: { Large: { claude: max }, Small: { claude: 1 } } },
+    });
+    expect(result.changed).toEqual([]);
+    expect(result.months).toEqual(initial.months);
   });
 
   it('adds sources that had no value, even outside the window', () => {

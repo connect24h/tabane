@@ -6,9 +6,10 @@ import { startServer } from '../dashboard/server.ts';
 import type { AppContext } from './context.ts';
 import { loadDashboardInput } from './dashboard-data.ts';
 
-/** Renders the dashboard to a self-contained HTML document (no external requests). */
-export async function buildReport(config: Config, ctx: AppContext): Promise<string> {
-  return renderDashboard(await loadDashboardInput(config, ctx, { sync: true }));
+/** Renders self-contained dashboard HTML and returns the ledger's diagnostics. */
+export async function buildReport(config: Config, ctx: AppContext) {
+  const input = await loadDashboardInput(config, ctx, { sync: true, warnPlaintextMigration: true });
+  return { html: renderDashboard(input), problems: input.problems };
 }
 
 /** A loopback dashboard URL and its asynchronous shutdown operation. */

@@ -11,7 +11,7 @@ import type { DashboardInput } from '../dashboard/input.ts';
 import { listEnvs, listMonthFiles, readMonthFile } from '../storage/month-files.ts';
 import type { AppContext } from './context.ts';
 import { readIdentities } from './keys.ts';
-import { openConfiguredStore } from './store.ts';
+import { openConfiguredStore, PLAINTEXT_MIGRATION_WARNING } from './store.ts';
 
 /** Bounds on what one dashboard render decrypts, so a flooded storage folder cannot stall it. */
 const MAX_ENVS = 100;
@@ -21,6 +21,8 @@ const MAX_MONTHS_PER_ENV = 240;
 export interface DashboardOptions {
   /** Pull the storage first (git pull). Off for repeated renders within one `serve` session. */
   readonly sync?: boolean;
+  /** Include the reminder to disable plaintext migration in a built report. */
+  readonly warnPlaintextMigration?: boolean;
 }
 
 async function dashboardIdentities(config: Config, ctx: AppContext): Promise<readonly string[]> {
@@ -47,12 +49,17 @@ export async function loadDashboardInput(
   const identities = await dashboardIdentities(config, ctx);
   const months: LedgerMonth[] = [];
   const problems: string[] = [];
+  let readPlaintext = false;
+  const encryptedOnly = config.encryption.enabled && !config.encryption.allowPlaintextMigration;
+  const warnIgnoredPlaintext = encryptedOnly ? (problem: string) => problems.push(problem) : undefined;
   const envs = await listEnvs(config.storage.path);
   if (envs.length > MAX_ENVS)
     problems.push(`${envs.length - MAX_ENVS} machine folders over the limit of ${MAX_ENVS} were skipped`);
   for (const env of envs.slice(0, MAX_ENVS)) {
     // Newest months first, so the limit drops the oldest history rather than the current month.
-    const files = [...(await listMonthFiles(config.storage.path, env))].sort((a, b) => b.month.localeCompare(a.month));
+    const files = [...(await listMonthFiles(config.storage.path, env, warnIgnoredPlaintext))].sort((a, b) =>
+      b.month.localeCompare(a.month),
+    );
     if (files.length > MAX_MONTHS_PER_ENV) {
       problems.push(
         `${env}: ${files.length - MAX_MONTHS_PER_ENV} months over the limit of ${MAX_MONTHS_PER_ENV} were skipped`,
@@ -64,12 +71,21 @@ export async function loadDashboardInput(
       }
       try {
         months.push(await readMonthFile(file, identities, { decrypt }));
+        if (!file.encrypted) readPlaintext = true;
       } catch (error) {
         problems.push(errorMessage(error));
       }
     }
   }
 
+  if (
+    options.warnPlaintextMigration === true &&
+    config.encryption.enabled &&
+    config.encryption.allowPlaintextMigration &&
+    readPlaintext
+  ) {
+    problems.push(PLAINTEXT_MIGRATION_WARNING);
+  }
   const { cautionPercent, warnPercent, monthlyBudgetUsd } = config.goals;
   const spend = monthlySpend(months, monthOf(dayIn(now, config.timeZone)));
   const namedMonths = months.map((month) => labelLedgerMonth(month, config.accountAliases[month.env]));

@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../config/load.ts';
 import { ledgerMonthSchema, type LedgerMonth } from '../core/ledger/schema.ts';
@@ -242,6 +243,46 @@ it.each(['EIO', 'ENOENT'])('preserves Claude usage and recounts Codex when a Cla
   expect(after.days[day]?.claude).toEqual(before.days[day]?.claude);
   expect(after.days[day]?.codex?.codex?.input).toBe(8);
   expect(result.failures).toEqual(code === 'EIO' ? [{ id: 'claude', error: injectedError.message }] : []);
+});
+
+it('counts agy steps after the last recorded agy day even when Claude updated the month later', async () => {
+  const oldDay = '2026-12-01';
+  const legacy = { agy: { agy: { input: 24, output: 18, cachedInput: 10, cacheWrite: 0, events: 2, costUsd: null } } };
+  const claude = {
+    claude: { 'synthetic-model': { input: 1, output: 0, cachedInput: 0, cacheWrite: 0, events: 1, costUsd: null } },
+  };
+  await storeMonth({ ...existing, days: { [oldDay]: legacy, '2026-12-02': claude } });
+  const directory = join(root, '.gemini', 'antigravity-cli', 'conversations');
+  await mkdir(directory, { recursive: true });
+  const db = new DatabaseSync(join(directory, 'synthetic.db'));
+  try {
+    db.exec('CREATE TABLE gen_metadata(idx INTEGER, data BLOB); CREATE TABLE steps(idx INTEGER, metadata BLOB)');
+    // UTC step timestamps for Dec 1 23:00, Dec 2 08:00 and Dec 3 08:00, respectively.
+    for (const [idx, seconds] of [
+      [240, 162, 189],
+      [128, 160, 191],
+      [128, 195, 196],
+    ].entries()) {
+      db.prepare('INSERT INTO steps VALUES (?, ?)').run(idx, new Uint8Array([10, 6, 8, ...seconds, 216, 6]));
+      db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(
+        idx,
+        new Uint8Array([10, 8, 34, 6, 16, 12, 24, 9, 40, 5]),
+      );
+    }
+  } finally {
+    db.close();
+  }
+  const first = await runCollect();
+  const step = { agy: { agy: { input: 12, output: 9, cachedInput: 5, cacheWrite: 0, events: 1, costUsd: null } } };
+  expect(first.months['2026-12']?.days).toEqual({
+    [oldDay]: legacy,
+    '2026-12-02': { ...claude, ...step },
+    '2026-12-03': step,
+  });
+  expect(first.months['2026-12']?.agyStepDaysFrom).toBe('2026-12-02');
+  const second = await runCollect();
+  expect(second.months['2026-12']?.days).toEqual(first.months['2026-12']?.days);
+  expect(second.changed).toEqual([]);
 });
 
 it('writes configured account aliases for unlabelled quotas while preserving reported names', async () => {

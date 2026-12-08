@@ -37,7 +37,12 @@ export type WriteMonthsOptions = {
   readonly months: Readonly<Record<string, LedgerMonth>>;
   readonly changed: readonly string[];
 } & (
-  { readonly recipients: readonly string[]; readonly encrypt: MonthCrypto['encrypt'] } | { readonly recipients: null }
+  | {
+      readonly recipients: readonly string[];
+      readonly encrypt: MonthCrypto['encrypt'];
+      readonly preservePlaintext?: boolean;
+    }
+  | { readonly recipients: null }
 );
 
 function hasCode(error: unknown, code: string): boolean {
@@ -79,8 +84,12 @@ export function envDir(root: string, env: string): string {
   return join(root, 'data', env);
 }
 
-/** Lists one regular file per month, preferring encrypted files and exposing ignored duplicates. */
-export async function listMonthFiles(root: string, env: string): Promise<readonly MonthFile[]> {
+/** Lists one regular file per month. Passing a warning callback excludes all plaintext files. */
+export async function listMonthFiles(
+  root: string,
+  env: string,
+  warnIgnoredPlaintext?: (problem: string, plaintextOnlyMonth?: string) => void,
+): Promise<readonly MonthFile[]> {
   const dir = envDir(root, env);
   try {
     await checkEnvDirectory(dir);
@@ -104,7 +113,17 @@ export async function listMonthFiles(root: string, env: string): Promise<readonl
         byMonth.set(file.month, { ...preferred, duplicates: [duplicate.path] });
       }
     }
-    return [...byMonth.values()];
+    const preferred = [...byMonth.values()];
+    if (warnIgnoredPlaintext === undefined) return preferred;
+    return preferred.filter((file) => {
+      if (!file.encrypted || file.duplicates !== undefined) {
+        warnIgnoredPlaintext(
+          `Ignored plaintext month file ${env}/${file.month}.json while encryption is enabled`,
+          file.encrypted ? undefined : file.month,
+        );
+      }
+      return file.encrypted;
+    });
   } catch (error) {
     if (hasCode(error, 'ENOENT')) return [];
     throw new TabaneError('LEDGER_UNREADABLE', 'Cannot list month files');
@@ -181,7 +200,7 @@ export async function readMonthFile(
   }
 }
 
-/** Writes canonical months atomically and removes the opposite encryption format. */
+/** Writes canonical months atomically and cleans up files superseded by a format change. */
 export async function writeMonths(root: string, env: string, options: WriteMonthsOptions): Promise<readonly string[]> {
   try {
     const dir = envDir(root, env);
@@ -204,7 +223,9 @@ export async function writeMonths(root: string, env: string, options: WriteMonth
       await prepareEnvDirectory(root, env);
       const path = join(dir, `${key}.json${encrypted ? '.age' : ''}`);
       await writePrivateFile(path, bytes);
-      await rm(join(dir, `${key}.json${encrypted ? '' : '.age'}`), { force: true });
+      if (options.recipients === null || options.preservePlaintext !== true) {
+        await rm(join(dir, `${key}.json${encrypted ? '' : '.age'}`), { force: true });
+      }
       written.push(path);
     }
     return written;

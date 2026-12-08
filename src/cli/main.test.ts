@@ -200,6 +200,140 @@ describe('CLI', () => {
     expect(result.stderr).toContain('claude: quota account label is missing');
   });
 
+  it('keeps recorded day and month boundaries when the collection time zone changes', async () => {
+    expect((await init()).code).toBe(0);
+    const path = join(home, '.claude', 'projects', 'synthetic');
+    await mkdir(path, { recursive: true });
+    const entries = [
+      ['2026-11-30T16:00:00Z', 1000],
+      ['2026-12-01T16:00:00Z', 100],
+      ['2026-12-03T10:00:00Z', 25],
+    ];
+    const log = (count: number) =>
+      writeFile(
+        join(path, 'session.jsonl'),
+        entries
+          .slice(0, count)
+          .map(([timestamp, input_tokens], i) =>
+            JSON.stringify({
+              type: 'assistant',
+              timestamp,
+              message: { id: `m${i}`, role: 'assistant', model: 'synthetic', usage: { input_tokens } },
+            }),
+          )
+          .join('\n'),
+      );
+    await log(2);
+    expect((await invoke(['collect', '--no-publish'])).code).toBe(0);
+    const configPath = appConfigPath(ctx);
+    await writeFile(
+      configPath,
+      (await readFile(configPath, 'utf8')).replace('"timeZone": "UTC"', '"timeZone": "Asia/Tokyo"'),
+    );
+
+    const human = await invoke(['collect', '--no-publish', '--backfill']);
+    expect(human.code).toBe(0);
+    const input = await loadDashboardInput(await loadAppConfig(ctx), ctx);
+    const totals = (months: typeof input.months) =>
+      Object.fromEntries(
+        months.flatMap((month) =>
+          Object.entries(month.days).map(([day, sources]) => [day, sources.claude?.synthetic?.input]),
+        ),
+      );
+    expect(totals(input.months)).toEqual({ '2026-11-30': 1000, '2026-12-01': 100 });
+    expect(human.stderr.trim().split('\n')).toEqual([expect.stringMatching(/^Warning: .*timeZone.*UTC.*Asia\/Tokyo/)]);
+
+    await log(3);
+    const json = await invoke(['collect', '--no-publish', '--json']);
+    expect(json).toMatchObject({ code: 0, stderr: '' });
+    expect(JSON.parse(json.stdout)).toMatchObject({ problems: [expect.stringMatching(/timeZone.*UTC.*Asia\/Tokyo/)] });
+    expect(totals((await loadDashboardInput(await loadAppConfig(ctx), ctx)).months)).toEqual({
+      '2026-11-30': 1000,
+      '2026-12-01': 100,
+      '2026-12-03': 25,
+    });
+  });
+
+  it.each(['human', 'JSON'])('warns in %s output only when opted-in plaintext months are read', async (format) => {
+    expect((await init()).code).toBe(0);
+    const dir = join(home, 'ledger', 'data', 'laptop');
+    await mkdir(dir, { recursive: true });
+    const days = {
+      '2026-12-01': {
+        claude: { synthetic: { input: 9876, cachedInput: 0, cacheWrite: 0, output: 0, events: 1, costUsd: null } },
+      },
+    };
+    await writeFile(
+      join(dir, '2026-12.json'),
+      JSON.stringify({
+        version: 1,
+        env: 'laptop',
+        month: '2026-12',
+        updatedAt: '2026-12-01T10:00:00Z',
+        days,
+        limits: {},
+      }),
+    );
+    const dashboard = async () => loadDashboardInput(await loadAppConfig(ctx), ctx);
+    expect(await dashboard()).toMatchObject({
+      months: [],
+      problems: [expect.stringContaining('laptop/2026-12.json')],
+    });
+    const skipped = await invoke(['collect', '--no-publish', '--json']);
+    expect(skipped.code).toBe(0);
+    expect(JSON.parse(skipped.stdout)).toMatchObject({
+      changed: [],
+      problems: [expect.stringContaining('laptop/2026-12.json')],
+    });
+    await writeFile(
+      join(dir, '2026-11.json'),
+      JSON.stringify({
+        version: 1,
+        env: 'laptop',
+        month: '2026-11',
+        updatedAt: '2026-11-29T10:00:00Z',
+        days: {},
+        limits: {},
+      }),
+    );
+    const configPath = appConfigPath(ctx);
+    await writeFile(
+      configPath,
+      (await readFile(configPath, 'utf8')).replace(
+        '"encryption": {',
+        '"encryption": { "allowPlaintextMigration": true,',
+      ),
+    );
+    expect((await dashboard()).months).toContainEqual(expect.objectContaining({ month: '2026-12', days }));
+    const warning = /Read plaintext month files.*Set encryption\.allowPlaintextMigration to false/;
+    const report = join(home, 'report.html');
+    const flags = format === 'JSON' ? ['--json'] : [];
+    const buildReport = () => invoke(['build', '-o', report, ...flags]);
+    const collectMonths = () => invoke(['collect', '--no-publish', ...flags]);
+    const built = await buildReport();
+    const collected = await collectMonths();
+    for (const result of [built, collected]) {
+      expect(result.code).toBe(0);
+      if (format === 'human') {
+        expect(result.stderr.trim().split('\n')).toEqual([expect.stringMatching(/^Warning: /)]);
+        expect(result.stderr).toMatch(warning);
+      } else {
+        expect(result.stderr).toBe('');
+        expect(JSON.parse(result.stdout)).toMatchObject({ problems: [expect.stringMatching(warning)] });
+      }
+    }
+    if (format === 'JSON') expect(JSON.parse(built.stdout)).toMatchObject({ output: report });
+    expect((await readFile(report, 'utf8')).match(/<li>Read plaintext month files/g)).toHaveLength(1);
+    await expect(stat(join(dir, '2026-12.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    const encrypted = await dashboard();
+    expect(encrypted.months).toContainEqual(expect.objectContaining({ month: '2026-12', days }));
+    expect(encrypted.problems).toEqual([]);
+    for (const result of [await buildReport(), await collectMonths()]) {
+      expect(result).toMatchObject({ code: 0, stderr: '' });
+      if (format === 'JSON') expect(JSON.parse(result.stdout)).toMatchObject({ problems: [] });
+    }
+  });
+
   it('asks for account names when setting up in a terminal and keeps the selected labels', async () => {
     const prompt = vi.fn((question: string) => Promise.resolve(question.includes('Claude') ? 'team' : ''));
     const result = await invoke(
