@@ -241,6 +241,31 @@ describe('CLI', () => {
     ).toEqual(['gemini-personal', 'gemini-team']);
   });
 
+  it.each([
+    ['unknown key', 'synthetic-value'],
+    ['secret format value', ['sk', 'b'.repeat(16)].join('-')],
+  ])('redacts keys and values in --source-config errors for %s', async (_case, value) => {
+    const key = ['sk', 'a'.repeat(16)].join('-');
+    const manifest = join(home, 'sources.json');
+    await writeFile(manifest, JSON.stringify({ agy: { [key]: value } }));
+    const result = await invoke([
+      'init',
+      '--env',
+      'laptop',
+      '--storage',
+      'folder',
+      '--path',
+      join(home, 'ledger'),
+      '--source-config',
+      manifest,
+    ]);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('--source-config');
+    expect(result.stderr).not.toContain(key);
+    expect(result.stderr).not.toContain(value);
+    await expect(stat(join(home, '.config', 'tabane', 'machine.key'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it.each(
     [
       ['--time-zone', 'invalid-zone'],

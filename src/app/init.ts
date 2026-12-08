@@ -102,10 +102,18 @@ export async function initMachine(options: InitOptions, ctx: AppContext): Promis
       : {}),
     ...(options.sourceConfig === undefined ? {} : { sources: await readSourceConfig(options.sourceConfig, ctx) }),
   };
-  parseConfig(
-    { ...baseConfig, encryption: { enabled: false } },
-    { ...ctx.environment, localTimeZone: ctx.localTimeZone },
-  );
+  try {
+    parseConfig(
+      { ...baseConfig, encryption: { enabled: false } },
+      { ...ctx.environment, localTimeZone: ctx.localTimeZone },
+    );
+  } catch (error) {
+    if (options.sourceConfig === undefined || !(error instanceof TabaneError) || error.code !== 'CONFIG_INVALID') {
+      throw error;
+    }
+    // Issue messages and paths can contain arbitrary strings from the imported document.
+    throw new TabaneError('CONFIG_INVALID', 'Invalid --source-config; expected a supported sources configuration');
+  }
 
   const machineKeyFile = join(dir, 'machine.key');
   const machineRecipient = await createKey(machineKeyFile, `tabane machine key (${options.env})`);
