@@ -257,6 +257,12 @@ OpenRouter is opt-in. This configuration enables it in `credits` mode.
 - The dashboard loads nothing external and escapes every value from storage. The local server only
   answers 127.0.0.1 / localhost requests that carry the random token it printed at start.
 
+What tabane does **not** protect against:
+
+- Anyone who can write to the shared storage is trusted. They can add or replace ledger files under
+  any machine name, or make a dashboard build run out of memory (they cannot make tabane run code).
+- The HTML that `tabane build` writes is decrypted plaintext. Keep it private.
+
 See [SECURITY.md](SECURITY.md) to report a vulnerability, and [docs/threat-model.md](docs/threat-model.md).
 
 ## Documentation

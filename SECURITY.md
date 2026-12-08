@@ -19,11 +19,18 @@ Only the latest released version receives security fixes.
 
 The threat model is in [docs/threat-model.md](docs/threat-model.md). In short:
 
-- Ledger files are encrypted with age before they leave a machine. Storage providers see machine
-  names, months and file sizes only.
+- By default, ledger files are encrypted with age before they leave a machine, and storage providers
+  see machine names, months and file sizes only. Encryption can be turned off
+  (`encryption.enabled: false`); then the storage holds plaintext ledgers.
 - Each machine holds only its own key and the dashboard's public key.
-- tabane sends nothing to any server of its own. The only network traffic is to the storage you
-  configured (git, rclone) and to APIs you enabled (OpenRouter).
+- tabane sends nothing to any server of its own. Network traffic goes only to the storage you
+  configured (git, rclone), to APIs you enabled (OpenRouter) and to notification channels you enabled
+  (webhook, Slack). Notifications are off by default.
+- The dashboard HTML that `tabane build` writes is decrypted plaintext. Keep it private.
 - Stored account labels are user-configured pseudonyms. The ledger omits provider account identifiers, prompts, file paths, project names and host names.
-- A writer to the shared storage can replace ledger files. Control write access to the ledger and keep decrypted dashboards private.
+- tabane trusts anyone who can write to the shared storage: such a writer can add or replace ledger
+  files under any machine name, or make the dashboard run out of memory. It cannot make tabane run
+  code. Control who can write to the storage.
+- Executables you configure (the agmsg send script, the herdr binary) run with your rights. Keep them
+  where only you can write, never inside the shared storage folder.
 - Run `pnpm check` and `pnpm audit` against the lockfile before releasing a build.
