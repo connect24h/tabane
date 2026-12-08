@@ -12,6 +12,7 @@ import { csvRecords, parseCsv, pick, recordToEvent } from './records.ts';
 
 const SINCE = new Date('2026-12-01T00:00:00Z');
 const NOW = new Date('2026-12-03T12:00:00Z');
+const time = { since: SINCE, now: NOW };
 const signal = new AbortController().signal;
 
 function definition(patch: Record<string, unknown> = {}): DeclarativeSourceDefinition {
@@ -66,7 +67,7 @@ describe('records', () => {
     const event = recordToEvent(
       definition({ fields: { ...definition().fields, inputIncludesCached: true } }),
       { ts: '2026-12-02T10:00:00Z', model: 'tool-large', usage: { in: '120', cached: 20, out: 7.6, cost: 0.25 } },
-      SINCE,
+      time,
     );
     expect(event).toEqual({
       at: new Date('2026-12-02T10:00:00Z'),
@@ -78,9 +79,9 @@ describe('records', () => {
 
   it('reports why a record was skipped', () => {
     const def = definition();
-    expect(recordToEvent(def, { ts: 'not a time', usage: { in: 1 } }, SINCE)).toBe('no-time');
-    expect(recordToEvent(def, { ts: '2026-11-01T00:00:00Z', usage: { in: 1 } }, SINCE)).toBe('before-since');
-    expect(recordToEvent(def, { ts: '2026-12-02T00:00:00Z', usage: { in: -5 } }, SINCE)).toBe('no-usage');
+    expect(recordToEvent(def, { ts: 'not a time', usage: { in: 1 } }, time)).toBe('no-time');
+    expect(recordToEvent(def, { ts: '2026-11-01T00:00:00Z', usage: { in: 1 } }, time)).toBe('before-since');
+    expect(recordToEvent(def, { ts: '2026-12-02T00:00:00Z', usage: { in: -5 } }, time)).toBe('no-usage');
   });
 
   it('parses epoch times', () => {
@@ -88,8 +89,8 @@ describe('records', () => {
     const def = definition();
     const seconds = { ...def, fields: { ...def.fields, timeFormat: 'epoch-s' as const } };
     const millis = { ...def, fields: { ...def.fields, timeFormat: 'epoch-ms' as const } };
-    expect(recordToEvent(seconds, { ts: at.getTime() / 1000, usage: { out: 1 } }, SINCE)).toMatchObject({ at });
-    expect(recordToEvent(millis, { ts: String(at.getTime()), usage: { out: 1 } }, SINCE)).toMatchObject({ at });
+    expect(recordToEvent(seconds, { ts: at.getTime() / 1000, usage: { out: 1 } }, time)).toMatchObject({ at });
+    expect(recordToEvent(millis, { ts: String(at.getTime()), usage: { out: 1 } }, time)).toMatchObject({ at });
   });
 
   it('falls back to the source id for missing or unusual model names', () => {
@@ -97,10 +98,10 @@ describe('records', () => {
     const free = recordToEvent(
       def,
       { ts: '2026-12-02T00:00:00Z', model: 'a free text sentence', usage: { in: 1 } },
-      SINCE,
+      time,
     );
     expect(typeof free === 'object' && free.model).toBe('my-tool');
-    const proto = recordToEvent(def, { ts: '2026-12-02T00:00:00Z', model: '__proto__', usage: { in: 1 } }, SINCE);
+    const proto = recordToEvent(def, { ts: '2026-12-02T00:00:00Z', model: '__proto__', usage: { in: 1 } }, time);
     expect(typeof proto === 'object' && proto.model).toBe('my-tool');
   });
 
@@ -218,7 +219,7 @@ describe('reading files', () => {
     expect(source.id).toBe('my-tool');
     expect(reading.events.map((event) => event.tokens.input)).toEqual([10, 20]);
 
-    const result = await testDeclarativeSource(definition({ path: join(dir, '**', '*.jsonl') }), SINCE, {
+    const result = await testDeclarativeSource(definition({ path: join(dir, '**', '*.jsonl') }), time, {
       homeDir: dir,
       sampleSize: 1,
     });
@@ -238,9 +239,28 @@ describe('reading files', () => {
     const file = join(dir, 'old.jsonl');
     await writeFile(file, line('2026-12-02T01:00:00Z', 10));
     await utimes(file, new Date('2026-11-01T00:00:00Z'), new Date('2026-11-01T00:00:00Z'));
-    const result = await testDeclarativeSource(definition({ path: join(dir, '*.jsonl') }), SINCE, { homeDir: dir });
+    const result = await testDeclarativeSource(definition({ path: join(dir, '*.jsonl') }), time, { homeDir: dir });
     expect(result.stats.filesMatched).toBe(1);
     expect(result.stats.filesRead).toBe(0);
+  });
+
+  it('reports only usage rows with invalid timestamps as dropped', async () => {
+    const path = join(dir, 'usage.jsonl');
+    await writeFile(
+      path,
+      [
+        JSON.stringify({ type: 'session_start' }),
+        JSON.stringify({ ts: 'invalid', usage: { in: 0 } }),
+        JSON.stringify({ usage: { cost: 0.25 } }),
+        line('2026-12-06T00:00:00Z', 10),
+        line('2026-11-30T23:59:59Z', 10),
+        line('2026-12-02T01:00:00Z', 20),
+      ].join('\n'),
+    );
+    const source = createDeclarativeSource(definition({ path }), { homeDir: dir });
+    const reading = await source.read({ since: SINCE, now: NOW, signal });
+    expect(reading.events.map((event) => event.tokens.input)).toEqual([20]);
+    expect(reading.droppedEvents).toBe(2);
   });
 
   it('reads a JSON document with a records path', async () => {
@@ -249,15 +269,15 @@ describe('reading files', () => {
       JSON.stringify({ data: [{ ts: '2026-12-02T03:00:00Z', usage: { in: 3, out: 4 } }, { nothing: true }] }),
     );
     const def = definition({ path: join(dir, 'usage.json'), format: 'json', records: 'data' });
-    const { stats, sample } = await testDeclarativeSource(def, SINCE, { homeDir: dir });
+    const { stats, sample } = await testDeclarativeSource(def, time, { homeDir: dir });
     expect(sample.map((event) => event.model)).toEqual(['my-tool']);
-    expect(stats.skipped['no-time']).toBe(1);
+    expect(stats.skipped).toMatchObject({ 'no-time': 0, 'no-usage': 1 });
   });
 
   it('counts a JSON document without a record array as unparseable', async () => {
     await writeFile(join(dir, 'usage.json'), JSON.stringify({ data: 'nope' }));
     const def = definition({ path: join(dir, 'usage.json'), format: 'json', records: 'data' });
-    expect((await testDeclarativeSource(def, SINCE, { homeDir: dir })).stats.unparseable).toBe(1);
+    expect((await testDeclarativeSource(def, time, { homeDir: dir })).stats.unparseable).toBe(1);
   });
 
   it('reads CSV files by column name', async () => {

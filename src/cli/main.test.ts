@@ -610,7 +610,14 @@ describe('CLI', () => {
     const log = join(home, 'usage.jsonl');
     await writeFile(
       log,
-      '{"time":"2026-12-03T10:00:00Z","model":"synthetic-model","input":12,"output":7,"cost":0.25}\n',
+      [
+        { type: 'session_start' },
+        { time: '2026-12-03T10:00:00Z', model: 'synthetic-model', input: 12, output: 7, cost: 0.25 },
+        { time: '2026-12-05T12:00:00Z', model: 'within-time-tolerance', input: 2 },
+        { time: '2026-12-05T12:00:01Z', model: 'outside-time-tolerance', input: 1 },
+      ]
+        .map((record) => JSON.stringify(record))
+        .join('\n'),
     );
     await writeFile(
       definition,
@@ -628,6 +635,10 @@ describe('CLI', () => {
     expect(result.stdout).toContain('filesMatched');
     expect(result.stdout).toContain('synthetic-model');
     expect(result.stdout).toContain('0.25');
+    expect(result.stdout).toContain('within-time-tolerance');
+    expect(result.stdout).not.toContain('outside-time-tolerance');
+    expect(result.stdout).toMatch(/^skipped\.no-time\s+1$/m);
+    expect(result.stdout).toMatch(/^skipped\.no-usage\s+1$/m);
   });
 
   it.each(

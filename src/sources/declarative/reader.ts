@@ -39,12 +39,11 @@ export interface DeclarativeScanStats {
 
 async function scan(
   definition: DeclarativeSourceDefinition,
-  time: { readonly since: Date; readonly now?: Date },
+  time: Pick<SourceContext, 'since' | 'now'>,
   deps: DeclarativeReaderDeps,
   signal: AbortSignal,
   onEvent: (event: UsageEvent) => void,
 ): Promise<DeclarativeScanStats> {
-  const { since, now } = time;
   const pattern = compilePathPattern(definition.path, deps.homeDir);
   const files = await findMatchingFiles(pattern, signal, deps.limits ?? DEFAULT_FIND_LIMITS);
   const skipped: Record<RecordSkip, number> = { 'no-time': 0, 'before-since': 0, 'no-usage': 0 };
@@ -56,7 +55,7 @@ async function scan(
 
   const add = (record: SourceRecord): void => {
     records++;
-    const result = recordToEvent(definition, record, since, now);
+    const result = recordToEvent(definition, record, time);
     if (typeof result === 'string') skipped[result]++;
     else {
       events++;
@@ -75,7 +74,7 @@ async function scan(
   for (const file of files) {
     signal.throwIfAborted();
     // A file last written before `since` cannot hold newer records.
-    if (file.modifiedAt < since) continue;
+    if (file.modifiedAt < time.since) continue;
     const limit = definition.format === 'jsonl' ? MAX_STREAMED_BYTES : MAX_WHOLE_FILE_BYTES;
     if (file.size > limit) {
       filesTooLarge++;
@@ -139,12 +138,12 @@ export interface DeclarativeTestOptions extends DeclarativeReaderDeps {
 /** Reads a definition once and reports what it found for `tabane source test`. */
 export async function testDeclarativeSource(
   definition: DeclarativeSourceDefinition,
-  since: Date,
+  time: Pick<SourceContext, 'since' | 'now'>,
   options: DeclarativeTestOptions,
 ): Promise<DeclarativeTestResult> {
   const sampleSize = options.sampleSize ?? 5;
   const sample: UsageEvent[] = [];
-  const stats = await scan(definition, { since }, options, options.signal ?? new AbortController().signal, (event) => {
+  const stats = await scan(definition, time, options, options.signal ?? new AbortController().signal, (event) => {
     if (sample.length < sampleSize) sample.push(event);
   });
   return { stats, sample };
