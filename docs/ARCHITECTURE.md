@@ -22,9 +22,10 @@ machine C ─ tabane collect ─┘   (git · sync folder · rclone)   └─  d
    changing their arguments.
 4. **Explicit dependencies.** The clock, environment variables, file system roots and `fetch` are
    passed in. Nothing in `core` or `app` reads globals, so tests need no mocks of Node itself.
-5. **Privacy by construction.** The ledger type has only allow-listed fields: dates, source ids,
-   model names, token counts, costs and limit observations. Prompts, paths, project names, host
-   names and account ids have no field to go into. `tabane preview` shows planned month changes as plaintext without publishing to storage.
+5. **Privacy by construction.** The ledger type has allow-listed fields for dates, source ids,
+   model names, token counts, costs and limit observations. The opt-in herdr integration adds
+   workspace labels and token totals to encrypted months. Native session IDs stay in machine-local
+   state. `tabane preview` shows planned month changes as plaintext, omitting workspace totals.
 6. **One machine writes one folder.** Assign a distinct `env` to each machine so they write to
    separate folders under `data/`.
 7. **Least privilege for secrets.** age identities and webhook URLs come from private files.
@@ -100,7 +101,9 @@ sources, so one broken CLI never stops the daily run or erases its own history.
 2. When publication is enabled, call `store.sync(env)` to pull the git clone or copy this machine's folder with rclone. The folder backend relies on the external sync client.
 3. Read this machine's existing months and decrypt them with the machine's own key.
 4. Read all enabled sources since the start of the recount window (the last 14 days; on the first
-   run, everything the logs still hold).
+   run, everything the logs still hold). With `sources.herdr.enabled`, also refresh the local
+   session-to-workspace cache from the herdr 0.9 snapshot. The status-line hooks refresh the same
+   cache. An atomic file replace and a local snapshot lock protect concurrent updates.
 5. In `core`, aggregate events into days, merge them into existing months and add a collection timestamp to current-month writes. A writing run also plans an idle heartbeat if the current-month file is missing or its last collection is more than 12 hours old.
 6. Write the changed months atomically. With encryption enabled, encrypt to the configured recipients and the machine's own key.
 7. When publication is enabled, call `store.publish(env)` to commit and push with git or upload with rclone.
@@ -152,8 +155,12 @@ Each month file holds one JSON document. It is stored as `data/<env>/<YYYY-MM>.j
   replaced when the recount reports that day; a day it no longer reports keeps its recorded value,
   because CLIs delete logs (sometimes within two weeks). Older days keep their values and only gain
   sources that had none, so history survives after a CLI deletes its logs.
-- `timeZone` and `lastCollectedAt` are optional for compatibility with earlier collectors.
+- `timeZone`, `lastCollectedAt`, and `workspaces` are optional for compatibility with earlier collectors.
   `costUsd`, `usedPercent` and `resetsAt` can be `null` when unknown.
+- `workspaces` maps a day to workspace labels, then source IDs and total token counts. It is a
+  subset of `days`. A recount replaces a day/source's workspace breakdown when it reports mapped
+  usage. Older days only gain a breakdown for sources without one. Plaintext writes and preview
+  omit this field.
 - Keys are sorted on write, so identical content produces identical bytes.
 - Files read from storage are untrusted: size-limited, schema-parsed, and rejected when `env` or
   `month` does not match the path.

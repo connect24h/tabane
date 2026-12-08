@@ -249,6 +249,10 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
           agy: agySourceSchema,
           grok: builtinSourceSchema,
           openrouter: openRouterSchema,
+          herdr: z
+            .strictObject({ enabled: z.boolean().default(false), bin: herdrBin.optional() })
+            .prefault({})
+            .readonly(),
         })
         .prefault({})
         .readonly(),

@@ -4,7 +4,8 @@
 
 import { z } from 'zod';
 import { isValidTimeZone } from '../time.ts';
-import { idSchema, modelNameSchema, tokenCount, tokenCountsShape } from '../usage.ts';
+import { idSchema, modelNameSchema, SESSION_ID_PATTERN, tokenCount, tokenCountsShape } from '../usage.ts';
+import { RESERVED_OBJECT_KEYS } from '../rules.ts';
 
 export const LEDGER_VERSION = 1;
 
@@ -49,6 +50,20 @@ export type SourceDays = z.infer<typeof sourceDaysSchema>;
 export const ledgerDaysSchema = z.record(daySchema, sourceDaysSchema).readonly();
 export type LedgerDays = z.infer<typeof ledgerDaysSchema>;
 
+export const workspaceSourceSchema = z.enum(['claude', 'codex']);
+export type WorkspaceSource = z.infer<typeof workspaceSourceSchema>;
+const sessionIdInLabel = new RegExp(SESSION_ID_PATTERN, 'i');
+export const workspaceLabelSchema = z
+  .string()
+  .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{1,50}$/u)
+  .refine((label) => !RESERVED_OBJECT_KEYS.has(label) && !sessionIdInLabel.test(label));
+const workspaceDaySchema = z
+  .record(workspaceLabelSchema, z.partialRecord(workspaceSourceSchema, tokenCount).readonly())
+  .readonly();
+export type WorkspaceDay = z.infer<typeof workspaceDaySchema>;
+const workspaceDaysSchema = z.record(daySchema, workspaceDaySchema).readonly();
+export type WorkspaceDays = z.infer<typeof workspaceDaysSchema>;
+
 export const limitObservationSchema = z
   .object({
     name: z.string().min(1).max(50),
@@ -75,9 +90,14 @@ export const ledgerMonthSchema = z
     lastCollectedAt: isoTimestamp.optional(),
     days: ledgerDaysSchema,
     limits: z.record(daySchema, sourceLimitsSchema).readonly(),
+    workspaces: workspaceDaysSchema.optional(),
   })
   .superRefine((value, ctx) => {
-    for (const day of [...Object.keys(value.days), ...Object.keys(value.limits)]) {
+    for (const day of [
+      ...Object.keys(value.days),
+      ...Object.keys(value.limits),
+      ...Object.keys(value.workspaces ?? {}),
+    ]) {
       if (!day.startsWith(value.month))
         ctx.addIssue({ code: 'custom', message: `day ${day} is outside ${value.month}` });
     }

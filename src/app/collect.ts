@@ -7,12 +7,14 @@ import { labelLimitSnapshot } from '../core/ledger/account-aliases.ts';
 import { aggregateDays } from '../core/ledger/aggregate.ts';
 import { mergeLedger, recountStart, withCollectionHeartbeat } from '../core/ledger/merge.ts';
 import type { LedgerMonth } from '../core/ledger/schema.ts';
+import { aggregateWorkspaces } from '../core/ledger/workspaces.ts';
 import { dayIn, startOfDay } from '../core/time.ts';
 import type { Id, LimitSnapshot, UsageEvent } from '../core/usage.ts';
 import { decrypt, encrypt, recipientOf } from '../crypto/age.ts';
 import { listMonthFiles, readMonthFile, writeMonths } from '../storage/month-files.ts';
 import type { CollectionStore } from '../storage/store.ts';
 import type { AppContext } from './context.ts';
+import { captureHerdrWorkspaces } from './herdr-workspaces.ts';
 import { readIdentities } from './keys.ts';
 import { readSources } from './read-sources.ts';
 import { openConfiguredStore } from './store.ts';
@@ -90,7 +92,10 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const since =
     firstRun || run.backfill === true ? new Date(0) : startOfDay(recountStart(now, config.timeZone), config.timeZone);
 
-  const built = await buildSources(config, ctx);
+  const [built, workspaceLabels] = await Promise.all([
+    buildSources(config, ctx),
+    write ? captureHerdrWorkspaces(config.sources.herdr, ctx, now) : undefined,
+  ]);
   const outcomes = await readSources(built.sources, { since, now });
 
   const events = new Map<Id, readonly UsageEvent[]>();
@@ -116,6 +121,9 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
     existing,
     env: config.env,
     counted: aggregateDays(events, config.timeZone),
+    ...(recipients !== null && workspaceLabels !== undefined
+      ? { workspaces: aggregateWorkspaces(events, workspaceLabels, config.timeZone) }
+      : {}),
     limits,
     now,
     timeZone: config.timeZone,

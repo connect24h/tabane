@@ -187,6 +187,15 @@
               "additionalProperties": false
             }
           ]
+        },
+        "herdr": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "enabled": { "default": false, "type": "boolean" },
+            "bin": { "type": "string", "minLength": 1, "maxLength": 1024, "pattern": "^(?:/|\\\\|[A-Za-z]:[/\\\\])" }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

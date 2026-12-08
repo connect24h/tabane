@@ -195,8 +195,8 @@ export async function writeMonths(root: string, env: string, options: WriteMonth
     const written: string[] = [];
     for (const month of months) {
       const key = month.month;
-      const text = serializeMonth(month);
       const encrypted = options.recipients !== null;
+      const text = serializeMonth(month, { includeWorkspaces: encrypted });
       if (encrypted && options.recipients.length === 0) throw new Error('Missing recipients');
       const bytes = options.recipients === null ? text : await options.encrypt(text, options.recipients);
       if (Buffer.byteLength(text, 'utf8') > MAX_FILE_BYTES || Buffer.byteLength(bytes) > MAX_FILE_BYTES)

@@ -1,4 +1,5 @@
 import { agyStatusText, claudeStatusText, saveAgyStatus, saveClaudeStatus } from '../../app/hook.ts';
+import { captureHookWorkspaces } from '../../app/herdr-workspaces.ts';
 import { idSchema } from '../../core/usage.ts';
 import { TabaneError } from '../../core/errors.ts';
 import { parseOptions } from '../args.ts';
@@ -90,11 +91,13 @@ export async function hookCommand(args: readonly string[], io: CliIO): Promise<n
     const input = await readStdin(io);
     const provider = target === 'agy-statusline' ? 'agy' : 'claude';
     const account = idSchema.safeParse(values.account).data;
-    const saved = await (
-      provider === 'agy'
+    const [saved] = await Promise.all([
+      (provider === 'agy'
         ? saveAgyStatus(input, io.context, { account })
         : saveClaudeStatus(input, io.context, { account })
-    ).catch(() => false);
+      ).catch(() => false),
+      captureHookWorkspaces(io.context),
+    ]);
     if (values.rich) {
       const { richStatusline } = await import('../../app/statusline.ts');
       const text = await richStatusline(input, provider, io.context);

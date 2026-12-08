@@ -5,12 +5,12 @@ import { parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
 import { printCollectionWarnings } from './collect.ts';
 
-/** Prints the canonical plaintext of each changed month without writing or publishing. */
+/** Prints planned ledger changes without displaying private workspace labels. */
 export async function previewCommand(args: readonly string[], io: CliIO): Promise<number> {
   const { values } = parseOptions(args);
   if (values.help) {
     io.stdout.write(
-      'Usage: tabane preview\nPrint each changed month as canonical JSON, exactly as it would be encrypted for storage.\n',
+      'Usage: tabane preview\nPrint planned ledger changes as canonical JSON, omitting herdr workspace usage.\n',
     );
     return 0;
   }
@@ -18,7 +18,7 @@ export async function previewCommand(args: readonly string[], io: CliIO): Promis
   if (result.changed.length === 0) io.stderr.write('Nothing new to store: no month would change.\n');
   for (const name of result.changed) {
     const month = result.months[name];
-    if (month !== undefined) io.stdout.write(serializeMonth(month));
+    if (month !== undefined) io.stdout.write(serializeMonth(month, { includeWorkspaces: false }));
   }
   printCollectionWarnings(result, io);
   return 0;

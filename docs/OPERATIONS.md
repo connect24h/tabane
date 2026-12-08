@@ -329,6 +329,26 @@ sound. By default, tabane finds `herdr` on the command search path. Set `notify.
 with an absolute `bin` path to choose a different binary. Collection-stop alerts stay on the existing
 channels. Omit this setting to leave the channel off.
 
+## herdr workspace usage (experimental)
+
+On a collector with ledger encryption enabled, add this to the `sources` object in `config.json`.
+
+```json
+{ "herdr": { "enabled": true } }
+```
+
+tabane uses `herdr` on the command search path. An optional `bin` field selects an absolute executable
+path. `collect` and the Claude and Antigravity status-line hooks sample `herdr api snapshot` with a
+one-second timeout. A failed sample leaves the previous local cache available. The mode-600
+`herdr-workspaces.json` state file holds up to 5,000 mappings usable for 90 days after their last
+observation. tabane keeps this file outside ledger sync.
+
+Claude and Codex logs with a known native session ID contribute to the workspace card. All logs still
+contribute to the regular totals. During a recount, the latest known workspace label applies to the
+session. Labels are stripped of control characters and UUIDs and limited to 50 characters. Identical
+labels are grouped together in the dashboard. Workspace totals are written to encrypted month
+files and omitted from `tabane preview` and plaintext month files.
+
 ## Upgrading and rollback
 
 ### Upgrading

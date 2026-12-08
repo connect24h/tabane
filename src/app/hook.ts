@@ -2,9 +2,8 @@
 // that includes rate limits or quota buckets. The matching source reads a small snapshot of
 // limit observations and optional configured pseudonyms.
 
-import { mkdir, rmdir, stat } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import { rmdir } from 'node:fs/promises';
+import { join } from 'node:path';
 import { stateDir } from '../config/paths.ts';
 import {
   agyAccountNameSchema,
@@ -25,6 +24,7 @@ import { RESET_TOLERANCE_MS, USAGE_DROP_TOLERANCE } from '../core/limit-cycles.t
 import { idSchema, type Id, type LimitSnapshot, type LimitWindow } from '../core/usage.ts';
 import type { AppContext } from './context.ts';
 import { readBoundedTextFile, writePrivateFile } from '../io/files.ts';
+import { lockSnapshot } from '../io/snapshot-lock.ts';
 
 const CLAUDE_KEYS: Readonly<Record<string, string>> = { '5h': 'five_hour', '7d': 'seven_day' };
 const AGY_KEYS: Readonly<Record<string, string>> = { '5h': 'gemini-5h', '7d': 'gemini-weekly' };
@@ -65,29 +65,9 @@ export function agySnapshotPath(ctx: AppContext): string {
 
 const MAX_CLAUDE_ACCOUNTS = 20;
 const BUCKET_MS = 10 * 60 * 1000;
-const SNAPSHOT_LOCK_STALE_MS = 60_000;
 
 function errorCode(error: unknown): unknown {
   return error instanceof Error && 'code' in error ? error.code : undefined;
-}
-
-async function lockSnapshot(path: string): Promise<string> {
-  const lock = `${path}.lock`;
-  const deadline = Date.now() + 1000;
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  for (;;) {
-    try {
-      await mkdir(lock, { mode: 0o700 });
-      return lock;
-    } catch (error) {
-      if (errorCode(error) !== 'EEXIST' || Date.now() >= deadline) throw error;
-      const info = await stat(lock).catch(() => null);
-      if (info !== null && Date.now() - info.mtimeMs > SNAPSHOT_LOCK_STALE_MS) {
-        await rmdir(lock).catch(() => undefined);
-      }
-      await delay(10);
-    }
-  }
 }
 
 function currentCycle(entry: ClaudeStatusEntry, now: Date) {

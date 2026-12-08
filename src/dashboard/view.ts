@@ -1,4 +1,9 @@
-import type { ModelDay } from '../core/ledger/schema.ts';
+import {
+  workspaceSourceSchema,
+  type ModelDay,
+  type WorkspaceDays,
+  type WorkspaceSource,
+} from '../core/ledger/schema.ts';
 import { ACCOUNT_STALE_MS } from '../core/goals/accounts.ts';
 import { addDays, dayIn } from '../core/time.ts';
 import { totalTokens } from '../core/usage.ts';
@@ -39,6 +44,7 @@ interface Context {
   readonly observations: ReadonlyMap<string, string>;
   readonly now: number;
   readonly daily: ReadonlyMap<string, Summary>;
+  readonly workspaceDays: readonly WorkspaceDays[];
 }
 
 const active = (entry: Entry): boolean =>
@@ -102,6 +108,7 @@ function contextOf(input: DashboardInput): Context {
     envs: [...new Set(input.months.map((month) => month.env))].sort(),
     sources: [...sources].sort(compareSources),
     daily: new Map([...byDay].map(([day, rows]) => [day, summarize(rows)])),
+    workspaceDays: input.months.flatMap(({ workspaces }) => (workspaces === undefined ? [] : [workspaces])),
   };
 }
 
@@ -216,6 +223,30 @@ function locations(ctx: Context, entries: readonly Entry[]): readonly WorkLocati
   });
 }
 
+function workspaces(
+  months: readonly WorkspaceDays[],
+  start: string,
+  end: string,
+): NonNullable<RangeView['workspaces']> {
+  const totals = new Map<string, Partial<Record<WorkspaceSource, number>>>();
+  for (const month of months) {
+    for (const [day, workspaces] of Object.entries(month)) {
+      if (day < start || day > end) continue;
+      for (const [label, sources] of Object.entries(workspaces)) {
+        const accumulated = totals.get(label) ?? {};
+        for (const source of workspaceSourceSchema.options) {
+          const tokens = sources[source];
+          if (tokens !== undefined) accumulated[source] = (accumulated[source] ?? 0) + tokens;
+        }
+        totals.set(label, accumulated);
+      }
+    }
+  }
+  return [...totals]
+    .map(([label, sources]) => ({ label, sources, tokens: (sources.claude ?? 0) + (sources.codex ?? 0) }))
+    .sort((a, b) => b.tokens - a.tokens || a.label.localeCompare(b.label));
+}
+
 function rangeView(ctx: Context, days: RangeDays): RangeView {
   const start = addDays(ctx.today, 1 - days),
     previousStart = addDays(start, -days);
@@ -244,6 +275,7 @@ function rangeView(ctx: Context, days: RangeDays): RangeView {
       model: chart(current, ctx.today, days, 'model'),
     },
     locations: locations(ctx, current),
+    ...(ctx.workspaceDays.length === 0 ? {} : { workspaces: workspaces(ctx.workspaceDays, start, ctx.today) }),
     sources: ctx.sources,
     modelShare: modelShare(current),
   };

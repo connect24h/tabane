@@ -18,8 +18,8 @@ tabane（束ね）は、各機械の AI コーディング CLI からトーク�
 - **契約した枠を使い切れる。**
   上限の枠ごとに、ペースと、今のペースで使い残しが出るかを示し、90% で警告する。
 - **残すデータを最小にする。**
-  日付、モデル名、トークン数、費用、上限の使用率だけを残す。
-  プロンプト、ファイルのパス、プロジェクト名、ホスト名、アカウント ID は残さない。
+  日付、モデル名、トークン数、費用、上限の使用率を残す。herdr の集計を有効にすると、作業場所の名前を暗号化台帳に追加する。
+  プロンプト、ログのパス、ホスト名、アカウント ID は残さない。
   `tabane preview` で台帳に反映する予定の変更を JSON で確認できる。
 
 読み取れる対象は、Claude Code、Codex CLI、Antigravity CLI（agy）、Grok Build CLI、OpenRouter である。
@@ -179,6 +179,12 @@ Slack Bot には `chat:write` スコープを付け、投稿先のチャンネ�
 | `notify.slack.botTokenFile` | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を収めた権限 600 のファイル。                                                          |
 | `notify.slack.botTokenEnv`  | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を入れる環境変数名。                                                                   |
 | `notify.slack.channel`      | 未設定  | 投稿先。80文字以内で、`C`、`G`、`D` のいずれかに6文字以上の英大文字または数字が続く ID、または `#` に1文字以上の英小文字、数字、`_`、`-` が続く名前。 |
+
+### herdr の作業場所別の使用量（実験的）
+
+`sources.herdr.enabled` を `true` にすると、Claude と Codex の使用量を herdr の作業場所ごとに日別で集計し、暗号化台帳に記録する。
+既定は無効。実行ファイルを指定する場合は、`sources.herdr.bin` に絶対パスを書く。
+[設定と保存期間](docs/OPERATIONS.ja.md#herdr-の作業場所別の使用量実験的)を参照。
 
 ### ステータスライン
 

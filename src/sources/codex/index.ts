@@ -1,15 +1,16 @@
 // Codex rollout-*.jsonl records contain cumulative session totals, not per-response usage.
 // Origin: Codex rollout sessions observed in local logs, checked 2026-12-03.
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { normalizeWindowName } from '../../core/goals/windows.ts';
 import { clusterLimitCycles, newestReading } from '../../core/limit-cycles.ts';
-import { idSchema, modelNameSchema, tokenCount } from '../../core/usage.ts';
+import { idSchema, modelNameSchema, SESSION_ID_PATTERN, tokenCount } from '../../core/usage.ts';
 import type { Id, LimitSnapshot, LimitWindow, TokenCounts, UsageEvent } from '../../core/usage.ts';
 import { findFiles, readJsonLines } from '../files.ts';
 import type { Source, SourceContext } from '../source.ts';
 
 const FIRST_FIVE_DIGIT_YEAR_SECONDS = Date.UTC(10_000, 0, 1) / 1000;
+const rolloutSessionId = new RegExp(`(?:^|-)(${SESSION_ID_PATTERN})(?:-|$)`, 'i');
 
 const totalsSchema = z.object({
   input_tokens: tokenCount.nullish(),
@@ -118,6 +119,7 @@ export function codexDefaults(options: {
 async function readSession(file: string, ctx: SourceContext): Promise<SessionReading> {
   const events: UsageEvent[] = [];
   const windows: WindowReading[] = [];
+  const sessionId = rolloutSessionId.exec(basename(file, '.jsonl'))?.[1]?.toLowerCase();
   let model = 'codex';
   let previous: TokenCounts | null = null;
   for await (const line of readJsonLines(file, lineSchema, ctx.signal)) {
@@ -147,7 +149,7 @@ async function readSession(file: string, ctx: SourceContext): Promise<SessionRea
     // Keep baselines before since so the first included record only contributes new usage.
     previous = current;
     if (Object.values(tokens).some((value) => value > 0) && at >= ctx.since)
-      events.push({ at, model, tokens, costUsd: null });
+      events.push({ at, model, tokens, costUsd: null, ...(sessionId === undefined ? {} : { sessionId }) });
   }
   return { events, windows };
 }

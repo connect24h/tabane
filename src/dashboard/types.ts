@@ -1,3 +1,5 @@
+import type { WorkspaceSource } from '../core/ledger/schema.ts';
+
 /** Supported local-day ranges. */
 export const RANGE_DAYS = [7, 30, 90, 365] as const;
 /** A selectable local-day range. */
@@ -54,6 +56,11 @@ export interface RangeView {
   readonly kpis: Readonly<Record<'tokens' | 'costUsd' | 'activeEnvs' | 'cacheRatio', Metric>>;
   readonly charts: Readonly<Record<Group, BarChart>>;
   readonly locations: readonly WorkLocation[];
+  readonly workspaces?: readonly {
+    readonly label: string;
+    readonly tokens: number;
+    readonly sources: Readonly<Partial<Record<WorkspaceSource, number>>>;
+  }[];
   readonly sources: readonly string[];
   readonly modelShare: readonly ModelShare[];
 }

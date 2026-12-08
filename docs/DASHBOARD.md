@@ -59,6 +59,12 @@ A matrix table with one row per machine (`env`) found in the ledger:
 - **Limit observation**: relative age of the latest rate-limit observation from that machine, marked with a `Stale` badge if older than 6 hours.
 - **Last collection**: the latest `lastCollectedAt` heartbeat, or the latest `updatedAt` if the machine has no heartbeat. The column shows the time in `timeZone` and adds a `stopped` badge when the collection age exceeds `dashboard.staleCollectHours` (default 26, range 1–2,160 hours).
 
+## herdr workspace usage
+
+When the ledger contains workspace totals, this experimental card shows the selected range's Claude
+and Codex tokens by workspace label. Only matched sessions contribute to these figures, so the card
+can show less usage than the all-machine totals.
+
 ## KPI cards
 
 Four summary cards for the selected date range, each showing the current value, a daily sparkline (up to the last 30 days of the selected range), and a percentage delta against the immediately preceding period of equal length (`vs. previous <range>: ▲/▼ <n>%`, or `No previous-period comparison` when the previous period is zero or unavailable):
@@ -121,7 +127,7 @@ Items listed here include:
 tabane does not display **per-session data** or identifying metadata:
 
 - No individual conversation or session breakdowns, and no session IDs.
-- No prompts, responses, tool outputs, file paths, working directories, or project/repository names.
+- No prompts, responses, tool outputs or paths from session logs. Workspace labels can appear when herdr aggregation was enabled on a collector.
 - No real host names, OS user names, or provider account identifiers.
 
 The ledger and the rendered HTML can reveal activity patterns, tool choices, and costs. The ledger fields are listed in the [architecture guide](ARCHITECTURE.md#ledger-format). If you need per-session inspection on a single machine, run a local log viewer such as `ccusage` or `tokscale` alongside tabane.

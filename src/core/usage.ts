@@ -9,6 +9,13 @@ export const idSchema = z
   .refine((s) => !RESERVED_OBJECT_KEYS.has(s), 'reserved name');
 export type Id = z.infer<typeof idSchema>;
 
+/** Native session ID shape used by Claude Code, Codex and herdr. */
+export const SESSION_ID_PATTERN = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
+export const sessionIdSchema = z
+  .string()
+  .regex(new RegExp(`^${SESSION_ID_PATTERN}$`, 'i'))
+  .toLowerCase();
+
 /** Model names come from logs and APIs; keep them short and never let them become prototype keys. */
 export const modelNameSchema = z
   .string()
@@ -47,6 +54,8 @@ export interface UsageEvent {
   readonly tokens: TokenCounts;
   /** USD: the real charge for pay-as-you-go sources, an API-price estimate for subscriptions. */
   readonly costUsd: number | null;
+  /** Local attribution metadata used during collection. Never serialized in the ledger. */
+  readonly sessionId?: string;
   /** How many API responses this record stands for, when a source reports daily totals (default 1). */
   readonly count?: number;
 }

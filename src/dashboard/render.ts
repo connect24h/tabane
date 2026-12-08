@@ -184,6 +184,25 @@ export function renderDashboard(input: DashboardInput): string {
         selected.matrix,
       ]),
     ]),
+    ...(selected.workspaces === undefined
+      ? []
+      : [
+          h('section', { class: 'card', 'aria-labelledby': 'herdr-workspaces-title' }, [
+            h('h2', { id: 'herdr-workspaces-title' }, t.herdrWorkspaces),
+            h('p', { class: 'note' }, t.herdrExperimental),
+            h(
+              'div',
+              {
+                class: 'scroll-x',
+                id: 'herdr-workspaces',
+                tabindex: 0,
+                role: 'region',
+                'aria-label': t.herdrWorkspaces,
+              },
+              [selected.workspaces],
+            ),
+          ]),
+        ]),
     h('section', { id: 'kpis', 'aria-label': t.tokens }, [selected.kpis]),
     tokenTrend(input, selected),
     historyAndShare(input, selected),

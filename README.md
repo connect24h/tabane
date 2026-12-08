@@ -16,7 +16,8 @@ Dropbox, Syncthing, a NAS) or an rclone remote, and renders one dashboard from a
 - **Use your plan fully.** See each rate-limit window's pace and whether you are on track to leave quota
   unused, with a warning at 90%.
 - **Minimal data.** Dates, model names, token counts, costs and rate-limit percentages. Never prompts,
-  file paths, project names, host names or account ids. `tabane preview` displays planned ledger changes as JSON.
+  log paths, host names or account ids. Optional herdr aggregation adds workspace labels to encrypted
+  months. `tabane preview` displays planned ledger changes as JSON.
 
 Supported sources: Claude Code, Codex CLI, Antigravity CLI (agy), Grok Build CLI, OpenRouter, and anything
 you describe with a [declarative source definition](#add-your-own-sources) or a local plugin.
@@ -161,6 +162,12 @@ the target channel.
 | `notify.slack.botTokenFile`         | unset   | Mode-600 file holding a Slack bot token (`chat:write` scope) for `chat.postMessage`.                                                                                                                                                |
 | `notify.slack.botTokenEnv`          | unset   | Environment variable name holding a Slack bot token (`chat:write` scope) for `chat.postMessage`.                                                                                                                                    |
 | `notify.slack.channel`              | unset   | Target channel, up to 80 characters. Use an ID beginning with `C`, `G`, or `D` followed by at least six uppercase ASCII letters or digits, or `#` followed by one or more lowercase ASCII letters, digits, underscores, or hyphens. |
+
+### herdr workspace usage (experimental)
+
+Set `sources.herdr.enabled` to `true` to record daily Claude and Codex usage by herdr workspace
+in the encrypted ledger. The default is off. `sources.herdr.bin` accepts an absolute path to the
+binary. [Setup and retention](docs/OPERATIONS.md#herdr-workspace-usage-experimental).
 
 ### Status lines
 

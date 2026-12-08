@@ -13,8 +13,10 @@
 
 The ledger format has fields for dates, source ids, model names, token counts, costs and limit
 observations, machine pseudonyms, collection timestamps and confirmed account pseudonyms. The ledger
-omits prompts, responses, file paths, project names, host names, session ids and provider account ids.
-`tabane preview` prints planned ledger changes as plaintext.
+omits prompts, responses, log paths, host names, session ids and provider account ids. The optional
+herdr integration sends workspace labels to the dashboard via encrypted month files. The local
+mode-600 cache holds session IDs and labels. `tabane preview` omits workspace totals and prints the
+remaining planned ledger changes as plaintext.
 
 ## Threats and mitigations
 
