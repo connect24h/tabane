@@ -3,6 +3,8 @@
 **Bundle your AI CLI token usage from every machine into one encrypted ledger — through storage you
 already own.**
 
+tabane is in public beta (0.7). The ledger format may still change before 1.0. See [CHANGELOG.md](CHANGELOG.md).
+
 [日本語](README.ja.md)
 
 ![tabane dashboard with two machines: Claude and Codex quota cards, work locations and daily tokens (fictitious data)](docs/images/dashboard.png)

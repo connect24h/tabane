@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest a new feature or an improvement to tabane.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include keys, ledger files, config with secrets, logs or prompts. Use synthetic examples only.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should tabane behave? Include example commands or config with synthetic values if useful.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds or other tools you have tried.
+  - type: textarea
+    id: privacy
+    attributes:
+      label: Privacy and security impact
+      description: Would this store new data in the ledger, contact a new network destination or run an executable? tabane keeps prompts, log paths, host names and account ids out of the ledger.

@@ -2,6 +2,8 @@
 
 **複数の機械で使う AI CLI のトークン使用量を、手持ちの保存先を通して、暗号化した1冊の台帳に束ねる。**
 
+tabane は公開ベータ版（0.7）である。台帳の形式は 1.0 までに変わる可能性がある。変更点は [CHANGELOG.md](CHANGELOG.md) にある。
+
 [English](README.md)
 
 ![2台分のダッシュボード：Claude と Codex の残量、作業場所、日別のトークン（架空のデータ）](docs/images/dashboard.ja.png)

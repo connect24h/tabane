@@ -1,0 +1,78 @@
+name: Bug report
+description: Report something in tabane that does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste keys (`AGE-SECRET-KEY-…`), ledger files, config files containing secrets (webhook URLs, tokens, API keys), logs or prompts. Use synthetic examples only.**
+
+        To report a security vulnerability, do not open an issue. Follow [SECURITY.md](https://github.com/connect24h/tabane/blob/main/SECURITY.md) instead.
+  - type: input
+    id: version
+    attributes:
+      label: tabane version
+      description: Output of `tabane --version`.
+      placeholder: '0.7.0'
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: For example Ubuntu 24.04, macOS 15, Windows 11, or WSL with its distribution.
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      description: Output of `node --version`.
+      placeholder: 'v22.5.0'
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Collection (a source such as Claude Code, Codex CLI, agy, Grok Build CLI, OpenRouter, a declarative source or a plugin)
+        - Storage (git, synced folder or rclone)
+        - Dashboard (build or serve)
+        - Status line hooks
+        - Notifications (watch)
+        - herdr workspace usage (experimental)
+        - Setup (init or doctor)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands you ran, with synthetic values in place of real ones.
+      placeholder: |
+        1. tabane init --env laptop --storage folder --path ~/synced-folder/tabane --time-zone UTC
+        2. tabane collect
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Error messages or output, with keys, paths, host names and account names removed or replaced by synthetic values.
+    validations:
+      required: true
+  - type: checkboxes
+    id: no-secrets
+    attributes:
+      label: Confirmation
+      options:
+        - label: This report contains no keys, ledger files, config with secrets, logs or prompts. Any examples are synthetic.
+          required: true
