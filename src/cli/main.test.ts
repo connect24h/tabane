@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -7,6 +7,7 @@ import { appConfigPath, loadAppConfig } from '../app/config.ts';
 import type { AppContext } from '../app/context.ts';
 import { loadDashboardInput } from '../app/dashboard-data.ts';
 import { encrypt } from '../crypto/age.ts';
+import * as fileIO from '../io/files.ts';
 import type { CliIO } from './io.ts';
 import { main } from './main.ts';
 
@@ -264,6 +265,38 @@ describe('CLI', () => {
     expect(result.stderr).not.toContain(key);
     expect(result.stderr).not.toContain(value);
     await expect(stat(join(home, '.config', 'tabane', 'machine.key'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('rolls back a newly created machine key and can retry after a dashboard key conflict', async () => {
+    const dir = join(home, '.config', 'tabane');
+    const dashboard = join(dir, 'dashboard.key');
+    await mkdir(dir, { recursive: true });
+    await writeFile(dashboard, 'synthetic existing dashboard key', { mode: 0o600 });
+
+    expect((await init()).code).toBe(1);
+    expect(await readdir(dir)).toEqual(['dashboard.key']);
+    expect(await readFile(dashboard, 'utf-8')).toBe('synthetic existing dashboard key');
+
+    await rm(dashboard);
+    expect((await init()).code).toBe(0);
+    expect((await readdir(dir)).sort()).toEqual(['config.json', 'dashboard.key', 'machine.key']);
+  });
+
+  it('rolls back both new keys when a concurrent config appears during init', async () => {
+    const path = appConfigPath(ctx);
+    const original = fileIO.createPrivateFile;
+    const create = vi.spyOn(fileIO, 'createPrivateFile').mockImplementation(async (destination, content) => {
+      if (destination === path) await original(path, 'synthetic existing config');
+      await original(destination, content);
+    });
+    try {
+      expect((await init()).code).toBe(1);
+    } finally {
+      create.mockRestore();
+    }
+
+    expect(await readdir(join(home, '.config', 'tabane'))).toEqual(['config.json']);
+    expect(await readFile(path, 'utf-8')).toBe('synthetic existing config');
   });
 
   it.each(

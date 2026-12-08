@@ -39,10 +39,12 @@ describe('private files', () => {
     expect(await readFile(link, 'utf8')).toBe('new');
   });
 
-  it('never overwrites an existing private file', async () => {
+  it('creates a private file exclusively without leaving staging files', async () => {
     const file = join(root, 'key');
     await createPrivateFile(file, 'original');
     await expect(createPrivateFile(file, 'replacement')).rejects.toThrow();
     expect(await readFile(file, 'utf8')).toBe('original');
+    expect(await readdir(root)).toEqual(['key']);
+    if (process.platform !== 'win32') expect((await stat(file)).mode & 0o077).toBe(0);
   });
 });

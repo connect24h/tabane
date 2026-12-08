@@ -2,10 +2,10 @@
 // dashboard machine, the dashboard key, then writes a minimal config. Existing keys and configs are
 // never overwritten.
 
-import { lstat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { parseConfig } from '../config/load.ts';
-import { configDir, configPath } from '../config/paths.ts';
+import { configPath } from '../config/paths.ts';
 import { TabaneError } from '../core/errors.ts';
 import { idSchema } from '../core/usage.ts';
 import { isValidTimeZone } from '../core/time.ts';
@@ -90,7 +90,6 @@ export async function initMachine(options: InitOptions, ctx: AppContext): Promis
   }
   if (!isValidTimeZone(options.timeZone))
     throw new TabaneError('CONFIG_INVALID', 'timeZone must be an IANA time zone such as Europe/Berlin');
-  const dir = configDir(ctx.environment);
   const path = configPath(ctx.environment);
   await requireMissingConfig(path);
   const baseConfig = {
@@ -115,32 +114,55 @@ export async function initMachine(options: InitOptions, ctx: AppContext): Promis
     throw new TabaneError('CONFIG_INVALID', 'Invalid --source-config; expected a supported sources configuration');
   }
 
+  return createInitialFiles(path, options, baseConfig);
+}
+
+async function createInitialFiles(path: string, options: InitOptions, baseConfig: object): Promise<InitResult> {
+  const dir = dirname(path);
   const machineKeyFile = join(dir, 'machine.key');
-  const machineRecipient = await createKey(machineKeyFile, `tabane machine key (${options.env})`);
-
-  let dashboardRecipient = options.dashboardRecipient;
-  let dashboardKeyFile: string | undefined;
-  if (dashboardRecipient === undefined) {
-    dashboardKeyFile = join(dir, 'dashboard.key');
-    dashboardRecipient = await createKey(dashboardKeyFile, 'tabane dashboard key');
-  }
-
-  const config = {
-    ...baseConfig,
-    encryption: { recipients: [dashboardRecipient], identityFile: machineKeyFile },
-    ...(dashboardKeyFile === undefined ? {} : { dashboard: { identityFile: dashboardKeyFile } }),
-  };
+  const createdKeys: string[] = [];
   try {
-    await createPrivateFile(path, `${JSON.stringify(config, null, 2)}\n`);
-  } catch {
-    throw new TabaneError('CONFIG_INVALID', `${path} already exists; edit it instead of running init again`);
-  }
+    const machineRecipient = await createKey(machineKeyFile, `tabane machine key (${options.env})`);
+    createdKeys.push(machineKeyFile);
 
-  return {
-    configPath: path,
-    machineKeyFile,
-    machineRecipient,
-    dashboardRecipient,
-    ...(dashboardKeyFile === undefined ? {} : { dashboardKeyFile }),
-  };
+    let dashboardRecipient = options.dashboardRecipient;
+    let dashboardKeyFile: string | undefined;
+    if (dashboardRecipient === undefined) {
+      dashboardKeyFile = join(dir, 'dashboard.key');
+      dashboardRecipient = await createKey(dashboardKeyFile, 'tabane dashboard key');
+      createdKeys.push(dashboardKeyFile);
+    }
+
+    const config = {
+      ...baseConfig,
+      encryption: { recipients: [dashboardRecipient], identityFile: machineKeyFile },
+      ...(dashboardKeyFile === undefined ? {} : { dashboard: { identityFile: dashboardKeyFile } }),
+    };
+    try {
+      await createPrivateFile(path, `${JSON.stringify(config, null, 2)}\n`);
+    } catch (error) {
+      const message =
+        error instanceof Error && 'code' in error && error.code === 'EEXIST'
+          ? `${path} already exists; edit it instead of running init again`
+          : `Cannot write configuration at ${path}`;
+      throw new TabaneError('CONFIG_INVALID', message);
+    }
+    return {
+      configPath: path,
+      machineKeyFile,
+      machineRecipient,
+      dashboardRecipient,
+      ...(dashboardKeyFile === undefined ? {} : { dashboardKeyFile }),
+    };
+  } catch (error) {
+    // Keep the exclusive machine key in place until all other keys have been rolled back.
+    const failedKeys: string[] = [];
+    for (const key of createdKeys.reverse()) {
+      await rm(key, { force: true }).catch(() => {
+        failedKeys.push(key);
+      });
+    }
+    if (failedKeys.length > 0) throw new TabaneError('CONFIG_INVALID', 'Cannot remove all keys created by init');
+    throw error;
+  }
 }
