@@ -186,6 +186,7 @@ binary. [Setup and retention](docs/OPERATIONS.md#herdr-workspace-usage-experimen
 ### Status lines
 
 Run `tabane hook install all` to set up Claude Code, Antigravity CLI (agy), and Codex.
+For Claude Code and agy, replacing an existing status line requires `--force`. The installer first saves a mode-600 copy alongside the settings file and prints the timestamped backup path.
 Pass `claude`, `agy`, or `codex` to configure one client.
 Use `--dry-run` to preview the settings changes and `--command <bin>` to specify a tabane executable other than `tabane`.
 
@@ -260,7 +261,7 @@ OpenRouter is opt-in. This configuration enables it in `credits` mode.
 | `tabane build [-o, --output <file>]`                                                                                                                           | Dashboard as one HTML file                                                                                                                                                                                                   |
 | `tabane source test <definition.json> [--days <n>]`                                                                                                            | Try a declarative source definition                                                                                                                                                                                          |
 | `tabane hook <claude-statusline\|agy-statusline> [--print\|--rich]`                                                                                            | Save Claude Code or agy rate limits and optionally show them in the terminal                                                                                                                                                 |
-| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--command <bin>]`                                                                                  | Configure status lines for the selected clients                                                                                                                                                                              |
+| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--force] [--command <bin>]`                                                                        | Configure status lines for the selected clients                                                                                                                                                                              |
 | `tabane doctor`                                                                                                                                                | Check config, keys, storage and sources                                                                                                                                                                                      |
 
 ## Privacy and security

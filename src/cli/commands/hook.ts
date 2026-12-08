@@ -7,7 +7,7 @@ import type { CliIO } from '../io.ts';
 
 /** Status-line input is a few kilobytes; anything far larger is not it. */
 const MAX_STDIN_BYTES = 1024 * 1024;
-const INSTALL_USAGE = 'Usage: tabane hook install <claude|agy|codex|all> [--dry-run] [--command <bin>]';
+const INSTALL_USAGE = 'Usage: tabane hook install <claude|agy|codex|all> [--dry-run] [--force] [--command <bin>]';
 
 async function readStdin(io: CliIO): Promise<string> {
   const chunks: Uint8Array[] = [];
@@ -24,7 +24,7 @@ async function readStdin(io: CliIO): Promise<string> {
 async function installCommand(args: readonly string[], io: CliIO): Promise<number> {
   const { values, positionals } = parseOptions(
     args,
-    { 'dry-run': { type: 'boolean' }, command: { type: 'string' } },
+    { 'dry-run': { type: 'boolean' }, force: { type: 'boolean' }, command: { type: 'string' } },
     true,
   );
   if (values.help) {
@@ -39,7 +39,10 @@ async function installCommand(args: readonly string[], io: CliIO): Promise<numbe
   if (bin.trim() === '' || bin.includes('\0'))
     throw new TabaneError('CONFIG_INVALID', 'Expected an executable name or path');
   const { installHook } = await import('../../app/hook-install.ts');
-  const results = await installHook({ target, bin, dryRun: values['dry-run'] === true }, io.context);
+  const results = await installHook(
+    { target, bin, dryRun: values['dry-run'] === true, force: values.force === true },
+    io.context,
+  );
   for (const result of results) io.stdout.write(result);
   return 0;
 }

@@ -203,6 +203,7 @@ Slack Bot には `chat:write` スコープを付け、投稿先のチャンネ�
 ### ステータスライン
 
 `tabane hook install all` で Claude Code、Antigravity CLI（agy）、Codex のステータスラインを設定する。
+Claude Code と agy の既存設定を置き換えるには `--force` が必要。置き換える前に権限 600 のバックアップを設定ファイルと同じ場所に作り、UTC の時刻を含む保存先を表示する。
 個別に設定するには `claude`、`agy`、`codex` のいずれかを指定する。
 `--dry-run` で設定の変更内容を確認できる。
 tabane の実行ファイル名やパスを指定するには `--command <bin>` を使う。既定値は `tabane`。
@@ -278,7 +279,7 @@ OpenRouter は設定で有効にする。
 | `tabane build [-o, --output <file>]`                                                                                                                           | ダッシュボードを1ファイルの HTML にする                                                                                                                                                                                         |
 | `tabane source test <definition.json> [--days <n>]`                                                                                                            | 宣言型の定義を試す                                                                                                                                                                                                              |
 | `tabane hook <claude-statusline\|agy-statusline> [--print\|--rich]`                                                                                            | Claude Code または agy の残量を保存し、オプションに応じて表示する                                                                                                                                                               |
-| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--command <bin>]`                                                                                  | 指定した CLI のステータスラインを設定する                                                                                                                                                                                       |
+| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--force] [--command <bin>]`                                                                        | 指定した CLI のステータスラインを設定する                                                                                                                                                                                       |
 | `tabane doctor`                                                                                                                                                | 設定、鍵、保存先、読み取り対象を点検する                                                                                                                                                                                        |
 
 ## プライバシーとセキュリティ

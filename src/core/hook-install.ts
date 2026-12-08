@@ -24,9 +24,16 @@ export function statusLineSetting(client: 'claude' | 'agy', bin: string) {
   return { type: 'command', command: executable + ' hook ' + client + '-statusline --rich' } as const;
 }
 
-export function updateJsonStatusLine(input: string, setting: ReturnType<typeof statusLineSetting>): string {
+export function updateJsonStatusLine(input: string, setting: ReturnType<typeof statusLineSetting>) {
   const settings = settingsSchema.parse(JSON.parse(input.replace(/^\uFEFF/, '')));
-  return JSON.stringify({ ...settings, statusLine: setting }, null, 2) + '\n';
+  const existing = settingsSchema.safeParse(settings.statusLine).data;
+  if (existing?.type === setting.type && existing.command === setting.command && Object.keys(existing).length === 2) {
+    return { after: input, replacesExisting: false };
+  }
+  return {
+    after: JSON.stringify({ ...settings, statusLine: setting }, null, 2) + '\n',
+    replacesExisting: Object.hasOwn(settings, 'statusLine'),
+  };
 }
 
 export function codexStatusLineDefinition(newline = '\n'): string {

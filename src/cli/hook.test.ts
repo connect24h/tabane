@@ -262,10 +262,7 @@ async function put(relativePath: string, content: string) {
 describe('hook install', () => {
   it('installs all three settings, keeps unrelated settings, and can be rerun', async () => {
     const claude = await put('.claude/settings.json', '{"enabledPlugins":{"example":true}}');
-    const agy = await put(
-      '.gemini/antigravity-cli/settings.json',
-      '{"theme":"dark","statusLine":{"type":"command","command":"old"}}',
-    );
+    const agy = await put('.gemini/antigravity-cli/settings.json', '{"theme":"dark"}');
     const codex = await put(
       '.codex/config.toml',
       '# retain\n[tui]\nanimations = false\n[other]\nstatus_line = ["keep"]\n',
@@ -289,6 +286,45 @@ describe('hook install', () => {
     expect(content.replace(`${codexDefinition}\n`, '')).toBe(
       '# retain\n[tui]\nanimations = false\n[other]\nstatus_line = ["keep"]\n',
     );
+  });
+
+  it.each([
+    ['claude', '.claude/settings.json'],
+    ['agy', '.gemini/antigravity-cli/settings.json'],
+  ])('protects an existing %s status line and backs it up when forced', async (client, relativePath) => {
+    const original = '{"statusLine":{"type":"command","command":"synthetic-tool"},"theme":"dark"}\r\n';
+    const path = await put(relativePath, original);
+    const refused = await invoke(['install', 'all']);
+    expect(refused).toMatchObject({ code: 1, stdout: '' });
+    expect(refused.stderr).toContain('existing statusLine');
+    expect(refused.stderr).toContain('--force');
+    expect(await readFile(path, 'utf-8')).toBe(original);
+    expect(await readdir(home)).toEqual([relativePath.split('/')[0]]);
+    expect(await readdir(dirname(path))).toEqual(['settings.json']);
+
+    const dryRun = await invoke(['install', client, '--force', '--dry-run']);
+    expect(dryRun.code).toBe(0);
+    expect(await readdir(dirname(path))).toEqual(['settings.json']);
+
+    const backup = path + '.tabane-backup-2026-12-03T12-00-00.000Z';
+    const forced = await invoke(['install', client, '--force']);
+    expect(forced).toMatchObject({ code: 0, stderr: '' });
+    expect(forced.stdout).toContain(backup);
+    expect(await readFile(backup, 'utf-8')).toBe(original);
+    if (process.platform !== 'win32') expect((await stat(backup)).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(await readFile(path, 'utf-8'))).toEqual({
+      statusLine: { type: 'command', command: `tabane hook ${client}-statusline --rich` },
+      theme: 'dark',
+    });
+  });
+
+  it('preserves the original formatting of an already configured JSON status line', async () => {
+    const original = '{"statusLine":{"command":"tabane hook claude-statusline --rich","type":"command"}}';
+    const path = await put('.claude/settings.json', original);
+    const result = await invoke(['install', 'claude']);
+    expect(result).toMatchObject({ code: 0, stderr: '' });
+    expect(result.stdout).toContain('Already configured');
+    expect(await readFile(path, 'utf-8')).toBe(original);
   });
 
   it('replaces only the old Codex definition, including a multiline array with quoted brackets', async () => {
