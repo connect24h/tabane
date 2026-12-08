@@ -302,6 +302,25 @@ describe('hook install', () => {
     );
   });
 
+  it.each([String.raw`"st\u0061tus_line"`, String.raw`"status\U0000005Fline"`])(
+    'updates the Unicode-escaped Codex status-line key %s in place',
+    async (key) => {
+      const prefix = String.raw`["t\u0075i"]` + '\n';
+      const path = await put('.codex/config.toml', prefix + key + ' = ["old"] # retain\n');
+
+      expect(await invoke(['install', 'codex'])).toMatchObject({ code: 0, stderr: '' });
+      expect(await readFile(path, 'utf-8')).toBe(prefix + codexDefinition.replace('status_line', key) + ' # retain\n');
+    },
+  );
+
+  it('leaves Codex settings untouched when the proposed TOML has conflicting keys', async () => {
+    const original = '[tui.status_line]\nsynthetic = true\n';
+    const path = await put('.codex/config.toml', original);
+
+    expect(await invoke(['install', 'codex'])).toMatchObject({ code: 1, stdout: '' });
+    expect(await readFile(path, 'utf-8')).toBe(original);
+  });
+
   it('appends a Codex tui section and preserves line endings', async () => {
     const path = await put('.codex/config.toml', '# heading\r\n[other]\r\nstatus_line = ["keep"]');
     expect(await invoke(['install', 'codex'])).toMatchObject({ code: 0, stderr: '' });

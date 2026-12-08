@@ -26,7 +26,7 @@ const RULES: Readonly<Record<string, LayerRule>> = {
   dashboard: { layers: ['core', 'io'], packages: DEPENDENCIES, builtins: true, dynamic: false },
   app: {
     layers: ['core', 'io', 'sources', 'storage', 'crypto', 'config', 'dashboard'],
-    packages: DEPENDENCIES,
+    packages: [...DEPENDENCIES, 'confbox'],
     builtins: true,
     dynamic: true,
   },

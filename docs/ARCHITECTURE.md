@@ -44,7 +44,7 @@ src/
 │   ├── declarative/   user-defined JSON source definitions (no code execution)
 │   └── plugin.ts      loading local code plugins
 ├── storage/     Store interface and the folder, git and rclone backends; month file I/O
-├── crypto/      age encryption (the only runtime dependency besides the schema library)
+├── crypto/      age encryption
 ├── config/      config schema, file locations, loading
 ├── app/         Use cases that wire the pieces: init, collect, preview, dashboard, status, watch, hook
 ├── dashboard/   HTML rendering (no external assets) and the local HTTP server
@@ -64,6 +64,7 @@ use `io` and `core` directly. Shared input rules live in `core/rules.ts`; shared
 `core` must not import any other layer, `cli` imports only `app` and `core`, and nothing imports
 `cli`. A test (`test/layers.test.ts`) enforces these rules by parsing every source file with the
 TypeScript compiler and checking each static, dynamic and `require` import.
+The app layer uses the bundled TOML parser to validate updates to Codex settings before writing.
 
 ## The Source interface
 

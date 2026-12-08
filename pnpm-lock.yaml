@@ -20,6 +20,9 @@ importers:
       age-encryption:
         specifier: 0.3.1
         version: 0.3.1
+      confbox:
+        specifier: 0.2.4
+        version: 0.2.4
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
@@ -594,6 +597,9 @@ packages:
   chai@6.3.0:
     resolution: {integrity: sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg==}
     engines: {node: '>=18'}
+
+  confbox@0.2.4:
+    resolution: {integrity: sha512-ysOGlgTFbN2/Y6Cg3Iye8YKulHw+R2fNXHrgSmXISQdMnomY6eNDprVdW9R5xBguEqI954+S6709UyiO7B+6OQ==}
 
   cross-spawn@7.1.2:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
@@ -1536,6 +1542,8 @@ snapshots:
       qified: 0.10.1
 
   chai@6.3.0: {}
+
+  confbox@0.2.4: {}
 
   cross-spawn@7.1.2:
     dependencies:

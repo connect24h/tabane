@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { parseTOML } from 'confbox/toml';
 import { TabaneError } from '../core/errors.ts';
 import {
   codexStatusLineDefinition,
@@ -46,6 +47,11 @@ async function planChange(client: HookClient, bin: string, ctx: AppContext): Pro
           path +
           '. Configure tui.status_line manually.',
       );
+    }
+    try {
+      parseTOML(after);
+    } catch {
+      throw new TabaneError('CONFIG_INVALID', 'Cannot safely update Codex TOML settings at ' + path);
     }
     return {
       path,
