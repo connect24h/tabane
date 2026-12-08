@@ -244,8 +244,11 @@ function providerFilter(counts: ReadonlyMap<string, number>, input: DashboardInp
   ]);
 }
 
-/** Generates the quotas, provider controls and count of accounts with an active limit alert. */
-export function renderLimits(input: DashboardInput): { readonly section: ViewNode; readonly alerts: number } {
+/** Generates the quota panel body, provider controls and count of accounts with an active limit alert. */
+export function renderLimits(input: DashboardInput): {
+  readonly content: readonly ViewNode[];
+  readonly alerts: number;
+} {
   const accounts = pairWindows(input.windows);
   const counts = new Map<string, number>();
   for (const { source } of [...accounts.map(({ primary }) => primary), ...input.budgets]) {
@@ -266,11 +269,10 @@ export function renderLimits(input: DashboardInput): { readonly section: ViewNod
   const multiAccount = accounts.length > 1 && (names.size > 1 || accounts.some(({ primary }) => primary.accounts > 1));
   const t = messages(input.lang);
   return {
-    section: h('section', { 'aria-labelledby': 'limits-title' }, [
-      h('h2', { id: 'limits-title' }, t.accountsTitle),
+    content: [
       ...(sources.length > 1 || multiAccount ? [providerFilter(counts, input)] : []),
-      h('div', { class: 'grid', id: 'limits' }, cards.length > 0 ? cards : [h('p', { class: 'note' }, t.noData)]),
-    ]),
+      h('div', { class: 'grid', id: 'limits' }, cards.length > 0 ? cards : [h('p', { class: 'note empty' }, t.noData)]),
+    ],
     alerts: accounts.filter(({ primary, short }) =>
       [primary, ...short].some((window) => {
         const state = status(window, input);

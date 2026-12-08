@@ -126,7 +126,7 @@ export function historyLegend(accounts: readonly AccountWindow[], lang: Lang): V
 export function historyChart(accounts: readonly AccountWindow[], lang: Lang, timeZone: string): ViewNode {
   const t = messages(lang),
     series = historySeries(accounts, lang);
-  if (series.length === 0) return h('p', { class: 'note' }, t.noData);
+  if (series.length === 0) return h('p', { class: 'note empty' }, t.noData);
   const nodes: ViewNode[] = [];
   const width = 600,
     height = 160,
