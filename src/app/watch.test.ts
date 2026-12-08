@@ -277,37 +277,38 @@ it('ignores otherwise valid watch state over one MiB', async () => {
   expect(Buffer.byteLength(await watch.readState())).toBeLessThan(1024 * 1024);
 });
 
-it('keeps the newest 1000 watch notifications and their reset times', async () => {
-  const watch = await watchFixture();
+it('caps all deliveries in one check and deduplicates 600 warning windows on the next check', async () => {
+  const watch = await watchFixture({ webhook: true });
   const resetsAt = '2026-12-05T10:00:00.000Z';
-  const targets = Array.from({ length: 1001 }, (_, index) => `claude|synthetic-${index}|${resetsAt}`);
-  await watch.writeState({
-    notified: targets.map((target) => `slack|caution|${target}`),
-    resetTimes: Object.fromEntries(targets.map((target) => [target, Date.parse(resetsAt)])),
-  });
-  expect((await watch.check([{ env: 'machine-a', resetsAt, usedPercent: 73 }])).sent).toHaveLength(1);
-  const state = await watch.readState();
-  const { notified, resetTimes } = savedState.parse(JSON.parse(state));
-  expect(notified).toHaveLength(1000);
-  expect(Object.keys(resetTimes)).toHaveLength(1000);
-  expect(state).not.toContain('synthetic-0|');
-  expect(state).not.toContain('synthetic-1|');
-  expect(state).toContain('synthetic-1000|');
+  const readings = Array.from({ length: 600 }, (_, index) => ({
+    env: 'machine-a',
+    name: `synthetic-${index}`,
+    resetsAt,
+  }));
+  const first = await watch.check(readings);
+  expect(first.warnings).toHaveLength(600);
+  expect(first.sent).toContain('tabane: 591 more alerts');
+  expect(watch.fetch).toHaveBeenCalledTimes(20);
+  const { notified, resetTimes } = savedState.parse(JSON.parse(await watch.readState()));
+  expect(notified).toHaveLength(2400);
+  expect(Object.keys(resetTimes)).toHaveLength(600);
+  expect((await watch.check(readings)).sent).toEqual([]);
+  expect(watch.fetch).toHaveBeenCalledTimes(20);
 });
 
-it('drops usage-cycle notifications and reset metadata outside the 90-day horizon', async () => {
+it('drops expired and missing cycles and stopped-machine episodes from the saved state', async () => {
   const watch = await watchFixture();
-  const past = '2026-08-01T10:00:00.000Z';
-  const future = '2027-04-01T10:00:00.000Z';
+  const past = '2026-12-05T06:59:00.000Z';
+  const future = '2026-12-05T10:00:00.000Z';
   const targets = [`claude|past|${past}`, `claude|future|${future}`];
   const stopped = 'slack|stopped|machine-b|2026-08-01T10:00:00Z';
   await watch.writeState({
     notified: [stopped, ...targets.map((target) => `slack|critical|${target}`)],
     resetTimes: Object.fromEntries(targets.map((target) => [target, Date.parse(target.split('|').at(-1) ?? '')])),
   });
-  expect((await watch.check([])).sent).toEqual([]);
+  expect((await watch.check([{ env: 'machine-a', name: 'past', resetsAt: past }])).sent).toEqual([]);
   const state: unknown = JSON.parse(await watch.readState());
-  expect(state).toEqual({ notified: [stopped], resetTimes: {} });
+  expect(state).toEqual({ notified: [], resetTimes: {} });
 });
 
 it('strips controls, caps the environment name and escapes Slack text in stopped alerts', async () => {
