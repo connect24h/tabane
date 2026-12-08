@@ -40,6 +40,18 @@ export function codexStatusLineDefinition(newline = '\n'): string {
   return ['status_line = [', ...CODEX_STATUS_LINE.map((field) => '  "' + field + '",'), ']'].join(newline);
 }
 
+/** Classify the status line from parsed TOML without relying on its formatting. */
+export function codexStatusLineState(settings: unknown): 'missing' | 'matching' | 'different' {
+  const tui = settingsSchema.safeParse(settingsSchema.safeParse(settings).data?.tui).data;
+  const value = tui?.status_line;
+  if (value === undefined) return 'missing';
+  return Array.isArray(value) &&
+    value.length === CODEX_STATUS_LINE.length &&
+    CODEX_STATUS_LINE.every((field, index) => field === value[index])
+    ? 'matching'
+    : 'different';
+}
+
 interface Statement {
   readonly start: number;
   readonly end: number;

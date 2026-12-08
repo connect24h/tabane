@@ -4,6 +4,7 @@ import { parseTOML } from 'confbox/toml';
 import { TabaneError } from '../core/errors.ts';
 import {
   codexStatusLineDefinition,
+  codexStatusLineState,
   statusLineSetting,
   updateCodexStatusLine,
   updateJsonStatusLine,
@@ -27,6 +28,39 @@ interface Change {
   readonly backup?: Buffer;
 }
 
+function planCodexChange(path: string, before: string | undefined, original: Buffer | undefined): Change {
+  const details = '[tui]\n' + codexStatusLineDefinition();
+  const invalidToml = () => new TabaneError('CONFIG_INVALID', 'Cannot safely update Codex TOML settings at ' + path);
+  let state: ReturnType<typeof codexStatusLineState>;
+  try {
+    state = codexStatusLineState(parseTOML(before ?? ''));
+  } catch {
+    throw invalidToml();
+  }
+  if (state === 'matching' && before !== undefined) return { path, before, after: before, details };
+  const after = updateCodexStatusLine(before ?? '');
+  if (after === null) {
+    throw new TabaneError(
+      'CONFIG_INVALID',
+      'Cannot safely edit Codex tui settings defined by a top-level key in ' +
+        path +
+        '. Configure tui.status_line manually.',
+    );
+  }
+  try {
+    parseTOML(after);
+  } catch {
+    throw invalidToml();
+  }
+  return {
+    path,
+    before,
+    after,
+    details,
+    ...(state === 'different' && original !== undefined ? { backup: original } : {}),
+  };
+}
+
 async function readSettings(path: string, platform: string): Promise<Buffer | undefined> {
   try {
     return await readBoundedFile(path, platform, 1024 * 1024);
@@ -41,28 +75,7 @@ async function planChange(client: HookClient, bin: string, ctx: AppContext): Pro
   const path = join(homeDir, SETTINGS_PATHS[client]);
   const original = await readSettings(path, platform);
   const before = original?.toString('utf8');
-  if (client === 'codex') {
-    const after = updateCodexStatusLine(before ?? '');
-    if (after === null) {
-      throw new TabaneError(
-        'CONFIG_INVALID',
-        'Cannot safely edit Codex tui settings defined by a top-level key in ' +
-          path +
-          '. Configure tui.status_line manually.',
-      );
-    }
-    try {
-      parseTOML(after);
-    } catch {
-      throw new TabaneError('CONFIG_INVALID', 'Cannot safely update Codex TOML settings at ' + path);
-    }
-    return {
-      path,
-      before,
-      after,
-      details: '[tui]\n' + codexStatusLineDefinition(),
-    };
-  }
+  if (client === 'codex') return planCodexChange(path, before, original);
   const statusLine = statusLineSetting(client, bin);
   try {
     const { after, replacesExisting } = updateJsonStatusLine(before ?? '{}', statusLine);
@@ -94,7 +107,7 @@ export async function installHook(
   if (conflicts.length > 0 && !options.force) {
     throw new TabaneError(
       'CONFIG_INVALID',
-      'Refusing to replace an existing statusLine in ' +
+      'Refusing to replace an existing status line in ' +
         conflicts.map(({ path }) => path).join(', ') +
         '. Use --force to back up and replace it.',
     );

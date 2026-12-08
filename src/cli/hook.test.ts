@@ -296,7 +296,7 @@ describe('hook install', () => {
     const path = await put(relativePath, original);
     const refused = await invoke(['install', 'all']);
     expect(refused).toMatchObject({ code: 1, stdout: '' });
-    expect(refused.stderr).toContain('existing statusLine');
+    expect(refused.stderr).toContain('existing status line');
     expect(refused.stderr).toContain('--force');
     expect(await readFile(path, 'utf-8')).toBe(original);
     expect(await readdir(home)).toEqual([relativePath.split('/')[0]]);
@@ -327,12 +327,47 @@ describe('hook install', () => {
     expect(await readFile(path, 'utf-8')).toBe(original);
   });
 
+  it('protects a Codex status line from individual and bulk installs and backs it up when forced', async () => {
+    const original = '[tui]\r\nstatus_line=["model-name","git-branch"]\r\n';
+    const path = await put('.codex/config.toml', original);
+    for (const target of ['codex', 'all']) {
+      const refused = await invoke(['install', target]);
+      expect(refused).toMatchObject({ code: 1, stdout: '' });
+      expect(refused.stderr).toContain(path);
+      expect(refused.stderr).toContain('--force');
+      expect(await readFile(path, 'utf-8')).toBe(original);
+      expect(await readdir(home)).toEqual(['.codex']);
+    }
+
+    expect(await invoke(['install', 'codex', '--force', '--dry-run'])).toMatchObject({ code: 0 });
+    expect(await readdir(dirname(path))).toEqual(['config.toml']);
+    const backup = path + '.tabane-backup-2026-12-03T12-00-00.000Z';
+    const forced = await invoke(['install', 'codex', '--force']);
+    expect(forced).toMatchObject({ code: 0, stderr: '' });
+    expect(forced.stdout).toContain(backup);
+    expect(await readFile(backup, 'utf-8')).toBe(original);
+    if (process.platform !== 'win32') expect((await stat(backup)).mode & 0o777).toBe(0o600);
+    expect(await readFile(path, 'utf-8')).toBe(
+      ('[tui]\n' + codexDefinition.replace('status_line = ', 'status_line=') + '\n').replaceAll('\n', '\r\n'),
+    );
+  });
+
+  it('leaves an equivalent Codex status line byte-for-byte intact', async () => {
+    const original =
+      '[tui]\n' + codexDefinition.replaceAll('"', "'").replaceAll(',\n', ', ').replaceAll('\n  ', ' ') + '\n';
+    const path = await put('.codex/config.toml', original);
+    const result = await invoke(['install', 'codex']);
+    expect(result).toMatchObject({ code: 0, stderr: '' });
+    expect(result.stdout).toContain('Already configured');
+    expect(await readFile(path, 'utf-8')).toBe(original);
+  });
+
   it('replaces only the old Codex definition, including a multiline array with quoted brackets', async () => {
     const before = 'text = """\n[tui]\nstatus_line = ["leave this"]\n"""\n["tui"] # heading\n';
     const original = '  "status_line" = [\n  "old ]", # ]\n  "old #",\n  ] # keep this\n';
     const after = 'animations = false\n[[other]]\nstatus_line = ["keep"]\n';
     const path = await put('.codex/config.toml', before + original + after);
-    expect(await invoke(['install', 'codex'])).toMatchObject({ code: 0, stderr: '' });
+    expect(await invoke(['install', 'codex', '--force'])).toMatchObject({ code: 0, stderr: '' });
     expect(await readFile(path, 'utf-8')).toBe(
       before + codexDefinition.replace('status_line = ', '  "status_line" = ') + ' # keep this\n' + after,
     );
@@ -344,7 +379,7 @@ describe('hook install', () => {
       const prefix = String.raw`["t\u0075i"]` + '\n';
       const path = await put('.codex/config.toml', prefix + key + ' = ["old"] # retain\n');
 
-      expect(await invoke(['install', 'codex'])).toMatchObject({ code: 0, stderr: '' });
+      expect(await invoke(['install', 'codex', '--force'])).toMatchObject({ code: 0, stderr: '' });
       expect(await readFile(path, 'utf-8')).toBe(prefix + codexDefinition.replace('status_line', key) + ' # retain\n');
     },
   );

@@ -186,7 +186,7 @@ binary. [Setup and retention](docs/OPERATIONS.md#herdr-workspace-usage-experimen
 ### Status lines
 
 Run `tabane hook install all` to set up Claude Code, Antigravity CLI (agy), and Codex.
-For Claude Code and agy, replacing an existing status line requires `--force`. The installer first saves a mode-600 copy alongside the settings file and prints the timestamped backup path.
+For all three clients, matching settings are left intact. Replacing an existing status line requires `--force`. The installer first saves a mode-`0600` copy alongside the settings file and prints the timestamped backup path.
 Pass `claude`, `agy`, or `codex` to configure one client.
 Use `--dry-run` to preview the settings changes and `--command <bin>` to specify a tabane executable other than `tabane`.
 

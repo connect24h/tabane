@@ -203,7 +203,7 @@ Slack Bot には `chat:write` スコープを付け、投稿先のチャンネ�
 ### ステータスライン
 
 `tabane hook install all` で Claude Code、Antigravity CLI（agy）、Codex のステータスラインを設定する。
-Claude Code と agy の既存設定を置き換えるには `--force` が必要。置き換える前に権限 600 のバックアップを設定ファイルと同じ場所に作り、UTC の時刻を含む保存先を表示する。
+3つの CLI とも、既存設定が同じなら書き込みを行わない。置き換えるには `--force` が必要。置き換える前に権限 `0600` のバックアップを設定ファイルと同じ場所に作り、UTC の時刻を含む保存先を表示する。
 個別に設定するには `claude`、`agy`、`codex` のいずれかを指定する。
 `--dry-run` で設定の変更内容を確認できる。
 tabane の実行ファイル名やパスを指定するには `--command <bin>` を使う。既定値は `tabane`。
