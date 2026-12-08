@@ -23,6 +23,9 @@ Ready-to-edit scheduler templates are in [examples/systemd/tabane-collect.servic
 
 Running `build` every 15 minutes lets the dashboard pick up pushes from other machines quickly without scanning local logs or creating unnecessary writes on the dashboard machine.
 
+Within the recount window, if some logs for a day disappear and new usage on that day brings the recounted total for the source back up to or above the recorded total, `collect` replaces the total and undercounts by the missing usage.
+The ledger stores daily usage totals, so detecting this case requires records for individual log files.
+
 ### Changing the collection time zone
 
 For an existing `env`, `collect` keeps using the time zone from its latest month that records one, so retained logs stay on the same days even across a month boundary. When the configured `timeZone` differs, each run reports one warning, also available in `collect --json` under `problems`. An `env` with no saved time zone uses the configuration.
