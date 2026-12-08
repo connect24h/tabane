@@ -137,9 +137,17 @@ async function readSession(file: string, ctx: SourceContext): Promise<SessionRea
     }
     if (line.payload?.type !== 'token_count') continue;
     const totals = line.payload.info?.total_token_usage;
+    const current = totals == null ? null : rawTokens(totals);
+    const delta = current === null ? null : deltaTokens(current, previous);
+    // Advance the baseline even for bad timestamps and pre-window rows. Usage at a bad
+    // timestamp is discarded, so it cannot be attributed to the next valid timestamp.
+    previous = current ?? previous;
+    // Codex includes cached input in input_tokens; split only the resulting usage delta.
+    const tokens = delta === null ? null : { ...delta, input: Math.max(0, delta.input - delta.cachedInput) };
+    const hasUsage = tokens !== null && Object.values(tokens).some((value) => value > 0);
     const at = parseEventTimestamp(line.timestamp);
     if (!isValidEventTimestamp(at, ctx.now)) {
-      if (totals) droppedEvents++;
+      if (hasUsage) droppedEvents++;
       continue;
     }
     const limits = line.payload.rate_limits;
@@ -152,14 +160,7 @@ async function readSession(file: string, ctx: SourceContext): Promise<SessionRea
           note: limits?.rate_limit_reached_type ?? null,
         });
     }
-    if (!totals) continue;
-    const current = rawTokens(totals);
-    const delta = deltaTokens(current, previous);
-    // Codex includes cached input in input_tokens; split only the resulting usage delta.
-    const tokens = { ...delta, input: Math.max(0, delta.input - delta.cachedInput) };
-    // Keep baselines before since so the first included record only contributes new usage.
-    previous = current;
-    if (Object.values(tokens).some((value) => value > 0) && at >= ctx.since)
+    if (hasUsage && at >= ctx.since)
       events.push({ at, model, tokens, costUsd: null, ...(sessionId === undefined ? {} : { sessionId }) });
   }
   return { events, windows, droppedEvents };

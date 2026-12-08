@@ -70,7 +70,7 @@ export function claudeDefaults(options: {
 }
 
 async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): Promise<SourceReading> {
-  let droppedEvents = 0;
+  const invalidIds = new Set<string>();
   const byId = new Map<string, UsageEvent>();
   const seen = new Set<string>();
   for (const dir of new Set(projectsDirs)) {
@@ -84,14 +84,15 @@ async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): 
         lineNumber++;
         const message = line.message;
         if (message?.role !== 'assistant' || !message.usage || message.model === '<synthetic>') continue;
+        const key = message.id ?? line.requestId ?? line.uuid ?? `${file}:${lineNumber}`;
         const at = parseEventTimestamp(line.timestamp);
         if (!isValidEventTimestamp(at, ctx.now)) {
-          droppedEvents++;
+          if (!byId.has(key)) invalidIds.add(key);
           continue;
         }
+        invalidIds.delete(key);
         const model = message.model ?? 'unknown';
         const usage = message.usage;
-        const key = message.id ?? line.requestId ?? line.uuid ?? `${file}:${lineNumber}`;
         // One response spans multiple content blocks with the same message.id. Only its last
         // line carries the final output count; summing the blocks would count the response twice.
         byId.set(key, {
@@ -109,7 +110,7 @@ async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): 
       }
     }
   }
-  return withDroppedEvents({ events: [...byId.values()].filter((event) => event.at >= ctx.since) }, droppedEvents);
+  return withDroppedEvents({ events: [...byId.values()].filter((event) => event.at >= ctx.since) }, invalidIds.size);
 }
 
 function newestEntry(entries: readonly ClaudeStatusEntry[]): ClaudeStatusEntry | undefined {
