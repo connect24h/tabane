@@ -19,7 +19,7 @@ export function expandHome(value: string, homeDir: string, platform: string): st
 async function resolved(path: string): Promise<string> {
   const absolute = resolve(path);
   const missing: string[] = [];
-  for (let current = absolute; ; ) {
+  for (let current = absolute; ;) {
     try {
       return join(await realpath(current), ...missing.reverse());
     } catch {
