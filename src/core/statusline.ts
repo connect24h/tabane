@@ -138,7 +138,7 @@ function zone(percent: number): readonly [string, number] {
 }
 
 function colorize(enabled: boolean) {
-  return (code: number, value: string) => (enabled ? `\u001b[${code}m${value}\u001b[0m` : value);
+  return (code: number | string, value: string) => (enabled ? `\u001b[${code}m${value}\u001b[0m` : value);
 }
 
 type Paint = ReturnType<typeof colorize>;
@@ -191,7 +191,7 @@ export function renderStatusline(
   const bar = `[${'#'.repeat(filled)}${'-'.repeat(12 - filled)}]`;
   const [zoneName, zoneColor] = zone(status.percent);
   const line1 = [
-    `${paint(zoneColor, status.model)} ${tokens(status.used ?? 0)}/${status.size === null ? '--' : tokens(status.size)} ${paint(zoneColor, bar)} ${status.percent}% ${paint(zoneColor, zoneName)}`,
+    `${paint(`1;${zoneColor}`, status.model)} ${tokens(status.used ?? 0)}/${status.size === null ? '--' : tokens(status.size)} ${paint(zoneColor, bar)} ${status.percent}% ${paint(zoneColor, zoneName)}`,
     `In:${paint(36, tokens(status.totalIn))} Out:${paint(36, tokens(status.totalOut))}`,
     `Rem:${remaining === null ? '--' : paint(32, tokens(remaining))} ETA:${eta}`,
     state.compactions > 0 ? paint(33, `compact:${state.compactions}`) : '',
