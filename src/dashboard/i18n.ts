@@ -1,3 +1,5 @@
+import type { AccountWindow } from '../core/goals/accounts.ts';
+
 /** Supported dashboard languages. */
 export type Lang = 'en' | 'ja';
 
@@ -15,7 +17,10 @@ const EN = {
   source: 'CLI',
   model: 'Model',
   accountsTitle: 'Account limits',
-  account: 'account {n}/{total}',
+  account: 'account {n}/{total} ({envs}, name unreported)',
+  unnamedAccount: '{envs} (account name unreported)',
+  accountCandidate: '{name} (candidate, {envs})',
+  allAccounts: 'All accounts',
   allProviders: 'All',
   providers: 'Filter by provider',
   remaining: '{n}% left',
@@ -105,7 +110,10 @@ const JA: Record<keyof typeof EN, string> = {
   source: 'CLI',
   model: 'モデル',
   accountsTitle: 'アカウントの残量',
-  account: 'アカウント{n}/{total}',
+  account: 'アカウント{n}/{total}（{envs}、名前の報告なし）',
+  unnamedAccount: '{envs}（アカウント名の報告なし）',
+  accountCandidate: '{name}（候補、{envs}）',
+  allAccounts: 'アカウント合算',
   allProviders: 'すべて',
   providers: 'CLI で絞り込む',
   remaining: '残り {n}%',
@@ -248,14 +256,19 @@ export function sourceLabel(source: string, lang: Lang): string {
   }
 }
 
+/** Displays a reported name, a named candidate or the locations reporting the quota. */
 export function accountLabel(
-  account: { readonly accountLabel?: string; readonly account: number; readonly accounts: number },
+  account: Pick<AccountWindow, 'accountLabel' | 'accountCandidate' | 'account' | 'accounts' | 'envs'>,
   lang: Lang,
-): string | undefined {
-  return (
-    account.accountLabel ??
-    (account.accounts > 1 ? label(messages(lang).account, { n: account.account, total: account.accounts }) : undefined)
-  );
+): string {
+  if (account.accountLabel !== undefined) return account.accountLabel;
+  const t = messages(lang);
+  const envs = account.envs.toSorted().join(' / ');
+  if (account.accountCandidate !== undefined)
+    return label(t.accountCandidate, { name: account.accountCandidate, envs });
+  return account.accounts > 1
+    ? label(t.account, { n: account.account, total: account.accounts, envs })
+    : label(t.unnamedAccount, { envs });
 }
 /** Displays a window in the vocabulary of the selected language. */
 export function windowLabel(window: string, lang: Lang): string {

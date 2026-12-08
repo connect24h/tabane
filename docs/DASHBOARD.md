@@ -19,9 +19,9 @@ A card shows the remaining quota alongside the used percentage. When tabane can 
 
 ### Account labels and shared locations
 
-Set `sources.claude.account` or `sources.codex.account` for one account per collector, or use the corresponding `accounts` list for multiple profiles. Run Claude's status-line hook with `tabane hook claude-statusline --account <label>` or set `TABANE_ACCOUNT` for the hook process. Use the same pseudonym wherever a provider account is shared. See [multi-account setup](OPERATIONS.md#multiple-claude-or-codex-accounts).
+Set `sources.claude.account` or `sources.codex.account` for one account per collector, or use the corresponding `accounts` list for multiple profiles. Run Claude's status-line hook with `tabane hook claude-statusline --account <label>` or set `TABANE_ACCOUNT` for the hook process. Use the same pseudonym wherever a provider account is shared. Collectors send the pseudonym to the dashboard through the encrypted ledger. See [multi-account setup](OPERATIONS.md#multiple-claude-or-codex-accounts).
 
-For readings without a label, tabane first tracks active cycles per work location. It then compares their latest readings within the same CLI and window, using reset times within five minutes and compatible usage to infer shared accounts. Multiple inferred accounts are numbered (`account 1/2`, `account 2/2`). Each card shows the primary observation's location and age alongside the locations using the quota.
+For readings without a label, tabane tracks active cycles per work location. It compares the latest readings within the same CLI and window, using reset times within five minutes and compatible usage to infer shared accounts. The heading names the reporting locations and adds a number when it needs to distinguish multiple accounts. When an identical reset time and nearby usage identify one named candidate, the heading labels it as a candidate. Each account keeps its own quota and history. The card footer shows the primary observation's location and age.
 
 ### Bar colours and pace marker
 

@@ -309,4 +309,25 @@ describe('accountWindows', () => {
     expect(accountWindows([], now, 90)).toEqual([]);
     expect(accountWindows([month('one', [{ observedAt: '2026-12-05T00:00:00Z' }])], now, 90)).toEqual([]);
   });
+
+  it('suggests an alias only when a unique named account supports the unlabelled usage', () => {
+    const named = [
+      { account: 'primary', observedAt: '2026-12-04T10:40:00Z', usedPercent: 37 },
+      { account: 'primary', observedAt: '2026-12-04T11:20:00Z', usedPercent: 45 },
+    ];
+    const anonymous = month('workstation', [{}, { usedPercent: 80, observedAt: '2026-12-04T10:50:00Z' }]);
+    const result = accountWindows([month('server', named), anonymous], now, 90);
+    expect(result).toHaveLength(3);
+    const matching = result.find(({ usedPercent }) => usedPercent === 40);
+    expect(matching?.accountCandidate).toBe('primary');
+    expect(matching?.accountLabel).toBeUndefined();
+    expect(result.find(({ usedPercent }) => usedPercent === 80)?.accountCandidate).toBeUndefined();
+
+    const ambiguous = accountWindows(
+      [month('server', [...named, ...named.map((reading) => ({ ...reading, account: 'secondary' }))]), anonymous],
+      now,
+      90,
+    );
+    expect(ambiguous.find(({ usedPercent }) => usedPercent === 40)?.accountCandidate).toBeUndefined();
+  });
 });

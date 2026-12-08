@@ -16,6 +16,7 @@ export { RESET_TOLERANCE_MS } from '../limit-cycles.ts';
 /** Account observations older than six hours are no longer considered fresh. */
 export const ACCOUNT_STALE_MS = 6 * 60 * 60 * 1000;
 const WEEK_MINUTES = 7 * 24 * 60;
+const ALIAS_EVIDENCE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** The largest observed usage in a reset cycle, including whether that cycle is still running. */
 export interface WeeklyCycle {
@@ -30,6 +31,8 @@ export interface AccountWindow extends Omit<WindowStatus, 'usedPercent'> {
   readonly account: number;
   readonly accounts: number;
   readonly accountLabel?: Id;
+  /** A display suggestion from matching quota observations, never used to merge accounts. */
+  readonly accountCandidate?: Id;
   readonly envs: readonly string[];
   readonly observingEnv: string;
   readonly stale: boolean;
@@ -225,6 +228,36 @@ function inferredGroups(observations: Group, now: Date): AccountGroup[] {
   return [{ ...fallback, history: weekly ? inferredHistory(fallback, [], cycles, now) : [] }];
 }
 
+function supportsAlias(observation: SourceObservation, named: Group, now: Date): boolean {
+  const { usedPercent } = observation;
+  if (usedPercent === null || !isLive(observation, now)) return false;
+  const cycle = named.filter(
+    (reading) =>
+      resetDistance(observation, reading) === 0 &&
+      Math.abs(newestReading(observation, reading)) <= ALIAS_EVIDENCE_MAX_AGE_MS &&
+      reading.usedPercent !== null,
+  );
+  if (cycle.some((reading) => newestReading(reading, observation) === 0 && reading.usedPercent !== usedPercent))
+    return false;
+  if (
+    cycle.some(
+      (reading) =>
+        Math.abs(newestReading(observation, reading)) <= RESET_TOLERANCE_MS && reading.usedPercent === usedPercent,
+    )
+  )
+    return true;
+
+  const ordered = cycle.toSorted(newestFirst);
+  const before = ordered.find((reading) => newestReading(reading, observation) > 0)?.usedPercent;
+  const after = ordered.findLast((reading) => newestReading(reading, observation) < 0)?.usedPercent;
+  return before != null && after != null && before <= usedPercent && usedPercent <= after;
+}
+
+function suggestAccountAlias(latest: Group, named: ReadonlyMap<Id, Group>, now: Date): Id | undefined {
+  const matches = [...named].filter(([, records]) => latest.every((reading) => supportsAlias(reading, records, now)));
+  return matches.length === 1 ? matches[0]?.[0] : undefined;
+}
+
 /** Evaluates named accounts and infers unlabelled accounts from their reset cycles. */
 export function accountWindows(
   months: readonly LedgerMonth[],
@@ -251,7 +284,12 @@ export function accountWindows(
             : [],
       }));
       const ordered = [...groups, ...inferred]
-        .map(({ latest, history }) => evaluateGroup(latest, history, now, warnPercent))
+        .map(({ latest, history }) => {
+          const window = evaluateGroup(latest, history, now, warnPercent);
+          const accountCandidate =
+            window.accountLabel === undefined ? suggestAccountAlias(latest, named, now) : undefined;
+          return accountCandidate === undefined ? window : { ...window, accountCandidate };
+        })
         .sort(
           (a, b) =>
             Date.parse(b.observedAt) - Date.parse(a.observedAt) ||

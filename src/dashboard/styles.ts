@@ -83,13 +83,14 @@ section, .scroll-x { min-width: 0; max-width: 100%; }
 .provider-filter { margin-bottom: 10px; }
 .lim-card { display: flex; flex-direction: column; }
 .limit-head, .limit-usage, .short-usage { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-.limit-head { align-items: center; margin-bottom: 12px; }
-.limit-head h3 { display: inline-flex; align-items: center; gap: 6px; margin: 0; min-width: 0; font-size: 14px; }
+.limit-head { align-items: flex-start; margin-bottom: 12px; }
+.limit-head h3 { flex: 1 1 0; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.limit-provider { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.limit-account { display: block; margin-top: 3px; font-size: 16px; }
 .cli-chip, .env-dot { display: inline-block; flex-shrink: 0; }
 .cli-chip { width: 9px; height: 9px; border-radius: 3px; }
 .env-dot { width: 7px; height: 7px; border-radius: 50%; }
 .badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
-.badge.account { background: var(--surface-2); }
 .badge.status { margin-inline-start: auto; }
 .badge.ok { --state: var(--ok); }
 .badge.warn, .badge.stale { --state: var(--warn); }
@@ -108,6 +109,7 @@ section, .scroll-x { min-width: 0; max-width: 100%; }
 .limit-meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 3px 8px; }
 .warn-text { color: var(--warn); }
 .short-gauge { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; margin-top: 12px; }
+.short-account { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 .short-gauge .remaining { font-size: 13px; letter-spacing: normal; color: var(--text); }
 .short-gauge .track { height: 4px; margin: 6px 0 0; }
 .lim-src { display: grid; gap: 4px; margin-top: auto; padding-top: 12px; }
