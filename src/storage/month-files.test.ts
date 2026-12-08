@@ -78,7 +78,7 @@ describe('month files', () => {
     expect(await readFile(paths[0]!, 'utf8')).toBe(serializeMonth(month));
     const files = await listMonthFiles(root, month.env);
     expect(await readMonthFile(files[0]!, [], { decrypt })).toEqual(month);
-    expect((await stat(paths[0]!)).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect((await stat(paths[0]!)).mode & 0o777).toBe(0o600);
     expect(await readdir(envDir(root, month.env))).toEqual(['2026-12.json']);
   });
 

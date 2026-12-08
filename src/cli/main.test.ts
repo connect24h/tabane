@@ -426,10 +426,10 @@ describe('CLI', () => {
     await init();
     const output = join(home, 'report.html');
     await writeFile(output, 'old');
-    await chmod(output, 0o644);
+    if (process.platform !== 'win32') await chmod(output, 0o644);
     expect((await invoke(['build', '-o', output])).code).toBe(0);
     expect(await readFile(output, 'utf-8')).toContain('<!doctype html>');
-    expect((await stat(output)).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect((await stat(output)).mode & 0o777).toBe(0o600);
   });
 
   it('previews canonical months without writing storage and collects on demand', async () => {
@@ -463,6 +463,9 @@ describe('CLI', () => {
     const healthy = await invoke(['doctor']);
     expect(healthy.code).toBe(0);
     expect(healthy.stdout).toContain('ok  storage');
+    expect(healthy.stdout).toContain('ok  key');
+    // chmod cannot make a key POSIX group- or world-readable on Windows.
+    if (process.platform === 'win32') return;
     await chmod(join(configDir(ctx.environment), 'machine.key'), 0o644);
     const unhealthy = await invoke(['doctor']);
     expect(unhealthy.code).toBe(1);

@@ -101,7 +101,9 @@ describe('app flow', () => {
     expect(files).toEqual(['2026-12.json.age']);
     const raw = await readFile(join(home, 'ledger', 'data', 'laptop', '2026-12.json.age'));
     expect(raw.includes('claude-opus-5-5')).toBe(false); // encrypted on disk
-    expect((await stat(join(home, 'ledger', 'data', 'laptop', '2026-12.json.age'))).mode & 0o077).toBe(0);
+    if (process.platform !== 'win32') {
+      expect((await stat(join(home, 'ledger', 'data', 'laptop', '2026-12.json.age'))).mode & 0o077).toBe(0);
+    }
 
     const second = await collect(config, context(newCalls(), new Date('2026-12-03T13:00:00Z')));
     expect(second.changed).toEqual([]);
@@ -167,7 +169,7 @@ describe('app flow', () => {
     expect((await watchOnce(withNotify, ctx)).sent).toEqual([]);
   });
 
-  it('refuses a webhook file that other users can read and never prints the URL', async () => {
+  it('checks webhook file permissions only on POSIX and never prints the URL', async () => {
     const calls = newCalls();
     const ctx = context(calls);
     const config = await setUp(ctx);
@@ -180,10 +182,16 @@ describe('app flow', () => {
       ctx,
     );
     const result = await watchOnce({ ...config, notify: { desktop: false, webhookUrlFile: webhookFile } }, ctx);
-    expect(result.sent).toEqual([]);
-    expect(calls.fetches).toEqual([]);
     expect(result.errors.join('\n')).not.toContain('secret-path');
-    if (process.platform !== 'win32') expect(result.errors.join('\n')).toContain('chmod 600');
+    if (process.platform === 'win32') {
+      expect(result.errors).toEqual([]);
+      expect(result.sent).toHaveLength(1);
+      expect(calls.fetches).toHaveLength(1);
+    } else {
+      expect(result.sent).toEqual([]);
+      expect(calls.fetches).toEqual([]);
+      expect(result.errors.join('\n')).toContain('chmod 600');
+    }
   });
 
   it('delivers caution and critical once each, then alerts again after a reset', async () => {

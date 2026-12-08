@@ -19,7 +19,7 @@ it('builds one executable with bundled dependencies and the package version', as
     await copyFile(join(repository, 'scripts/build.mjs'), join(buildRoot, 'scripts/build.mjs'));
     await execute(process.execPath, ['scripts/build.mjs'], { cwd: buildRoot });
     const built = join(buildRoot, 'dist/tabane.mjs');
-    expect((await stat(built)).mode & 0o777).toBe(0o755);
+    if (process.platform !== 'win32') expect((await stat(built)).mode & 0o777).toBe(0o755);
     const content = await readFile(built, 'utf-8');
     expect(content.startsWith('#!/usr/bin/env node\n')).toBe(true);
     expect(content).not.toMatch(/from ["'](?:zod|age-encryption)["']/);
@@ -47,7 +47,10 @@ it('builds one executable with bundled dependencies and the package version', as
       },
     );
     expect(setup.stdout).toContain('Machine public key: age1');
-    expect((await stat(join(temporary, 'config/machine.key'))).mode & 0o777).toBe(0o600);
+    const machineKey = join(temporary, 'config', 'machine.key');
+    const keyInfo = await stat(machineKey);
+    expect(keyInfo.isFile()).toBe(true);
+    if (process.platform !== 'win32') expect(keyInfo.mode & 0o777).toBe(0o600);
     const hook = await new Promise<{ readonly stdout: string; readonly stderr: string }>((resolve, reject) => {
       const child = execFile(
         process.execPath,

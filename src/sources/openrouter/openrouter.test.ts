@@ -155,7 +155,7 @@ describe('files', () => {
   it('reads the key from the environment first, then from a private file', async () => {
     const file = join(dir, 'key');
     await writeFile(file, `${KEY}\n`, { mode: 0o600 });
-    const deps = { variables: {}, platform: 'linux' };
+    const deps = { variables: {}, platform: process.platform };
     const variables = {
       // Synthetic credential used only to distinguish the environment from the file.
       OR_KEY: 'from-env-12345', // gitleaks:allow
@@ -168,8 +168,14 @@ describe('files', () => {
     const file = join(dir, 'key');
     await writeFile(file, `${KEY}\n`, { mode: 0o600 });
     await expect(
-      readCredential({ envName: 'OR_KEY', file }, { variables: { OR_KEY: '  ' }, platform: 'linux' }),
+      readCredential({ envName: 'OR_KEY', file }, { variables: { OR_KEY: '  ' }, platform: process.platform }),
     ).resolves.toBe(KEY);
+  });
+
+  it('reads a key on Windows regardless of the POSIX mode bits', async () => {
+    const file = join(dir, 'key');
+    await writeFile(file, KEY, { mode: 0o644 });
+    await expect(readCredential({ envName: 'OR_KEY', file }, { variables: {}, platform: 'win32' })).resolves.toBe(KEY);
   });
 
   it('refuses a key file others can read, without revealing the key', async () => {

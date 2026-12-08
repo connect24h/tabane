@@ -143,7 +143,7 @@ describe('herdr workspace collection', () => {
       expect(html.toLowerCase()).not.toContain(id);
     }
     const snapshot = join(stateDir(ctx.environment), 'herdr-workspaces.json');
-    expect((await stat(snapshot)).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect((await stat(snapshot)).mode & 0o777).toBe(0o600);
     expect(await readFile(snapshot, 'utf8')).toContain(claudeSession);
     expect(await readdir(directory)).toEqual(['2026-12.json.age']);
 
