@@ -391,15 +391,29 @@ describe('git storage with a local bare remote', () => {
     await writeFile(join(first, 'data/machine-a/2026-11.json.age'), 'synthetic ciphertext');
     await writeFile(join(first, 'data/machine-a/machine.key'), 'synthetic misplaced key');
     await writeFile(join(first, 'data/machine-a/notes.txt'), 'synthetic notes');
+    for (const suffix of ['.key', '.bak', '~']) {
+      await writeFile(join(first, 'data', 'machine-a', '2026-12.json' + suffix), 'synthetic fixture');
+    }
+    await mkdir(join(first, 'data/machine-a/2026-10.json'));
+    await writeFile(join(first, 'data/machine-a/2026-10.json/nested'), 'synthetic fixture');
     expect(await store.publish('machine-a', 'synthetic', ['2026-12.json', '2026-11.json.age'])).toBe(true);
-    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: first })).stdout.trim()).toBe(
+    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: remote })).stdout.trim()).toBe(
       'data/machine-a/2026-11.json.age\ndata/machine-a/2026-12.json',
     );
     await unlink(join(first, 'data/machine-a/2026-11.json.age'));
     expect(await store.publish('machine-a', 'synthetic', [])).toBe(true);
-    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: first })).stdout.trim()).toBe(
+    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: remote })).stdout.trim()).toBe(
       'data/machine-a/2026-12.json',
     );
+  });
+
+  it('publishes an already staged deletion of the last ledger file', async () => {
+    const store = openStore({ type: 'git', path: first }, { run });
+    await write(first, 'machine-a', 'synthetic');
+    expect(await store.publish('machine-a', 'seed', ['2026-12.json'])).toBe(true);
+    await run('git', ['rm', '--', 'data/machine-a/2026-12.json'], { cwd: first });
+    expect(await store.publish('machine-a', 'remove', [])).toBe(true);
+    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: remote })).stdout.trim()).toBe('');
   });
 
   it('does not include an already staged temporary file in a scoped commit', async () => {

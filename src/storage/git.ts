@@ -90,11 +90,27 @@ class GitStore implements Store {
   }
 
   private async publishChanges(env: string, message: string): Promise<boolean> {
-    // Only month ledgers (YYYY-MM.json and .json.age) are published; a misplaced key or note stays untracked.
-    // One pathspec covers both, because git rejects a pathspec that matches nothing.
-    const paths = [`:(glob)data/${env}/[0-9][0-9][0-9][0-9]-[0-9][0-9].json*`];
-    if ((await this.git(env, ['status', '--porcelain', '--untracked-files=all', '--', ...paths])) !== '') {
-      await this.git(env, ['add', '-A', '--', ...paths]);
+    const month = `:(glob)data/${env}/[0-9][0-9][0-9][0-9]-[0-9][0-9].json`;
+    const paths: string[] = [];
+    for (const path of [month, month + '.age']) {
+      const status = await this.git(env, [
+        'status',
+        '--porcelain=v1',
+        '-z',
+        '--untracked-files=all',
+        '--no-renames',
+        '--',
+        path,
+      ]);
+      if (status === '') continue;
+      // Git rejects an unmatched pathspec. A staged deletion is already absent from the index.
+      if (status.split('\0').some((entry) => entry !== '' && !entry.startsWith('D  '))) {
+        await this.git(env, ['add', '-A', '--', path]);
+      }
+      // Staging can clear a change, e.g. a new file that was staged and then removed.
+      if ((await this.git(env, ['diff', '--cached', '--name-only', '--', path])) !== '') paths.push(path);
+    }
+    if (paths.length > 0) {
       // --only prevents an unrelated, already staged file from entering this machine's commit.
       await this.git(env, ['commit', '--quiet', '--only', '-m', message, '--', ...paths]);
     }
