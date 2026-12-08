@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -312,6 +312,21 @@ describe('hook install', () => {
       expect(await readFile(path, 'utf-8')).toBe(prefix + codexDefinition.replace('status_line', key) + ' # retain\n');
     },
   );
+
+  it.skipIf(process.platform === 'win32')('writes through a symlinked settings file and keeps the link', async () => {
+    const target = join(home, 'dotfiles', 'claude-settings.json');
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, '{"model":"synthetic"}\n');
+    const link = join(home, '.claude', 'settings.json');
+    await mkdir(dirname(link), { recursive: true });
+    await symlink(target, link);
+
+    expect(await invoke(['install', 'claude'])).toMatchObject({ code: 0, stderr: '' });
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    const written: unknown = JSON.parse(await readFile(target, 'utf-8'));
+    expect(written).toHaveProperty('model', 'synthetic');
+    expect(written).toHaveProperty('statusLine');
+  });
 
   it('leaves Codex settings untouched when the proposed TOML has conflicting keys', async () => {
     const original = '[tui.status_line]\nsynthetic = true\n';

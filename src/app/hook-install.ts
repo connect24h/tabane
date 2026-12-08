@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseTOML } from 'confbox/toml';
 import { TabaneError } from '../core/errors.ts';
@@ -84,7 +85,8 @@ export async function installHook(
 
   const results: string[] = [];
   for (const { path, before, after } of changes) {
-    if (before !== after) await writePrivateFile(path, after);
+    // Write through a symlinked settings file (dotfiles managers) instead of replacing the link.
+    if (before !== after) await writePrivateFile(await realpath(path).catch(() => path), after);
     results.push((before === after ? 'Already configured ' : 'Configured ') + path + '\n');
   }
   return results;
