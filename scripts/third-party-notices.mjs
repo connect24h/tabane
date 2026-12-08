@@ -1,10 +1,11 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const LICENSE_FILE = /^licen[cs]e(\.(md|txt))?$/i;
 
 /**
- * Returns the package directories (relative to the build root) that contributed files to a bundle,
+ * Returns the package directories (relative to the build root, or absolute when esbuild cannot express
+ * them relatively, as on another Windows drive) that contributed files to a bundle,
  * from the `inputs` of an esbuild metafile. pnpm nests packages, so the last node_modules segment wins.
  * @param {Record<string, unknown>} inputs
  * @returns {string[]} sorted, without duplicates
@@ -31,10 +32,10 @@ export function bundledPackageDirs(inputs) {
 export async function readBundledPackages(root, dirs) {
   const packages = await Promise.all(
     dirs.map(async (dir) => {
-      const manifest = JSON.parse(await readFile(join(root, dir, 'package.json'), 'utf-8'));
-      const file = (await readdir(join(root, dir))).find((entry) => LICENSE_FILE.test(entry));
+      const manifest = JSON.parse(await readFile(join(resolve(root, dir), 'package.json'), 'utf-8'));
+      const file = (await readdir(resolve(root, dir))).find((entry) => LICENSE_FILE.test(entry));
       if (file === undefined) throw new Error(`No licence file in bundled package ${manifest.name} (${dir})`);
-      const text = (await readFile(join(root, dir, file), 'utf-8')).trim();
+      const text = (await readFile(join(resolve(root, dir), file), 'utf-8')).trim();
       return { name: manifest.name, version: manifest.version, license: manifest.license ?? 'UNKNOWN', text };
     }),
   );

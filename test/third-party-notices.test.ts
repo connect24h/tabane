@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { describe, expect, it } from 'vitest';
@@ -18,6 +21,20 @@ describe('third-party notices', () => {
       'node_modules/.pnpm/@noble+hashes@2.0.1/node_modules/@noble/hashes',
       'node_modules/.pnpm/zod@4.6.7/node_modules/zod',
     ]);
+  });
+
+  it('reads packages given by absolute paths, as esbuild reports inputs on another drive', async () => {
+    const temporary = await mkdtemp(join(tmpdir(), 'tabane-notices-'));
+    try {
+      const dir = join(temporary, 'node_modules', 'example');
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, 'package.json'), JSON.stringify({ name: 'example', version: '1.2.3', license: 'MIT' }));
+      await writeFile(join(dir, 'LICENSE'), 'MIT License\n');
+      const packages = await readBundledPackages(join(temporary, 'elsewhere'), [dir]);
+      expect(packages).toEqual([{ name: 'example', version: '1.2.3', license: 'MIT', text: 'MIT License' }]);
+    } finally {
+      await rm(temporary, { recursive: true, force: true });
+    }
   });
 
   it('covers every package in the real bundle with its version and licence text', async () => {
