@@ -5,12 +5,12 @@ import { lstat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
-import { idSchema } from '../../core/usage.ts';
 import type { Id, LimitSnapshot, LimitWindow, UsageEvent } from '../../core/usage.ts';
 import { findFiles, readJsonFile, readJsonLines } from '../files.ts';
 import type { Source, SourceContext } from '../source.ts';
 import { decodeAgyUsage } from './protobuf.ts';
 import {
+  agyAccountNameSchema,
   agyStatusEntries,
   agyStatusFileSchema,
   hasRecentAgyWindow,
@@ -72,6 +72,8 @@ export interface AgySourceOptions {
   /** Legacy paths, or shared snapshots to be matched by account when profiles are supplied. */
   readonly snapshotPaths?: readonly string[] | undefined;
   readonly account?: Id | undefined;
+  /** A configured default account label eligible to appear in readings from shared snapshots. */
+  readonly accountAlias?: Id | undefined;
   readonly profiles?: readonly AgyAccountProfile[] | undefined;
 }
 
@@ -185,6 +187,7 @@ function repeatedPaths(paths: readonly string[]): ReadonlySet<string> {
 async function readLimits(
   profiles: readonly AgyAccountProfile[],
   sharedPaths: readonly string[],
+  registered: ReadonlySet<Id>,
   ctx: SourceContext,
 ): Promise<LimitSnapshot> {
   const files = new Map<string, ReadonlyMap<string | null, AgyStatusEntry>>();
@@ -238,7 +241,11 @@ async function readLimits(
       entries.push(withAccount(logLimits, profile.name));
     }
   }
-  return combineLimits(entries);
+  return combineLimits(
+    entries.map(({ account, ...entry }) =>
+      account !== undefined && registered.has(account) ? { ...entry, account } : entry,
+    ),
+  );
 }
 
 /** Creates an Antigravity source using read-only SQLite, estimated protobuf usage, and quota snapshots/logs. */
@@ -250,17 +257,20 @@ export function createAgySource(options: AgySourceOptions): Source {
       : [{ name: options.account, baseDir: options.baseDir, snapshotPaths: options.snapshotPaths ?? [] }])
   ).map((profile) => ({
     ...profile,
-    name: idSchema.safeParse(profile.name).data,
+    name: agyAccountNameSchema.safeParse(profile.name).data,
     snapshotPaths: [...profile.snapshotPaths],
   }));
   const sharedPaths = options.profiles === undefined ? [] : [...(options.snapshotPaths ?? [])];
   const baseDirs = profiles.map((profile) => profile.baseDir);
+  const registered = new Set(profiles.flatMap(({ name }) => (name === undefined ? [] : [name])));
+  const alias = agyAccountNameSchema.safeParse(options.accountAlias);
+  if (alias.success) registered.add(alias.data);
   return {
     id: 'agy',
     async read(ctx) {
       ctx.signal.throwIfAborted();
       const events = await readEvents(baseDirs, ctx);
-      const limits = await readLimits(profiles, sharedPaths, ctx);
+      const limits = await readLimits(profiles, sharedPaths, registered, ctx);
       return { events, limits };
     },
   };

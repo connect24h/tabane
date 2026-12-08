@@ -69,6 +69,7 @@ function builtinSources(config: Config, ctx: AppContext): Source[] {
             ? defaultSnapshots
             : [agy.snapshot, ...defaultSnapshots],
         account: agy.account,
+        accountAlias: config.accountAliases[config.env]?.agy,
         profiles: agy.accounts?.map(({ name, dir, snapshot }) => ({
           name,
           baseDir: dir ?? defaults.baseDir,

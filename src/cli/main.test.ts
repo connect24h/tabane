@@ -142,6 +142,51 @@ describe('CLI', () => {
     expect(html).toContain('<span class="limit-account">gemini-primary</span>');
   });
 
+  it.each([['sk', 'a'.repeat(16)].join('-'), 'synthetictoken'])(
+    'keeps unregistered Antigravity labels out of status, ledger and HTML',
+    async (account) => {
+      const snapshot = join(home, 'quota.json');
+      const manifest = join(home, 'sources.json');
+      await writeFile(manifest, JSON.stringify({ agy: { snapshot } }));
+      await writeFile(
+        snapshot,
+        JSON.stringify({
+          account,
+          observedAt: '2026-12-03T12:00:00Z',
+          quota: { 'gemini-5h': { remaining_fraction: 0.9, reset_time: '2026-12-03T15:00:00Z' } },
+        }),
+      );
+      expect(
+        (
+          await invoke([
+            'init',
+            '--env',
+            'laptop',
+            '--storage',
+            'folder',
+            '--path',
+            join(home, 'ledger'),
+            '--source-config',
+            manifest,
+          ])
+        ).code,
+      ).toBe(0);
+
+      const status = await invoke(['status']);
+      expect(status.stdout).toContain('agy 5h');
+      expect(status.stdout).not.toContain(account);
+      expect((await invoke(['collect', '--no-publish'])).code).toBe(0);
+      const { months } = await loadDashboardInput(await loadAppConfig(ctx), ctx);
+      const window = months[0]?.limits['2026-12-03']?.agy?.[0];
+      expect(window?.usedPercent).toBe(10);
+      expect(window?.account).toBeUndefined();
+
+      const report = join(home, 'report.html');
+      expect((await invoke(['build', '-o', report])).code).toBe(0);
+      expect(await readFile(report, 'utf-8')).not.toContain(account);
+    },
+  );
+
   it('reports an unlabelled quota at collection when setup skipped the account name', async () => {
     await init();
     await invoke(

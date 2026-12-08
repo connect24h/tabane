@@ -6,6 +6,24 @@ export const RESERVED_OBJECT_KEYS: ReadonlySet<string> = new Set(['__proto__', '
 /** Built-in source ids that declarative sources and plugins may not replace. */
 export const RESERVED_SOURCE_IDS: ReadonlySet<string> = new Set(['claude', 'codex', 'agy', 'grok', 'openrouter']);
 
+/**
+ * Shapes of credentials a tabane user is likely to have at hand. No config field takes a URL, so
+ * any URL is treated as a possible webhook (Slack and Discord webhook URLs are bearer secrets).
+ */
+const SECRET_PATTERNS: readonly RegExp[] = [
+  /AGE-SECRET-KEY-1/i,
+  /\bsk-[A-Za-z0-9_-]{16,}/,
+  /\bxai-[A-Za-z0-9]{16,}/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}/,
+  /\bxoxb-[A-Za-z0-9-]{16,}/,
+  /\b[a-z][a-z0-9+.-]*:\/\//i,
+];
+
+/** Recognizes common credential formats and URLs that could carry bearer secrets. */
+export function isSecretLike(value: string): boolean {
+  return SECRET_PATTERNS.some((pattern) => pattern.test(value));
+}
+
 /** Named rclone remotes only; whitespace, control characters and option-like names are refused. */
 export const rcloneRemoteSchema = z
   .string()

@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { stateDir } from '../config/paths.ts';
 import {
+  agyAccountNameSchema,
   agyStatusEntries,
   agyStatusFileSchema,
   hasRecentAgyWindow,
@@ -263,7 +264,8 @@ export async function saveAgyStatus(
   const known = snapshot.windows.filter((w) => w.usedPercent !== null);
   if (known.length === 0) return false;
   const account =
-    idSchema.safeParse(options.account).data ?? idSchema.safeParse(ctx.environment.variables.TABANE_ACCOUNT).data;
+    agyAccountNameSchema.safeParse(options.account).data ??
+    agyAccountNameSchema.safeParse(ctx.environment.variables.TABANE_ACCOUNT).data;
 
   const path = agySnapshotPath(ctx);
   const lock = await lockSnapshot(path);

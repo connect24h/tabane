@@ -3,6 +3,7 @@
 // Origin: Antigravity CLI status-line spec, `agy usage --json`, and local logs, checked 2026-12-05.
 import { basename } from 'node:path';
 import { z } from 'zod';
+import { isSecretLike } from '../../core/rules.ts';
 import { idSchema, type Id, type LimitSnapshot } from '../../core/usage.ts';
 import { findFiles, readJsonFile, readLines } from '../files.ts';
 
@@ -31,9 +32,13 @@ const bucketEntrySchema = z.object({
 const usageBucketSchema = bucketEntrySchema.extend({
   id: z.string().min(1),
 });
+
+/** Accepts an account pseudonym only if it also passes the shared credential-format check. */
+export const agyAccountNameSchema = idSchema.refine((name) => !isSecretLike(name));
+
 const statusInputSchema = z.object({
   observedAt: z.string().optional(),
-  account: idSchema.optional().catch(undefined),
+  account: agyAccountNameSchema.optional().catch(undefined),
   quota: z.record(z.string(), bucketEntrySchema).nullish(),
   command: z
     .object({
