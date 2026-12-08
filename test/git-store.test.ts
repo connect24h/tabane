@@ -416,6 +416,17 @@ describe('git storage with a local bare remote', () => {
     expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: remote })).stdout.trim()).toBe('');
   });
 
+  it('leaves ignored plaintext months out of encrypted-only publication', async () => {
+    const deps = { run, encryptedOnly: true };
+    const store = openStore({ type: 'git', path: first }, deps);
+    await write(first, 'machine-a', 'synthetic plaintext');
+    await writeFile(join(first, 'data/machine-a/2026-11.json.age'), 'synthetic ciphertext');
+    expect(await store.publish('machine-a', 'synthetic', ['2026-11.json.age'])).toBe(true);
+    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: remote })).stdout.trim()).toBe(
+      'data/machine-a/2026-11.json.age',
+    );
+  });
+
   it('warns about tracked non-ledger files in the current env even on a no-op publish', async () => {
     const legacyKey = 'data/machine-a/machine.key';
     const misplaced = [legacyKey, 'data/machine-a/nested/2026-12.json', 'data/machine-a/old copy.bak'];

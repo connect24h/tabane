@@ -52,16 +52,28 @@ export interface CollectResult {
   readonly problems: readonly string[];
 }
 
-async function readOwnMonths(config: Config, identities: readonly string[]) {
+async function readOwnMonths(config: Config, identities: readonly string[], encryptedOnly: boolean) {
   const months: Record<string, LedgerMonth> = {};
   const plainMonths: string[] = [];
-  for (const file of await listMonthFiles(config.storage.path, config.env)) {
+  const skippedMonths = new Set<string>();
+  const problems: string[] = [];
+  const files = await listMonthFiles(
+    config.storage.path,
+    config.env,
+    encryptedOnly
+      ? (problem, month) => {
+          if (month !== undefined) skippedMonths.add(month);
+          problems.push(problem);
+        }
+      : undefined,
+  );
+  for (const file of files) {
     // An unreadable month throws: overwriting it would destroy history that cannot be recounted.
     const month = await readMonthFile(file, identities, { decrypt });
     months[month.month] = month;
     if (!file.encrypted) plainMonths.push(month.month);
   }
-  return { months, plainMonths };
+  return { months, plainMonths, skippedMonths, problems };
 }
 
 interface CollectionRun extends CollectOptions {
@@ -103,7 +115,13 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
     recipients = [...new Set([...config.encryption.recipients, own])];
   }
 
-  const { months: existing, plainMonths } = await readOwnMonths(config, identities);
+  const encryptedOnly = config.encryption.enabled && !config.encryption.allowPlaintextMigration;
+  const {
+    months: existing,
+    plainMonths,
+    skippedMonths,
+    problems: storageProblems,
+  } = await readOwnMonths(config, identities, encryptedOnly);
   // Rebucketing retained logs can add a second copy on an adjacent day or month.
   const recordedZone = Object.keys(existing)
     .sort()
@@ -130,7 +148,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const aliases = config.accountAliases[config.env];
   const failures: SourceFailure[] = [];
   const droppedEvents: Record<Id, number> = {};
-  const problems = [...built.problems];
+  const problems = [...built.problems, ...storageProblems];
   if (timeZone !== config.timeZone) {
     problems.push(
       `Keeping ledger timeZone ${timeZone} for ${config.env} (configured: ${config.timeZone}) to avoid counting logs twice`,
@@ -175,11 +193,14 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
     ]),
   ].sort();
   const allowIdleHeartbeat = write && (events.size > 0 || (outcomes.length === 0 && built.problems.length === 0));
-  const { months, changed } = withCollectionHeartbeat(
+  const plan = withCollectionHeartbeat(
     { months: merged.months, changed: rewrites },
     { env: config.env, now, timeZone },
     allowIdleHeartbeat,
   );
+  const { months } = plan;
+  // Creating an encrypted sibling would hide unmigrated history from the opt-in reader.
+  const changed = plan.changed.filter((month) => !skippedMonths.has(month));
   const markedMonths = { ...months };
   if (events.has('agy')) {
     for (const key of changed) {
@@ -199,7 +220,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
           config.env,
           recipients === null
             ? { months: markedMonths, changed, recipients: null }
-            : { months: markedMonths, changed, recipients, encrypt },
+            : { months: markedMonths, changed, recipients, encrypt, preservePlaintext: encryptedOnly },
         );
 
   const published = publish

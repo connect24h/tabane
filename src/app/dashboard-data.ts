@@ -47,12 +47,16 @@ export async function loadDashboardInput(
   const identities = await dashboardIdentities(config, ctx);
   const months: LedgerMonth[] = [];
   const problems: string[] = [];
+  const encryptedOnly = config.encryption.enabled && !config.encryption.allowPlaintextMigration;
+  const warnIgnoredPlaintext = encryptedOnly ? (problem: string) => problems.push(problem) : undefined;
   const envs = await listEnvs(config.storage.path);
   if (envs.length > MAX_ENVS)
     problems.push(`${envs.length - MAX_ENVS} machine folders over the limit of ${MAX_ENVS} were skipped`);
   for (const env of envs.slice(0, MAX_ENVS)) {
     // Newest months first, so the limit drops the oldest history rather than the current month.
-    const files = [...(await listMonthFiles(config.storage.path, env))].sort((a, b) => b.month.localeCompare(a.month));
+    const files = [...(await listMonthFiles(config.storage.path, env, warnIgnoredPlaintext))].sort((a, b) =>
+      b.month.localeCompare(a.month),
+    );
     if (files.length > MAX_MONTHS_PER_ENV) {
       problems.push(
         `${env}: ${files.length - MAX_MONTHS_PER_ENV} months over the limit of ${MAX_MONTHS_PER_ENV} were skipped`,

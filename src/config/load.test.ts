@@ -103,6 +103,7 @@ describe('parseConfig', () => {
     expect(config.storage).toEqual({ type: 'folder', path: '/home/user/Sync/tabane' });
     expect(config.encryption).toEqual({
       enabled: true,
+      allowPlaintextMigration: false,
       recipients: [RECIPIENT],
       identityFile: '/home/user/.config/tabane/key.txt',
     });

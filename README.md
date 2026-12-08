@@ -269,6 +269,7 @@ OpenRouter is opt-in. This configuration enables it in `credits` mode.
 - tabane contacts configured storage, enabled source APIs, and configured notification destinations. It sends no telemetry.
 - Keys, config and output files are created with mode 600; key and webhook files that other users can
   read are refused.
+- When encryption is enabled, tabane skips plaintext month files and warns by filename. To migrate trusted plaintext history, temporarily set `encryption.allowPlaintextMigration` to `true` before collecting and remove the setting once the files are encrypted.
 - The dashboard loads nothing external and escapes every value from storage. The local server only
   answers 127.0.0.1 / localhost requests that carry the random token it printed at start.
 

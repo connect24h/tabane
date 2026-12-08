@@ -119,6 +119,21 @@ describe('rclone storage', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it('leaves ignored plaintext months out of encrypted-only publication', async () => {
+    await createLocalMonth(root);
+    const local = join(root, 'data', 'machine-a');
+    await writeFile(join(local, '2026-11.json'), 'synthetic plaintext');
+    const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+    const deps = { run, encryptedOnly: true };
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, deps);
+    expect(await store.publish('machine-a', 'synthetic', ['2026-12.json.age'])).toBe(true);
+    expect(run).toHaveBeenCalledExactlyOnceWith(
+      'rclone',
+      ['copy', '--include', '/2026-12.json.age', '--', local, 'synthetic:data/machine-a'],
+      { env: {} },
+    );
+  });
+
   it('ignores a missing remote directory on every sync but never on publish', async () => {
     const missing = Object.assign(new Error('synthetic'), { stderr: 'directory not found' });
     const run = vi.fn<StoreDeps['run']>().mockRejectedValue(missing);

@@ -45,6 +45,7 @@ async function setUp(options: InitOptions, ctx: AppContext) {
   const config = await loadConfig(configPath, { ...ctx.environment, localTimeZone: ctx.localTimeZone });
   expect(config.encryption).toEqual({
     enabled: true,
+    allowPlaintextMigration: false,
     recipients: [options.dashboardRecipient],
     identityFile: machineKeyFile,
   });

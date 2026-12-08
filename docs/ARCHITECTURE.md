@@ -168,6 +168,7 @@ Each month file holds one JSON document. It is stored as `data/<env>/<YYYY-MM>.j
 ## Encryption
 
 - age with X25519 keys, compatible with the `age` command-line tool.
+- With encryption enabled, tabane skips plaintext month files and names them in warnings, leaving a month that exists only in plaintext untouched. Set `encryption.allowPlaintextMigration` to `true` before collecting to read and encrypt trusted legacy months, then remove the setting after migration.
 - Each machine encrypts to two recipients: the dashboard key and its own key. The dashboard reads
   everything; a machine can read only its own files, which it needs to merge new days.
 - A stolen machine key exposes that machine's own usage and nothing else. A stolen storage

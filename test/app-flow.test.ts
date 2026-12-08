@@ -427,7 +427,7 @@ describe('app flow', () => {
     await expect(readdir(join(home, 'cfg', 'tabane'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('migrates every unchanged plaintext month when encryption is enabled', async () => {
+  it('migrates every unchanged plaintext month when explicitly enabled', async () => {
     const ctx = context(newCalls());
     const config = await setUp(ctx);
     await writeClaudeLog(home, [
@@ -437,7 +437,9 @@ describe('app flow', () => {
     const plain: Config = { ...config, encryption: { enabled: false } };
     await collect(plain, ctx);
     expect((await collect(plain, ctx)).changed).toEqual([]);
-    const result = await collect(config, ctx);
+    if (!config.encryption.enabled) throw new Error('Expected encryption');
+    const migration: Config = { ...config, encryption: { ...config.encryption, allowPlaintextMigration: true } };
+    const result = await collect(migration, ctx);
     expect(result.changed).toEqual(['2026-11', '2026-12']);
     expect(await readdir(join(home, 'ledger', 'data', 'laptop'))).toEqual(['2026-11.json.age', '2026-12.json.age']);
     const dashboard = await loadDashboardInput({ ...config, encryption: { enabled: false } }, ctx);

@@ -10,5 +10,9 @@ export function storageConfigOf(config: Config): StorageConfig {
 /** Opens configured storage with the caller's process runner and environment. */
 export function openConfiguredStore(config: Config, ctx: AppContext): Store {
   // git needs HOME, PATH and SSH_AUTH_SOCK to push; the git backend strips identity variables itself.
-  return openStore(storageConfigOf(config), { run: ctx.run, env: ctx.environment.variables });
+  return openStore(storageConfigOf(config), {
+    run: ctx.run,
+    env: ctx.environment.variables,
+    encryptedOnly: config.encryption.enabled && !config.encryption.allowPlaintextMigration,
+  });
 }

@@ -254,6 +254,51 @@ describe('CLI', () => {
     });
   });
 
+  it('ignores a plaintext month in encrypted storage until migration is enabled', async () => {
+    expect((await init()).code).toBe(0);
+    const dir = join(home, 'ledger', 'data', 'laptop');
+    await mkdir(dir, { recursive: true });
+    const days = {
+      '2026-12-01': {
+        claude: { synthetic: { input: 9876, cachedInput: 0, cacheWrite: 0, output: 0, events: 1, costUsd: null } },
+      },
+    };
+    await writeFile(
+      join(dir, '2026-12.json'),
+      JSON.stringify({
+        version: 1,
+        env: 'laptop',
+        month: '2026-12',
+        updatedAt: '2026-12-01T10:00:00Z',
+        days,
+        limits: {},
+      }),
+    );
+    const dashboard = async () => loadDashboardInput(await loadAppConfig(ctx), ctx);
+    expect(await dashboard()).toMatchObject({
+      months: [],
+      problems: [expect.stringContaining('laptop/2026-12.json')],
+    });
+    const skipped = await invoke(['collect', '--no-publish', '--json']);
+    expect(skipped.code).toBe(0);
+    expect(JSON.parse(skipped.stdout)).toMatchObject({
+      changed: [],
+      problems: [expect.stringContaining('laptop/2026-12.json')],
+    });
+    const configPath = appConfigPath(ctx);
+    await writeFile(
+      configPath,
+      (await readFile(configPath, 'utf8')).replace(
+        '"encryption": {',
+        '"encryption": { "allowPlaintextMigration": true,',
+      ),
+    );
+    expect((await dashboard()).months).toContainEqual(expect.objectContaining({ month: '2026-12', days }));
+    expect((await invoke(['collect', '--no-publish'])).code).toBe(0);
+    await expect(stat(join(dir, '2026-12.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await dashboard()).months).toContainEqual(expect.objectContaining({ month: '2026-12', days }));
+  });
+
   it('asks for account names when setting up in a terminal and keeps the selected labels', async () => {
     const prompt = vi.fn((question: string) => Promise.resolve(question.includes('Claude') ? 'team' : ''));
     const result = await invoke(
