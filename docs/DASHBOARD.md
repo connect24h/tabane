@@ -131,7 +131,7 @@ Items listed here include:
 - **Stopped machines** show as `{env}: no collection for {hours} h (last {at})`. The elapsed hours are rounded down and the last collection time uses `YYYY-MM-DD HH:mm` in `timeZone`.
 - **Unreadable month files**: files that failed age decryption, JSON/schema parsing, size checks, or path verification.
 - **Duplicate plaintext files**: stray `<YYYY-MM>.json` files ignored because an encrypted `<YYYY-MM>.json.age` file exists for the same month.
-- **Safety cap notices**: skipped machine folders beyond `100` or months beyond `240` per machine.
+- **Safety cap notices**: skipped machine folders beyond `100`, months beyond `240` per machine, or month files beyond `64 MiB` read in total for one page. Every machine's newest month is read first, so the oldest history is dropped first; the notice names the first skipped machine and month.
 
 ## What the dashboard deliberately does not show
 

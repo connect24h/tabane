@@ -1,5 +1,6 @@
 import type { ErrorCode } from '../core/errors.ts';
 import { errorMessage, TabaneError } from '../core/errors.ts';
+import { terminalSafeText } from '../core/terminal-text.ts';
 import type { CliIO } from './io.ts';
 
 const HINTS: Readonly<Record<ErrorCode, string>> = {
@@ -13,12 +14,15 @@ const HINTS: Readonly<Record<ErrorCode, string>> = {
   SOURCE_FAILED: 'Check that the source logs or credentials are readable.',
 };
 
-/** Prints an actionable error, with a stack only when explicitly requested. */
+/**
+ * Prints an actionable error, with a stack only when explicitly requested. Unexpected messages can quote
+ * file names or other input, so terminal control characters are removed before printing.
+ */
 export function printError(error: unknown, io: CliIO): void {
   const message = error instanceof TabaneError ? error.message : `unexpected error: ${errorMessage(error)}`;
-  io.stderr.write(`tabane: ${message}\n`);
+  io.stderr.write(`tabane: ${terminalSafeText(message)}\n`);
   if (error instanceof TabaneError) io.stderr.write(`Hint: ${HINTS[error.code]}\n`);
   if (io.context.environment.variables.TABANE_DEBUG === '1' && error instanceof Error && error.stack) {
-    io.stderr.write(`${error.stack}\n`);
+    io.stderr.write(`${terminalSafeText(error.stack)}\n`);
   }
 }

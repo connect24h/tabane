@@ -5,7 +5,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { decrypt, encrypt, generateKeyPair } from '../crypto/age.ts';
 import type { LedgerMonth } from '../core/ledger/schema.ts';
 import { serializeMonth } from '../core/ledger/serialize.ts';
-import { envDir, listEnvs, listMonthFiles, MAX_FILE_BYTES, readMonthFile, writeMonths } from './month-files.ts';
+import {
+  envDir,
+  listEnvs,
+  listMonthFiles,
+  MAX_FILE_BYTES,
+  readMonthFile,
+  ReadLimitError,
+  writeMonths,
+} from './month-files.ts';
 
 const month: LedgerMonth = {
   version: 1,
@@ -116,6 +124,29 @@ describe('month files', () => {
       await expect(readMonthFile(file!, [], { decrypt })).rejects.not.toThrow('synthetic-private-content');
     },
   );
+
+  it('charges a shared read budget with every file read, including unreadable ones', async () => {
+    await writeMonths(root, month.env, options);
+    const [file] = await listMonthFiles(root, month.env);
+    const size = (await stat(file!.path)).size;
+    const budget = { remainingBytes: size * 2 + 1 };
+    expect(await readMonthFile(file!, [], { decrypt }, budget)).toEqual(month);
+    expect(budget.remainingBytes).toBe(size + 1);
+    await writeFile(file!.path, 'x'.repeat(size));
+    await expect(readMonthFile(file!, [], { decrypt }, budget)).rejects.toMatchObject({ code: 'LEDGER_UNREADABLE' });
+    expect(budget.remainingBytes).toBe(1);
+  });
+
+  it('refuses a file larger than the remaining read budget without charging it', async () => {
+    await writeMonths(root, month.env, options);
+    const [file] = await listMonthFiles(root, month.env);
+    const size = (await stat(file!.path)).size;
+    const budget = { remainingBytes: size - 1 };
+    const read = readMonthFile(file!, [], { decrypt }, budget);
+    await expect(read).rejects.toBeInstanceOf(ReadLimitError);
+    await expect(read).rejects.toMatchObject({ code: 'LEDGER_UNREADABLE' });
+    expect(budget.remainingBytes).toBe(size - 1);
+  });
 
   it('rejects malformed JSON, missing and oversized files with safe errors', async () => {
     await writeMonths(root, month.env, options);

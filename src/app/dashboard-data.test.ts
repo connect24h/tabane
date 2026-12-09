@@ -1,14 +1,14 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseConfig } from '../config/load.ts';
 import type { LedgerMonth } from '../core/ledger/schema.ts';
 import { encrypt, formatIdentityFile, generateKeyPair } from '../crypto/age.ts';
 import { createPrivateFile } from '../io/files.ts';
 import { writeMonths } from '../storage/month-files.ts';
 import type { AppContext } from './context.ts';
-import { loadDashboardInput } from './dashboard-data.ts';
+import { loadDashboardInput, MAX_DASHBOARD_READ_BYTES } from './dashboard-data.ts';
 
 let root: string;
 beforeEach(async () => {
@@ -169,4 +169,84 @@ it('reports ignored duplicate plaintext without reading or revealing its content
   expect(result.months).toEqual([month]);
   expect(result.problems).toEqual(['machine-a: 2026-12: ignored 1 duplicate plaintext month file(s)']);
   expect(result.problems.join(' ')).not.toContain('synthetic private duplicate');
+});
+
+describe('total read limit', () => {
+  const envs = ['env-a', 'env-b', 'env-c'] as const;
+  const monthKeys = ['2026-10', '2026-11', '2026-12'] as const;
+  const now = new Date('2026-12-04T12:00:00Z');
+  const ctx = (): AppContext => ({
+    environment: { platform: process.platform, homeDir: root, variables: {} },
+    localTimeZone: 'UTC',
+    now: () => now,
+    fetch: () => Promise.reject(new Error('Unexpected network access')),
+    run: () => Promise.reject(new Error('Unexpected command execution')),
+  });
+  const config = () =>
+    parseConfig(
+      { env: 'env-a', storage: { type: 'folder', path: root }, encryption: { enabled: false } },
+      { platform: process.platform, homeDir: root, localTimeZone: 'UTC' },
+    );
+  const sizeOf = async (env: string, month: string) => (await stat(join(root, 'data', env, `${month}.json`))).size;
+
+  beforeEach(async () => {
+    for (const env of envs) {
+      const months = Object.fromEntries(
+        monthKeys.map((key): [string, LedgerMonth] => [
+          key,
+          { version: 1, env, month: key, updatedAt: '2026-12-03T00:00:00Z', days: {}, limits: {} },
+        ]),
+      );
+      await writeMonths(root, env, { months, changed: [...monthKeys], recipients: null });
+    }
+  });
+
+  it('defaults to 64 MiB, far above a heavy real month of a few hundred KiB', () => {
+    expect(MAX_DASHBOARD_READ_BYTES).toBe(64 * 1024 * 1024);
+  });
+
+  it('reads the newest month of every machine first and skips the rest once the limit is reached', async () => {
+    // Reading order: every machine's newest month, then the month before, machines alphabetically.
+    const kept = [
+      ['env-a', '2026-12'],
+      ['env-b', '2026-12'],
+      ['env-c', '2026-12'],
+      ['env-a', '2026-11'],
+    ] as const;
+    let limit = 0;
+    for (const [env, key] of kept) limit += await sizeOf(env, key);
+    // One byte short of the next file, so the limit is reached exactly at env-b/2026-11.
+    limit += (await sizeOf('env-b', '2026-11')) - 1;
+
+    const input = await loadDashboardInput(config(), ctx(), { maxReadBytes: limit });
+    expect(input.months.map(({ env, month }) => `${env}/${month}`)).toEqual([
+      'env-a/2026-12',
+      'env-a/2026-11',
+      'env-b/2026-12',
+      'env-c/2026-12',
+    ]);
+    expect(input.problems).toEqual([
+      `5 month files over the total read limit of ${limit} bytes were skipped, starting with env-b: 2026-11`,
+    ]);
+    const again = await loadDashboardInput(config(), ctx(), { maxReadBytes: limit });
+    expect(again.months).toEqual(input.months);
+    expect(again.problems).toEqual(input.problems);
+  });
+
+  it('counts unreadable files against the limit, so invalid content cannot bypass it', async () => {
+    const size = await sizeOf('env-a', '2026-12');
+    await writeFile(join(root, 'data', 'env-a', '2026-12.json'), 'x'.repeat(size));
+    const input = await loadDashboardInput(config(), ctx(), { maxReadBytes: size * 2 });
+    expect(input.months.map(({ env, month }) => `${env}/${month}`)).toEqual(['env-b/2026-12']);
+    expect(input.problems).toEqual([
+      'Cannot read ledger month',
+      `7 month files over the total read limit of ${size * 2} bytes were skipped, starting with env-c: 2026-12`,
+    ]);
+  });
+
+  it('reads everything when the files fit under the limit', async () => {
+    const input = await loadDashboardInput(config(), ctx());
+    expect(input.months).toHaveLength(9);
+    expect(input.problems).toEqual([]);
+  });
 });
