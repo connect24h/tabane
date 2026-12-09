@@ -113,14 +113,21 @@ export interface CodexSourceOptions {
   readonly profiles?: readonly CodexAccountProfile[] | undefined;
 }
 
+/** Resolves Codex's home folder: `CODEX_HOME` when set and non-empty, else `~/.codex`. */
+export function codexHome(options: {
+  readonly homeDir: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}): string {
+  const configured = options.env.CODEX_HOME;
+  return configured === undefined || configured === '' ? join(options.homeDir, '.codex') : configured;
+}
+
 /** Computes Codex's session path from injected home and environment values. */
 export function codexDefaults(options: {
   readonly homeDir: string;
   readonly env: Readonly<Record<string, string | undefined>>;
 }): Pick<CodexAccountProfile, 'sessionsDir'> {
-  const configured = options.env.CODEX_HOME;
-  const home = configured === undefined || configured === '' ? join(options.homeDir, '.codex') : configured;
-  return { sessionsDir: join(home, 'sessions') };
+  return { sessionsDir: join(codexHome(options), 'sessions') };
 }
 
 async function readSession(file: string, ctx: SourceContext): Promise<SessionReading> {

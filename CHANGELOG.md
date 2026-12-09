@@ -63,6 +63,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   keeps the time zone of its recorded months, and collect warns about the difference.
 - On Windows, the git storage lock treats `EPERM` and `EACCES` from a lock file being deleted as busy and
   retries.
+- `tabane hook install codex` writes to `$CODEX_HOME/config.toml` when `CODEX_HOME` is set, matching the folder the Codex source reads.
+- `hook install claude` writes to `$CLAUDE_CONFIG_DIR/settings.json` when `CLAUDE_CONFIG_DIR` is set, matching where Claude Code and the Claude source read from.
 - The npm package includes `dist/THIRD_PARTY_NOTICES.md` with the licences of the bundled packages.
 
 ## [0.7.0] - 2026-12-08
