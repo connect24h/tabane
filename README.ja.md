@@ -213,7 +213,7 @@ Slack Bot には `chat:write` スコープを付け、投稿先のチャンネ�
 個別に設定するには `claude`、`agy`、`codex` のいずれかを指定する。
 Claude Code と agy には `tabane hook claude-statusline --rich`（agy では `agy-statusline --rich`）を書き込む。
 `--print` やオプション無しにしたい場合は、書き込まれたコマンドをあとで編集する。
-Codex には、`~/.codex/config.toml` の `tui.status_line` に Codex 組み込みの表示項目を設定する。
+Codex には、`~/.codex/config.toml`（`CODEX_HOME` があれば `$CODEX_HOME/config.toml`）の `tui.status_line` に Codex 組み込みの表示項目を設定する。
 Codex の枠はセッションログから読む。
 `--dry-run` で設定の変更内容を確認できる。
 tabane の実行ファイル名やパスを指定するには `--command <bin>` を使う。既定値は `tabane`。

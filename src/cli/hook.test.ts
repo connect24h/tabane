@@ -352,6 +352,25 @@ describe('hook install', () => {
     );
   });
 
+  it('writes the Codex status line under CODEX_HOME when it is set', async () => {
+    const codexHome = join(home, 'custom-codex');
+    const variables = { CODEX_HOME: codexHome };
+    const path = join(codexHome, 'config.toml');
+
+    const dryRun = await invoke(['install', 'codex', '--dry-run'], '', variables);
+    expect(dryRun).toMatchObject({ code: 0, stderr: '' });
+    expect(dryRun.stdout).toContain(path);
+
+    const result = await invoke(['install', 'codex'], '', variables);
+    expect(result).toMatchObject({ code: 0, stderr: '' });
+    expect(result.stdout).toContain(path);
+    expect(await readFile(path, 'utf-8')).toBe('[tui]\n' + codexDefinition + '\n');
+    expect(await readdir(home)).toEqual(['custom-codex']);
+
+    expect(await invoke(['install', 'codex'], '', { CODEX_HOME: '' })).toMatchObject({ code: 0, stderr: '' });
+    expect(await readFile(join(home, '.codex', 'config.toml'), 'utf-8')).toBe('[tui]\n' + codexDefinition + '\n');
+  });
+
   it('leaves an equivalent Codex status line byte-for-byte intact', async () => {
     const original =
       '[tui]\n' + codexDefinition.replaceAll('"', "'").replaceAll(',\n', ', ').replaceAll('\n  ', ' ') + '\n';

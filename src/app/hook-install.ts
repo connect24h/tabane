@@ -12,13 +12,21 @@ import {
   type HookInstallTarget,
 } from '../core/hook-install.ts';
 import { createPrivateFile, readBoundedFile, writePrivateFile } from '../io/files.ts';
+import { codexHome } from '../sources/codex/index.ts';
 import type { AppContext } from './context.ts';
 
-const SETTINGS_PATHS: Readonly<Record<HookClient, string>> = {
-  claude: '.claude/settings.json',
-  agy: '.gemini/antigravity-cli/settings.json',
-  codex: '.codex/config.toml',
-};
+/** Matches where each client reads its settings; Codex follows CODEX_HOME like the Codex source reader. */
+function settingsPath(client: HookClient, ctx: AppContext): string {
+  const { homeDir, variables } = ctx.environment;
+  switch (client) {
+    case 'claude':
+      return join(homeDir, '.claude', 'settings.json');
+    case 'agy':
+      return join(homeDir, '.gemini', 'antigravity-cli', 'settings.json');
+    case 'codex':
+      return join(codexHome({ homeDir, env: variables }), 'config.toml');
+  }
+}
 
 interface Change {
   readonly path: string;
@@ -71,8 +79,8 @@ async function readSettings(path: string, platform: string): Promise<Buffer | un
 }
 
 async function planChange(client: HookClient, bin: string, ctx: AppContext): Promise<Change> {
-  const { homeDir, platform } = ctx.environment;
-  const path = join(homeDir, SETTINGS_PATHS[client]);
+  const path = settingsPath(client, ctx);
+  const { platform } = ctx.environment;
   const original = await readSettings(path, platform);
   const before = original?.toString('utf8');
   if (client === 'codex') return planCodexChange(path, before, original);

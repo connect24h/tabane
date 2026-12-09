@@ -192,7 +192,7 @@ Run `tabane hook install all` to set up Claude Code, Antigravity CLI (agy), and 
 For all three clients, matching settings are left intact. Replacing an existing status line requires `--force`. The installer first saves a mode-`0600` copy alongside the settings file and prints the timestamped backup path.
 Pass `claude`, `agy`, or `codex` to configure one client.
 For Claude Code and agy, the installer writes `tabane hook claude-statusline --rich` (or `agy-statusline --rich`); edit the command afterwards to use `--print` or no flag.
-For Codex, it sets Codex's built-in `tui.status_line` fields in `~/.codex/config.toml`; Codex windows come from its session logs.
+For Codex, it sets Codex's built-in `tui.status_line` fields in `~/.codex/config.toml` (or `$CODEX_HOME/config.toml` when set); Codex windows come from its session logs.
 Use `--dry-run` to preview the settings changes and `--command <bin>` to specify a tabane executable other than `tabane`.
 
 For Claude Code and agy, `--rich` shows context, usage, and session statistics on two lines.
