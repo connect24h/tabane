@@ -573,7 +573,7 @@ describe('CLI', () => {
     expect(preview.code).toBe(0);
     expect(preview.stdout).toMatch(/^\{\n {2}"days":/);
     expect(preview.stdout).toContain('"month": "2026-12"');
-    await expect(stat(join(home, 'ledger'))).rejects.toThrow();
+    expect(await readdir(join(home, 'ledger'))).toEqual([]);
     const collected = await invoke(['collect', '--backfill', '--no-publish']);
     expect(collected.code).toBe(0);
     expect(collected.stdout).toContain('Written: 1');
@@ -592,8 +592,7 @@ describe('CLI', () => {
   });
 
   it('prints doctor checks for storage and key permissions', async () => {
-    await init();
-    await mkdir(join(home, 'ledger'));
+    expect((await init()).stdout).toContain(`Storage directory: ${join(home, 'ledger')} (created)`);
     const healthy = await invoke(['doctor']);
     expect(healthy.code).toBe(0);
     expect(healthy.stdout).toContain('ok  storage');
@@ -784,9 +783,18 @@ describe('CLI', () => {
   it('reports config and missing storage failures in the doctor checklist', async () => {
     expect((await invoke(['doctor'])).stdout).toContain('fail  config');
     await init();
+    await rm(join(home, 'ledger'), { recursive: true });
     expect((await invoke(['doctor'])).stdout).toContain('fail  storage');
     await rm(join(configDir(ctx.environment), 'machine.key'));
     expect((await invoke(['doctor'])).stdout).toContain('missing or unreadable');
+  });
+
+  it('tells the user to create a synced folder whose parent is not present yet', async () => {
+    const path = join(home, 'Drive', 'tabane');
+    const result = await invoke(['init', '--env', 'laptop', '--storage', 'folder', '--path', path]);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain(`Storage directory ${path} was not created`);
+    expect((await invoke(['doctor'])).stdout).toContain('fail  storage');
   });
 
   it('reports source problems as warnings and keeps collection successful', async () => {

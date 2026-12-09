@@ -121,6 +121,12 @@ export async function initCommand(args: readonly string[], io: CliIO): Promise<n
     io.context,
   );
   io.stdout.write(`Config: ${result.configPath}\nMachine public key: ${result.machineRecipient}\n`);
+  if (result.storageDirectory === 'created') io.stdout.write(`Storage directory: ${v.path} (created)\n`);
+  if (result.storageDirectory === 'missing') {
+    io.stderr.write(
+      `Storage directory ${v.path} was not created. Make sure its parent folder exists (start the sync client), then create it before tabane doctor.\n`,
+    );
+  }
   if (result.dashboardKeyFile !== undefined) {
     io.stdout.write(
       `Dashboard public key: ${result.dashboardRecipient}\nPass --dashboard-key ${result.dashboardRecipient} to tabane init on the other machines.\n`,

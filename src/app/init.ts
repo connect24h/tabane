@@ -2,7 +2,7 @@
 // dashboard machine, the dashboard key, then writes a minimal config. Existing keys and configs are
 // never overwritten.
 
-import { lstat, rm } from 'node:fs/promises';
+import { lstat, mkdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseConfig } from '../config/load.ts';
 import { configPath } from '../config/paths.ts';
@@ -43,6 +43,11 @@ export interface InitResult {
   /** Set when this run created the dashboard key; share this public key with the other machines */
   readonly dashboardRecipient: string;
   readonly dashboardKeyFile?: string;
+  /**
+   * `created` when init made the folder or rclone staging directory, `missing` when it could not (for
+   * example, the synced folder's parent is not present yet). Unset for git storage or an existing path.
+   */
+  readonly storageDirectory?: 'created' | 'missing';
 }
 
 async function createKey(path: string, label: string): Promise<string> {
@@ -56,6 +61,26 @@ async function createKey(path: string, label: string): Promise<string> {
     );
   }
   return pair.recipient;
+}
+
+/**
+ * Creates the local storage directory so `tabane doctor` passes right after setup. A synced folder is
+ * created only inside an existing parent, so a sync client that is not set up yet never finds a plain
+ * local folder in its place. The rclone staging directory is purely local and gets its parents. Git
+ * storage is left to the clone, and an existing directory keeps its mode.
+ */
+async function prepareStorageDirectory(storage: StorageConfig): Promise<'created' | 'missing' | undefined> {
+  if (storage.type === 'git') return undefined;
+  try {
+    if (storage.type === 'rclone') {
+      return (await mkdir(storage.path, { recursive: true, mode: 0o700 })) === undefined ? undefined : 'created';
+    }
+    await mkdir(storage.path, { mode: 0o700 });
+    return 'created';
+  } catch (error) {
+    // An existing entry is left for doctor to check; anything else is reported as not created.
+    return error instanceof Error && 'code' in error && error.code === 'EEXIST' ? undefined : 'missing';
+  }
 }
 
 /** Rejects setup when this machine already has a configuration. */
@@ -147,12 +172,14 @@ async function createInitialFiles(path: string, options: InitOptions, baseConfig
           : `Cannot write configuration at ${path}`;
       throw new TabaneError('CONFIG_INVALID', message);
     }
+    const storageDirectory = await prepareStorageDirectory(options.storage);
     return {
       configPath: path,
       machineKeyFile,
       machineRecipient,
       dashboardRecipient,
       ...(dashboardKeyFile === undefined ? {} : { dashboardKeyFile }),
+      ...(storageDirectory === undefined ? {} : { storageDirectory }),
     };
   } catch (error) {
     // Keep the exclusive machine key in place until all other keys have been rolled back.
