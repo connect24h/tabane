@@ -68,9 +68,9 @@ git 保存先への操作では、clone の `.git` ディレクトリにある�
 1. 新しい機械に Node.js 22.13 以降の 22 系、または 23.4 以降を用意し、[Gitからのインストール手順](../README.ja.md#インストール)に従う。
 
 2. 共有の保存先を用意する。
-   - **git**：非公開の台帳リポジトリを clone し、この機械用の deploy key（または SSH 鍵）を設定する。
-   - **folder**：同期フォルダがこの機械に同期されていることを確かめる。
-   - **rclone**：rclone の接続先を設定する（閉じたネットワーク越しに1フォルダへ制限した SFTP 接続を勧める）。
+   - **git**：非公開の台帳リポジトリを clone し、この機械用の deploy key（または SSH 鍵）を設定する。`tabane init` はこのディレクトリを作らない。
+   - **folder**：同期フォルダがこの機械に同期されていることを確かめる。同期フォルダの中の tabane 用フォルダが無ければ、`tabane init` が権限 700 で作る。同期フォルダそのものは作らない。
+   - **rclone**：rclone の接続先を設定する（閉じたネットワーク越しに1フォルダへ制限した SFTP 接続を勧める）。手元の一時保存用ディレクトリは `tabane init` が作る。
 
    tabane は git と rclone に、動作に要る環境変数だけを渡す。
    渡すのは `PATH`、`HOME`、利用者とロケール（`USER`、`LOGNAME`、`LANG`、`LC_*`、`TZ`）、一時フォルダと XDG のフォルダ、ssh エージェントとパスワード入力の補助（`SSH_AUTH_SOCK`、`SSH_ASKPASS`、`GIT_SSH`、`GIT_SSH_COMMAND`、`GIT_ASKPASS`、`GIT_TERMINAL_PROMPT`）、git 設定の場所と項目（`GIT_CONFIG_GLOBAL`、`GIT_CONFIG_SYSTEM`、`GIT_CONFIG_NOSYSTEM`、`GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_<n>`、`GIT_CONFIG_VALUE_<n>`）、`RCLONE_*`、プロキシと CA 証明書の設定、Windows のシステム変数である。
@@ -169,6 +169,39 @@ Geminiの複数アカウントは、同じ `sources.json` の `agy.accounts` に
 `agy.accounts` を使う場合は、各プロファイルにパスを設定する。親の `agy.dir` と `agy.snapshot` は併用できない。
 ステータスラインの保存先を共有する場合は、プロファイルごとに `tabane hook agy-statusline --account <name>` で名前を記録する。
 共有のログやスナップショットに名前がない場合は、プロファイルを特定できない。
+
+## ファイルの場所
+
+### 設定と状態ファイル
+
+| ファイル                                                            | Linux と macOS                                                                      | Windows                 | 指定する環境変数    |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------- | ------------------- |
+| `config.json`、`machine.key`、`dashboard.key`                       | `~/.config/tabane`（`XDG_CONFIG_HOME` が絶対パスなら `$XDG_CONFIG_HOME/tabane`）    | `%APPDATA%\tabane`      | `TABANE_CONFIG_DIR` |
+| ステータスラインの保存データ、通知の記録、OpenRouter の使用額の履歴 | `~/.local/state/tabane`（`XDG_STATE_HOME` が絶対パスなら `$XDG_STATE_HOME/tabane`） | `%LOCALAPPDATA%\tabane` | `TABANE_STATE_DIR`  |
+
+`TABANE_CONFIG_DIR` と `TABANE_STATE_DIR` には、絶対パスか `~/` で始まるパスを指定する。
+これらを設定する場合は、定期実行の環境（systemd のユニット、launchd のジョブ、タスクスケジューラ）にも同じ値を設定する。
+設定しないと、定期実行が別の設定ファイルを読む。
+
+### 読み取り対象のログ
+
+| 読み取り対象           | 既定のフォルダ                                                                                                           | 設定キー         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| Claude Code            | `CLAUDE_CONFIG_DIR` があれば `$CLAUDE_CONFIG_DIR/projects`、無ければ `~/.config/claude/projects` と `~/.claude/projects` | `sources.claude` |
+| Codex CLI              | `CODEX_HOME` があれば `$CODEX_HOME/sessions`、無ければ `~/.codex/sessions`                                               | `sources.codex`  |
+| Antigravity CLI（agy） | `~/.gemini/antigravity-cli`                                                                                              | `sources.agy`    |
+| Grok Build CLI         | `~/.grok/sessions`                                                                                                       | `sources.grok`   |
+
+この4つの読み取り対象は既定で有効である。
+読み取らない対象は `false`（または `{ "enabled": false }`）にし、別のフォルダを読むには `dir` を指定する。
+`dir` を指定すると、環境変数による指定も含めて既定のフォルダを置き換える。
+tabane は `CLAUDE_CONFIG_DIR` と `CODEX_HOME` を自分の環境変数から読むので、定期実行にも同じ環境変数が要る。
+`dir` を設定すれば、定期実行の環境変数に頼らずに済む。
+OpenRouter と herdr の作業場所別の使用量は、有効にするまで読み取らない。
+
+```json
+{ "sources": { "grok": false, "codex": { "dir": "~/work/codex-home/sessions" } } }
+```
 
 ## 認証付きでダッシュボード HTML を公開する
 
@@ -458,14 +491,20 @@ tabane はコマンドの検索パスから `herdr` を探す。別の実行フ�
 tabane doctor
 ```
 
-`tabane doctor` は次の4項目を順に検査し、`ok`、`warn`、`fail` のいずれかを表示する。
+`tabane doctor` は次の5項目を順に検査し、`ok`、`warn`、`fail` のいずれかを表示する。
 
 1. **設定**：`config.json` を読み込み、スキーマ違反が無いか確かめる。
 2. **鍵**：`encryption.identityFile` と（設定されていれば）`dashboard.identityFile` が通常ファイルであり、POSIX 環境では所有者以外の権限が付いていないか（`chmod 600` または `400`）確かめる。
-3. **保存先**：`storage.path` が存在するディレクトリで書き込み可能か確かめる。
-4. **読み取り対象**：OpenRouter を除く有効な読み取り対象を試し、個別の失敗を警告として表示する。
+3. **通知用の秘密ファイル**：`notify.webhookUrlFile` または `notify.slack.botTokenFile` が設定されていれば、ファイルが無い場合とグループや他人がアクセスできる場合に警告する。影響するのは `tabane watch` だけなので、`fail` ではなく `warn` にする。
+4. **保存先**：`storage.path` が存在するディレクトリで書き込み可能か確かめる。
+5. **読み取り対象**：OpenRouter を除く有効な読み取り対象を試し、個別の失敗を警告として表示する。
 
-設定、鍵、保存先がすべて通れば終了コード `0`（読み取り対象の警告だけなら `0`）、1つでも `fail` があれば `1` を返す。
+設定、鍵、保存先がすべて通れば終了コード `0`（通知用の秘密ファイルや読み取り対象の警告だけなら `0`）、1つでも `fail` があれば `1` を返す。
+
+`tabane status` は、新しい観測値のある枠が `goals.warnPercent` に達すると終了コード `2` を返す。
+閾値に達していなくても、読み取りに失敗した対象があれば `1` を返す。
+ほかのコマンドは、エラーで終わると `1` を返す。
+エラーメッセージのあとにスタックトレースを表示するには、`TABANE_DEBUG=1` を設定する。
 
 ### 機械が「停止」と表示される
 

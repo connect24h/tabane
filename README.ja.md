@@ -39,6 +39,10 @@ tabane（束ね）は、各機械の AI コーディング CLI からトーク�
 | Grok Build CLI         | 入力、出力、キャッシュの読み取りと書き込み      | 取得不可                             | 取得不可                                                      |
 | OpenRouter             | activity モードで入力、出力、キャッシュ読み取り | 両モードで OpenRouter が報告する実額 | credits モードで API キーの支出上限に対する割合（上限設定時） |
 
+CLI の読み取り対象は既定で有効で、各 CLI の標準のログフォルダを読む（Claude Code は `CLAUDE_CONFIG_DIR`、Codex は `CODEX_HOME` に従う）。
+無効にするには `sources.<cli>` を `false` に、別のフォルダを読むには `sources.<cli>.dir` を設定する。
+[ファイルの場所](docs/OPERATIONS.ja.md#ファイルの場所)を参照。
+
 ## 仕組み
 
 ```
@@ -79,7 +83,9 @@ tabane init --env laptop --storage folder --path ~/synced-folder/tabane --time-z
 ```
 
 この機械の鍵、**ダッシュボードの鍵**、設定ファイルができる。
-Linux と macOS での既定の設定ファイルは `~/.config/tabane/config.json` である。
+既定の設定ファイルは、Linux と macOS では `~/.config/tabane/config.json`、Windows では `%APPDATA%\tabane\config.json` である。
+別のディレクトリに置くには `TABANE_CONFIG_DIR` を指定する。
+保存先のフォルダが無く、その親フォルダがあれば、`init` が権限 700 で作る。
 ダッシュボードの公開鍵（`age1...`）が表示されるので、ほかの機械の設定に使う。
 
 `--env` には、ホスト名ではなく仮名（「laptop」「work-1」など）を付ける。
@@ -205,6 +211,10 @@ Slack Bot には `chat:write` スコープを付け、投稿先のチャンネ�
 `tabane hook install all` で Claude Code、Antigravity CLI（agy）、Codex のステータスラインを設定する。
 3つの CLI とも、既存設定が同じなら書き込みを行わない。置き換えるには `--force` が必要。置き換える前に権限 `0600` のバックアップを設定ファイルと同じ場所に作り、UTC の時刻を含む保存先を表示する。
 個別に設定するには `claude`、`agy`、`codex` のいずれかを指定する。
+Claude Code と agy には `tabane hook claude-statusline --rich`（agy では `agy-statusline --rich`）を書き込む。
+`--print` やオプション無しにしたい場合は、書き込まれたコマンドをあとで編集する。
+Codex には、`~/.codex/config.toml` の `tui.status_line` に Codex 組み込みの表示項目を設定する。
+Codex の枠はセッションログから読む。
 `--dry-run` で設定の変更内容を確認できる。
 tabane の実行ファイル名やパスを指定するには `--command <bin>` を使う。既定値は `tabane`。
 
@@ -266,21 +276,25 @@ OpenRouter は設定で有効にする。
 - `credits`（既定）：通常の API キー（`OPENROUTER_API_KEY`）で `GET /api/v1/key` を呼び、日ごとの使用額を記録する。
 - `activity`：`GET /api/v1/activity` で、日ごと、モデルごとのトークン数を取る。**管理用キー**（`OPENROUTER_MANAGEMENT_KEY`）が要る。管理用キーはキーの作成と削除までできるので、ダッシュボードの機械だけで使う。
 
+キーを別の環境変数から読むには、`sources.openrouter.keyEnv` にその変数名を書く。
+`sources.openrouter.keyFile` には、キーを収めた権限 600 のファイルを指定できる。
+このファイルは、環境変数が未設定か空のときだけ読む。
+
 ## コマンド
 
-| コマンド                                                                                                                                                       | 内容                                                                                                                                                                                                                            |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tabane init --env <name> --storage <folder\|git\|rclone> --path <dir> [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>]` | この機械の鍵と設定を作る                                                                                                                                                                                                        |
-| `tabane collect [--backfill] [--no-publish] [--reencrypt] [--json]`                                                                                            | ログを読み、この機械の月ファイルを書いて送る（宛先の鍵を変えたあとは `--reencrypt` で全月を暗号化し直す）                                                                                                                       |
-| `tabane preview`                                                                                                                                               | 台帳に反映する予定の変更を JSON で表示する                                                                                                                                                                                      |
-| `tabane status [--json]`                                                                                                                                       | 手元の上限の枠をアカウントごとに表示する。同じ CLI と枠に複数のアカウントがあるときは、テキスト出力で `account 1/2` のように番号を付ける。JSON には `account` と `accounts` が含まれる。警告の閾値に達すると終了コード 2 を返す |
-| `tabane watch [--once] [--ledger] [--interval <minutes>]`                                                                                                      | 注意と警告の閾値で通知する。`--ledger` では全機械の台帳を点検し、収集停止も通知する                                                                                                                                             |
-| `tabane serve [--port <n>]`                                                                                                                                    | 127.0.0.1 でダッシュボードを表示する                                                                                                                                                                                            |
-| `tabane build [-o, --output <file>]`                                                                                                                           | ダッシュボードを1ファイルの HTML にする                                                                                                                                                                                         |
-| `tabane source test <definition.json> [--days <n>]`                                                                                                            | 宣言型の定義を試す                                                                                                                                                                                                              |
-| `tabane hook <claude-statusline\|agy-statusline> [--print\|--rich]`                                                                                            | Claude Code または agy の残量を保存し、オプションに応じて表示する                                                                                                                                                               |
-| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--force] [--command <bin>]`                                                                        | 指定した CLI のステータスラインを設定する                                                                                                                                                                                       |
-| `tabane doctor`                                                                                                                                                | 設定、鍵、保存先、読み取り対象を点検する                                                                                                                                                                                        |
+| コマンド                                                                                                                                                                                                               | 内容                                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tabane init --env <name> --storage <folder\|git\|rclone> --path <dir> [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>] [--account <source=label> ...] [--source-config <file>]` | この機械の鍵と設定を作る。`--account` で読み取り対象ごとにアカウント名を1つ付け、`--source-config` で名前付きプロファイルを含む `sources` の JSON を取り込む                                                                                                                               |
+| `tabane collect [--backfill] [--no-publish] [--reencrypt] [--json]`                                                                                                                                                    | ログを読み、この機械の月ファイルを書いて送る（宛先の鍵を変えたあとは `--reencrypt` で全月を暗号化し直す）                                                                                                                                                                                  |
+| `tabane preview`                                                                                                                                                                                                       | 台帳に反映する予定の変更を JSON で表示する                                                                                                                                                                                                                                                 |
+| `tabane status [--json]`                                                                                                                                                                                               | 手元の上限の枠をアカウントごとに表示する。同じ CLI と枠に複数のアカウントがあるときは、テキスト出力で `account 1/2` のように番号を付ける。JSON には `account` と `accounts` が含まれる。警告の閾値に達すると終了コード 2 を、閾値に達していなくても読み取りに失敗した対象があれば 1 を返す |
+| `tabane watch [--once] [--ledger] [--interval <minutes>]`                                                                                                                                                              | 注意と警告の閾値で通知する。`--ledger` では全機械の台帳を点検し、収集停止も通知する                                                                                                                                                                                                        |
+| `tabane serve [--port <n>]`                                                                                                                                                                                            | 127.0.0.1 でダッシュボードを表示する                                                                                                                                                                                                                                                       |
+| `tabane build [-o, --output <file>] [--json]`                                                                                                                                                                          | ダッシュボードを1ファイルの HTML にする。`--json` では出力先と問題点を JSON で表示する                                                                                                                                                                                                     |
+| `tabane source test <definition.json> [--days <n>]`                                                                                                                                                                    | 宣言型の定義を試す                                                                                                                                                                                                                                                                         |
+| `tabane hook <claude-statusline\|agy-statusline> [--account <label>] [--print\|--rich]`                                                                                                                                | Claude Code または agy の残量を、指定があればアカウント名を付けて保存し、オプションに応じて表示する                                                                                                                                                                                        |
+| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--force] [--command <bin>]`                                                                                                                                | 指定した CLI のステータスラインを設定する                                                                                                                                                                                                                                                  |
+| `tabane doctor`                                                                                                                                                                                                        | 設定、鍵、通知用の秘密ファイル、保存先、読み取り対象を点検する                                                                                                                                                                                                                             |
 
 ## プライバシーとセキュリティ
 
