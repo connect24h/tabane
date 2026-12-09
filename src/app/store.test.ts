@@ -8,7 +8,7 @@ import { openConfiguredStore, storageCommandEnvironment } from './store.ts';
 
 const essentials = {
   PATH: '/usr/bin:/bin',
-  HOME: '/home/synthetic',
+  HOME: '/home/user',
   USER: 'synthetic',
   LOGNAME: 'synthetic',
   LANG: 'C.UTF-8',
@@ -16,15 +16,15 @@ const essentials = {
   TZ: 'UTC',
   TMPDIR: '/tmp/synthetic',
   SSH_AUTH_SOCK: '/tmp/synthetic/agent.sock',
-  GIT_SSH_COMMAND: 'ssh -i /home/synthetic/.ssh/deploy',
+  GIT_SSH_COMMAND: 'ssh -i /home/user/.ssh/deploy',
   GIT_TERMINAL_PROMPT: '0',
-  GIT_CONFIG_GLOBAL: '/home/synthetic/.gitconfig-tabane',
+  GIT_CONFIG_GLOBAL: '/home/user/.gitconfig-tabane',
   GIT_CONFIG_COUNT: '1',
   GIT_CONFIG_KEY_0: 'core.sshCommand',
   GIT_CONFIG_VALUE_0: 'ssh -o BatchMode=yes',
-  RCLONE_CONFIG: '/home/synthetic/.config/rclone/rclone.conf',
+  RCLONE_CONFIG: '/home/user/.config/rclone/rclone.conf',
   RCLONE_CONFIG_PASS: 'synthetic-rclone-config-pass',
-  XDG_CONFIG_HOME: '/home/synthetic/.config',
+  XDG_CONFIG_HOME: '/home/user/.config',
   https_proxy: 'http://proxy.invalid:3128',
 };
 const windowsEssentials = {
@@ -40,11 +40,11 @@ const windowsEssentials = {
   TMP: 'C:\\Users\\synthetic\\AppData\\Local\\Temp',
 };
 const secrets = {
-  OPENROUTER_API_KEY: 'sk-or-synthetic-secret',
-  TABANE_SLACK_BOT_TOKEN: 'xoxb-synthetic-secret',
-  SLACK_BOT_TOKEN: 'xoxb-synthetic-secret',
+  OPENROUTER_API_KEY: 'synthetic-openrouter-key',
+  TABANE_SLACK_BOT_TOKEN: 'synthetic-slack-token',
+  SLACK_BOT_TOKEN: 'synthetic-slack-token',
   AWS_SECRET_ACCESS_KEY: 'synthetic-secret',
-  GH_TOKEN: 'ghp_synthetic-secret',
+  GH_TOKEN: 'synthetic-github-token',
   // Redirects git away from the storage folder; git sets these itself for hooks.
   GIT_DIR: '/synthetic/other-repo/.git',
   GIT_WORK_TREE: '/synthetic/other-repo',
