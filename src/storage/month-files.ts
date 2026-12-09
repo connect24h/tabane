@@ -16,6 +16,21 @@ export const monthFileNameSchema = z.string().regex(MONTH_FILE_NAME_PATTERN);
 /** Maximum ciphertext or plaintext month file size: 8 MiB. */
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
+/**
+ * Bytes that a series of reads may still take from storage, shared across calls and reduced by each file read.
+ * age output is never smaller than its plaintext, so the file bytes also bound the decrypted bytes.
+ */
+export interface ReadBudget {
+  remainingBytes: number;
+}
+
+/** A month file was not read because it does not fit in the remaining {@link ReadBudget}. */
+export class ReadLimitError extends TabaneError {
+  constructor() {
+    super('LEDGER_UNREADABLE', 'Read limit reached');
+  }
+}
+
 /** A month file discovered under a machine's data folder. */
 export interface MonthFile {
   readonly env: string;
@@ -145,20 +160,28 @@ export async function listEnvs(root: string): Promise<readonly string[]> {
   }
 }
 
-async function readBounded(path: string): Promise<Uint8Array> {
+async function readBounded(path: string, budget: ReadBudget | undefined): Promise<Uint8Array> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
     if (!info.isFile() || info.size > MAX_FILE_BYTES) throw new Error('Invalid file size');
+    const allowed = budget === undefined ? Infinity : budget.remainingBytes;
+    if (info.size > allowed) throw new ReadLimitError();
     const chunks: Buffer[] = [];
     let size = 0;
-    for (;;) {
-      const buffer = Buffer.alloc(Math.min(64 * 1024, MAX_FILE_BYTES + 1 - size));
-      const { bytesRead } = await file.read(buffer);
-      if (bytesRead === 0) return Buffer.concat(chunks, size);
-      size += bytesRead;
-      if (size > MAX_FILE_BYTES) throw new Error('Invalid file size');
-      chunks.push(buffer.subarray(0, bytesRead));
+    try {
+      for (;;) {
+        const buffer = Buffer.alloc(Math.min(64 * 1024, MAX_FILE_BYTES + 1 - size));
+        const { bytesRead } = await file.read(buffer);
+        if (bytesRead === 0) return Buffer.concat(chunks, size);
+        size += bytesRead;
+        if (size > MAX_FILE_BYTES) throw new Error('Invalid file size');
+        // The file grew after stat: stop at the budget instead of reading past it.
+        if (size > allowed) throw new ReadLimitError();
+        chunks.push(buffer.subarray(0, bytesRead));
+      }
+    } finally {
+      if (budget !== undefined) budget.remainingBytes -= Math.min(size, allowed);
     }
   } finally {
     await file.close();
@@ -175,16 +198,21 @@ function matchesPath(file: MonthFile): boolean {
   );
 }
 
-/** Reads, decrypts and schema-parses a bounded month, rejecting a mismatched path. */
+/**
+ * Reads, decrypts and schema-parses a bounded month, rejecting a mismatched path. With a budget, the bytes read
+ * are deducted from it even when the month turns out to be unreadable, and a file that does not fit is refused
+ * with {@link ReadLimitError} before it is read.
+ */
 export async function readMonthFile(
   file: MonthFile,
   identities: readonly string[],
   deps: Pick<MonthCrypto, 'decrypt'>,
+  budget?: ReadBudget,
 ): Promise<LedgerMonth> {
   try {
     if (!matchesPath(file)) throw new Error('Invalid month path');
     await checkEnvDirectory(dirname(file.path));
-    const bytes = await readBounded(file.path);
+    const bytes = await readBounded(file.path, budget);
     const text = file.encrypted
       ? await deps.decrypt(bytes, identities)
       : new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -194,7 +222,8 @@ export async function readMonthFile(
     if (!parsed.success || parsed.data.env !== file.env || parsed.data.month !== file.month)
       throw new Error('Invalid ledger');
     return parsed.data;
-  } catch {
+  } catch (error) {
+    if (error instanceof ReadLimitError) throw error;
     // Parser and crypto errors can contain input, so do not preserve their messages or causes.
     throw new TabaneError('LEDGER_UNREADABLE', 'Cannot read ledger month');
   }
