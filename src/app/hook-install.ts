@@ -15,12 +15,17 @@ import { createPrivateFile, readBoundedFile, writePrivateFile } from '../io/file
 import { codexHome } from '../sources/codex/index.ts';
 import type { AppContext } from './context.ts';
 
-/** Matches where each client reads its settings; Codex follows CODEX_HOME like the Codex source reader. */
+/** Matches where each client reads its settings: Claude follows CLAUDE_CONFIG_DIR and Codex follows CODEX_HOME, like the source readers. */
 function settingsPath(client: HookClient, ctx: AppContext): string {
   const { homeDir, variables } = ctx.environment;
   switch (client) {
-    case 'claude':
-      return join(homeDir, '.claude', 'settings.json');
+    case 'claude': {
+      const configured = variables.CLAUDE_CONFIG_DIR;
+      return join(
+        configured === undefined || configured === '' ? join(homeDir, '.claude') : configured,
+        'settings.json',
+      );
+    }
     case 'agy':
       return join(homeDir, '.gemini', 'antigravity-cli', 'settings.json');
     case 'codex':

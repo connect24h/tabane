@@ -371,6 +371,18 @@ describe('hook install', () => {
     expect(await readFile(join(home, '.codex', 'config.toml'), 'utf-8')).toBe('[tui]\n' + codexDefinition + '\n');
   });
 
+  it('writes the Claude status line under CLAUDE_CONFIG_DIR when it is set', async () => {
+    const configDir = join(home, 'custom-claude');
+    const path = join(configDir, 'settings.json');
+    const result = await invoke(['install', 'claude'], '', { CLAUDE_CONFIG_DIR: configDir });
+    expect(result).toMatchObject({ code: 0, stderr: '' });
+    expect(result.stdout).toContain(path);
+    expect(JSON.parse(await readFile(path, 'utf-8'))).toEqual({
+      statusLine: { type: 'command', command: 'tabane hook claude-statusline --rich' },
+    });
+    expect(await readdir(home)).toEqual(['custom-claude']);
+  });
+
   it('leaves an equivalent Codex status line byte-for-byte intact', async () => {
     const original =
       '[tui]\n' + codexDefinition.replaceAll('"', "'").replaceAll(',\n', ', ').replaceAll('\n  ', ' ') + '\n';

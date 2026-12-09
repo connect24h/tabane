@@ -211,7 +211,7 @@ Slack Bot には `chat:write` スコープを付け、投稿先のチャンネ�
 `tabane hook install all` で Claude Code、Antigravity CLI（agy）、Codex のステータスラインを設定する。
 3つの CLI とも、既存設定が同じなら書き込みを行わない。置き換えるには `--force` が必要。置き換える前に権限 `0600` のバックアップを設定ファイルと同じ場所に作り、UTC の時刻を含む保存先を表示する。
 個別に設定するには `claude`、`agy`、`codex` のいずれかを指定する。
-Claude Code と agy には `tabane hook claude-statusline --rich`（agy では `agy-statusline --rich`）を書き込む。
+Claude Code と agy には `tabane hook claude-statusline --rich`（agy では `agy-statusline --rich`）を書き込む。Claude Code の設定は、`CLAUDE_CONFIG_DIR` があれば `$CLAUDE_CONFIG_DIR/settings.json` に書く。
 `--print` やオプション無しにしたい場合は、書き込まれたコマンドをあとで編集する。
 Codex には、`~/.codex/config.toml`（`CODEX_HOME` があれば `$CODEX_HOME/config.toml`）の `tui.status_line` に Codex 組み込みの表示項目を設定する。
 Codex の枠はセッションログから読む。
