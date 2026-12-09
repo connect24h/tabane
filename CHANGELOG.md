@@ -41,6 +41,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   keys and tokens such as `OPENROUTER_API_KEY` or Slack tokens no longer reach them. `GIT_DIR`, `GIT_WORK_TREE`
   and similar repository overrides are dropped as well. A credential helper that read a token such as
   `GH_TOKEN` from the environment must use its own store instead.
+- Unexpected error messages (and `TABANE_DEBUG=1` stacks) are printed without terminal control characters,
+  so text such as a crafted file name cannot inject escape sequences into the terminal.
 
 ### Fixed
 
