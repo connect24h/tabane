@@ -72,6 +72,11 @@ git 保存先への操作では、clone の `.git` ディレクトリにある�
    - **folder**：同期フォルダがこの機械に同期されていることを確かめる。
    - **rclone**：rclone の接続先を設定する（閉じたネットワーク越しに1フォルダへ制限した SFTP 接続を勧める）。
 
+   tabane は git と rclone に、動作に要る環境変数だけを渡す。
+   渡すのは `PATH`、`HOME`、利用者とロケール（`USER`、`LOGNAME`、`LANG`、`LC_*`、`TZ`）、一時フォルダと XDG のフォルダ、ssh エージェントとパスワード入力の補助（`SSH_AUTH_SOCK`、`SSH_ASKPASS`、`GIT_SSH`、`GIT_SSH_COMMAND`、`GIT_ASKPASS`、`GIT_TERMINAL_PROMPT`）、git 設定の場所と項目（`GIT_CONFIG_GLOBAL`、`GIT_CONFIG_SYSTEM`、`GIT_CONFIG_NOSYSTEM`、`GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_<n>`、`GIT_CONFIG_VALUE_<n>`）、`RCLONE_*`、プロキシと CA 証明書の設定、Windows のシステム変数である。
+   API キーや、認証ヘルパーが読む `GH_TOKEN` などの他の変数は渡さない。
+   認証には ssh 鍵、認証ヘルパー自身の保存先、`RCLONE_*` の環境変数、rclone の設定ファイルを使う。
+
 3. `--env` に仮名、`--dashboard-key` にダッシュボードの公開鍵を指定して初期化する。
 
    ```sh

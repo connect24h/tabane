@@ -36,6 +36,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - One dashboard load (`build`, each `serve` reload, `watch`) reads at most 64 MiB of month files in total,
   every machine's newest month first, and lists the skipped months under Problems. Previously a storage writer
   could make one load read and decrypt close to 2 GiB.
+- git and rclone run with an allow list of environment variables (paths, locale, ssh agent and askpass, git
+  config, `RCLONE_*`, proxy and CA settings, Windows system variables) instead of the whole environment, so API
+  keys and tokens such as `OPENROUTER_API_KEY` or Slack tokens no longer reach them. `GIT_DIR`, `GIT_WORK_TREE`
+  and similar repository overrides are dropped as well. A credential helper that read a token such as
+  `GH_TOKEN` from the environment must use its own store instead.
 
 ### Fixed
 

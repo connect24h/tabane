@@ -61,6 +61,8 @@ You need the dashboard machine's public key (`age1...`). It was printed when you
    - **folder**: verify the synced folder is present locally.
    - **rclone**: configure the rclone remote (for example, an SFTP remote restricted to one directory over a private network).
 
+   tabane runs git and rclone with only the environment variables they need: `PATH`, `HOME`, user and locale (`USER`, `LOGNAME`, `LANG`, `LC_*`, `TZ`), temporary and XDG folders, the ssh agent and askpass helpers (`SSH_AUTH_SOCK`, `SSH_ASKPASS`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `GIT_TERMINAL_PROMPT`), git config locations and entries (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`), `RCLONE_*`, proxy and CA settings, and the Windows system variables. Other variables, such as API keys or a `GH_TOKEN` read by a credential helper, are not passed: use an ssh key, the credential helper's own store, `RCLONE_*` variables or the rclone config file.
+
 3. Initialize tabane with a pseudonym for `--env` and the dashboard's public key:
 
    ```sh
