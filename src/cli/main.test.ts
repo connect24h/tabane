@@ -605,6 +605,27 @@ describe('CLI', () => {
     expect(unhealthy.stdout).toContain('fail  key');
   });
 
+  it('warns in doctor when a notification secret file is missing or readable by others', async () => {
+    await init();
+    const webhook = join(home, 'webhook');
+    const configFile = appConfigPath(ctx);
+    const raw = await readFile(configFile, 'utf-8');
+    await writeFile(
+      configFile,
+      raw.replace('"timeZone": "UTC",', `"timeZone": "UTC", "notify": {"webhookUrlFile": ${JSON.stringify(webhook)}},`),
+    );
+    const missing = await invoke(['doctor']);
+    expect(missing.code).toBe(0);
+    expect(missing.stdout).toContain(`warn  webhook ${webhook}: missing or unreadable`);
+    await writeFile(webhook, 'https://hooks.example.invalid/synthetic\n', { mode: 0o600 });
+    expect((await invoke(['doctor'])).stdout).toContain(`ok  webhook ${webhook}`);
+    if (process.platform === 'win32') return;
+    await chmod(webhook, 0o644);
+    const readable = await invoke(['doctor']);
+    expect(readable.code).toBe(0);
+    expect(readable.stdout).toContain(`warn  webhook ${webhook}: expected a regular file that only you can access`);
+  });
+
   it.each(
     [
       ['watch', '--once'],
@@ -614,6 +635,13 @@ describe('CLI', () => {
   )('handles watch once and invalid numeric options: $args', async ({ args }) => {
     await init();
     expect((await invoke(args)).code).toBe(args.includes('--once') ? 0 : 1);
+  });
+
+  it('notes on stderr when watch has no notification channel to deliver to', async () => {
+    await init();
+    const result = await invoke(['watch', '--once']);
+    expect(result).toMatchObject({ code: 0, stdout: '' });
+    expect(result.stderr).toBe('No notification channels configured (notify.*); watch will not send alerts.\n');
   });
 
   it('stops watch cleanly on an aborted signal', async () => {

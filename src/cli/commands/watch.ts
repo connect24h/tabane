@@ -1,7 +1,7 @@
 import { setTimeout } from 'node:timers/promises';
 import { z } from 'zod';
 import { loadAppConfig } from '../../app/config.ts';
-import { watchOnce } from '../../app/watch.ts';
+import { hasNotificationChannels, watchOnce } from '../../app/watch.ts';
 import { integerOption, parseInput, parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
 
@@ -22,6 +22,9 @@ export async function watchCommand(args: readonly string[], io: CliIO): Promise<
   }
   const { interval } = parseInput(z.object({ interval: integerOption(Math.floor(2_147_483_647 / 60_000)) }), values);
   const config = await loadAppConfig(io.context);
+  if (!hasNotificationChannels(config, io.context)) {
+    io.stderr.write('No notification channels configured (notify.*); watch will not send alerts.\n');
+  }
   while (!io.signal?.aborted) {
     const result = await watchOnce(config, io.context, { ledger: values.ledger === true });
     for (const sent of result.sent) io.stdout.write(`${sent}\n`);
