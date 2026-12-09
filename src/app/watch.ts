@@ -366,6 +366,11 @@ function notificationChannels(config: Config, ctx: AppContext): readonly Notific
   return channels;
 }
 
+/** False when no configured channel can deliver on this platform, so a check can only print nothing. */
+export function hasNotificationChannels(config: Config, ctx: AppContext): boolean {
+  return notificationChannels(config, ctx).length > 0;
+}
+
 interface PendingNotification {
   readonly alert: Alert;
   readonly channel: NotificationChannel;

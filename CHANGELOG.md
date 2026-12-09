@@ -13,6 +13,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   resized on wide screens. The layout is kept only in the browser's `localStorage` and can be reset from the
   top bar.
 - `docs/design-tokens.md` lists the dashboard's colour, type, spacing, radius, shadow and motion tokens.
+- `tabane doctor` warns when `notify.webhookUrlFile` or `notify.slack.botTokenFile` is missing or accessible
+  by group or others.
+- `tabane watch` notes on stderr when no notification channel is configured.
 
 ### Changed
 
@@ -46,6 +49,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `tabane init` creates a missing folder storage directory (mode 700, inside an existing parent) and the
+  local rclone staging directory, so the next step, `tabane doctor`, no longer fails on the storage check.
 - Requires Node.js 22.13 or later in 22.x, or 23.4 or later (the releases where `node:sqlite` needs no
   flag), and says so on start instead of failing with a module error.
 - `dashboard.links` accepts HTTPS URLs; URLs with credentials, or with token, key, secret, signature or

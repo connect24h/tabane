@@ -573,7 +573,7 @@ describe('CLI', () => {
     expect(preview.code).toBe(0);
     expect(preview.stdout).toMatch(/^\{\n {2}"days":/);
     expect(preview.stdout).toContain('"month": "2026-12"');
-    await expect(stat(join(home, 'ledger'))).rejects.toThrow();
+    expect(await readdir(join(home, 'ledger'))).toEqual([]);
     const collected = await invoke(['collect', '--backfill', '--no-publish']);
     expect(collected.code).toBe(0);
     expect(collected.stdout).toContain('Written: 1');
@@ -592,8 +592,7 @@ describe('CLI', () => {
   });
 
   it('prints doctor checks for storage and key permissions', async () => {
-    await init();
-    await mkdir(join(home, 'ledger'));
+    expect((await init()).stdout).toContain(`Storage directory: ${join(home, 'ledger')} (created)`);
     const healthy = await invoke(['doctor']);
     expect(healthy.code).toBe(0);
     expect(healthy.stdout).toContain('ok  storage');
@@ -606,6 +605,27 @@ describe('CLI', () => {
     expect(unhealthy.stdout).toContain('fail  key');
   });
 
+  it('warns in doctor when a notification secret file is missing or readable by others', async () => {
+    await init();
+    const webhook = join(home, 'webhook');
+    const configFile = appConfigPath(ctx);
+    const raw = await readFile(configFile, 'utf-8');
+    await writeFile(
+      configFile,
+      raw.replace('"timeZone": "UTC",', `"timeZone": "UTC", "notify": {"webhookUrlFile": ${JSON.stringify(webhook)}},`),
+    );
+    const missing = await invoke(['doctor']);
+    expect(missing.code).toBe(0);
+    expect(missing.stdout).toContain(`warn  webhook ${webhook}: missing or unreadable`);
+    await writeFile(webhook, 'https://hooks.example.invalid/synthetic\n', { mode: 0o600 });
+    expect((await invoke(['doctor'])).stdout).toContain(`ok  webhook ${webhook}`);
+    if (process.platform === 'win32') return;
+    await chmod(webhook, 0o644);
+    const readable = await invoke(['doctor']);
+    expect(readable.code).toBe(0);
+    expect(readable.stdout).toContain(`warn  webhook ${webhook}: expected a regular file that only you can access`);
+  });
+
   it.each(
     [
       ['watch', '--once'],
@@ -615,6 +635,13 @@ describe('CLI', () => {
   )('handles watch once and invalid numeric options: $args', async ({ args }) => {
     await init();
     expect((await invoke(args)).code).toBe(args.includes('--once') ? 0 : 1);
+  });
+
+  it('notes on stderr when watch has no notification channel to deliver to', async () => {
+    await init();
+    const result = await invoke(['watch', '--once']);
+    expect(result).toMatchObject({ code: 0, stdout: '' });
+    expect(result.stderr).toBe('No notification channels configured (notify.*); watch will not send alerts.\n');
   });
 
   it('stops watch cleanly on an aborted signal', async () => {
@@ -784,9 +811,18 @@ describe('CLI', () => {
   it('reports config and missing storage failures in the doctor checklist', async () => {
     expect((await invoke(['doctor'])).stdout).toContain('fail  config');
     await init();
+    await rm(join(home, 'ledger'), { recursive: true });
     expect((await invoke(['doctor'])).stdout).toContain('fail  storage');
     await rm(join(configDir(ctx.environment), 'machine.key'));
     expect((await invoke(['doctor'])).stdout).toContain('missing or unreadable');
+  });
+
+  it('tells the user to create a synced folder whose parent is not present yet', async () => {
+    const path = join(home, 'Drive', 'tabane');
+    const result = await invoke(['init', '--env', 'laptop', '--storage', 'folder', '--path', path]);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain(`Storage directory ${path} was not created`);
+    expect((await invoke(['doctor'])).stdout).toContain('fail  storage');
   });
 
   it('reports source problems as warnings and keeps collection successful', async () => {

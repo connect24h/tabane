@@ -57,9 +57,9 @@ You need the dashboard machine's public key (`age1...`). It was printed when you
 1. Install tabane on the new machine with Node.js 22.13+ (22.x) or 23.4+. Follow the [Git installation steps](../README.md#install), or install a verified package archive built from the same revision.
 
 2. Prepare the shared storage on the new machine:
-   - **git**: clone the private ledger repository locally and configure a deploy key (or SSH key) for this machine.
-   - **folder**: verify the synced folder is present locally.
-   - **rclone**: configure the rclone remote (for example, an SFTP remote restricted to one directory over a private network).
+   - **git**: clone the private ledger repository locally and configure a deploy key (or SSH key) for this machine. `tabane init` does not create this directory.
+   - **folder**: verify the synced folder is present locally. If the tabane folder inside it is missing, `tabane init` creates it with mode 700; it never creates the synced folder itself.
+   - **rclone**: configure the rclone remote (for example, an SFTP remote restricted to one directory over a private network). `tabane init` creates the local staging directory.
 
    tabane runs git and rclone with only the environment variables they need: `PATH`, `HOME`, user and locale (`USER`, `LOGNAME`, `LANG`, `LC_*`, `TZ`), temporary and XDG folders, the ssh agent and askpass helpers (`SSH_AUTH_SOCK`, `SSH_ASKPASS`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `GIT_TERMINAL_PROMPT`), git config locations and entries (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>`, `GIT_CONFIG_VALUE_<n>`), `RCLONE_*`, proxy and CA settings, and the Windows system variables. Other variables, such as API keys or a `GH_TOKEN` read by a credential helper, are not passed: use an ssh key, the credential helper's own store, `RCLONE_*` variables or the rclone config file.
 
@@ -135,6 +135,32 @@ To register profiles at setup, save the contents of `sources` as a JSON object a
 ### Gemini profiles
 
 For multiple Gemini accounts, define `agy.accounts` in the same sources file. Each profile has a `name` and can set `dir` or `snapshot` to its dedicated Antigravity directory or quota snapshot. When using `agy.accounts`, put these paths on the profiles. The parent `agy.dir` and `agy.snapshot` cannot be combined with `agy.accounts`. If profiles share the status-line snapshot, run `tabane hook agy-statusline --account <name>` in each profile so its readings carry their own names. A shared log or snapshot without account names cannot identify the profiles.
+
+## File locations
+
+### Config and state
+
+| Files                                                            | Linux and macOS                                                            | Windows                 | Override            |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------- | ------------------- |
+| `config.json`, `machine.key`, `dashboard.key`                    | `~/.config/tabane`, or `$XDG_CONFIG_HOME/tabane` when that is absolute     | `%APPDATA%\tabane`      | `TABANE_CONFIG_DIR` |
+| Status-line snapshots, watch state and OpenRouter credit history | `~/.local/state/tabane`, or `$XDG_STATE_HOME/tabane` when that is absolute | `%LOCALAPPDATA%\tabane` | `TABANE_STATE_DIR`  |
+
+`TABANE_CONFIG_DIR` and `TABANE_STATE_DIR` must be absolute paths or start with `~/`. If you set them, set them in the scheduler's environment too (systemd unit, launchd job, Task Scheduler), or scheduled runs read a different config.
+
+### Source logs
+
+| Source                | Default folder                                                                                    | Config key       |
+| --------------------- | ------------------------------------------------------------------------------------------------- | ---------------- |
+| Claude Code           | `$CLAUDE_CONFIG_DIR/projects` when set, else `~/.config/claude/projects` and `~/.claude/projects` | `sources.claude` |
+| Codex CLI             | `$CODEX_HOME/sessions` when set, else `~/.codex/sessions`                                         | `sources.codex`  |
+| Antigravity CLI (agy) | `~/.gemini/antigravity-cli`                                                                       | `sources.agy`    |
+| Grok Build CLI        | `~/.grok/sessions`                                                                                | `sources.grok`   |
+
+These four sources are enabled by default. Set a source to `false` (or `{ "enabled": false }`) to skip it, and set its `dir` to read another folder; `dir` replaces the default, including the environment variable. tabane reads `CLAUDE_CONFIG_DIR` and `CODEX_HOME` from its own environment, so a scheduled run needs them as well; setting `dir` avoids that. OpenRouter and herdr workspace usage stay off until you enable them.
+
+```json
+{ "sources": { "grok": false, "codex": { "dir": "~/work/codex-home/sessions" } } }
+```
 
 ## Serving the dashboard behind authentication
 
@@ -403,14 +429,17 @@ Ledger files use a versioned JSON schema (`version: 1`). Existing history is pre
 tabane doctor
 ```
 
-`tabane doctor` checks four things in order and prints `ok`, `warn`, or `fail` for each:
+`tabane doctor` checks five things in order and prints `ok`, `warn`, or `fail` for each:
 
 1. **Config**: loads and validates `config.json` against the strict schema.
 2. **Keys**: checks that `encryption.identityFile` and `dashboard.identityFile` (when set) are regular files readable only by your user (`chmod 600` or `400` on POSIX).
-3. **Storage**: verifies `storage.path` exists, is a directory, and is writable.
-4. **Sources**: runs a local status read across enabled sources other than OpenRouter and reports per-source failures as warnings.
+3. **Notification secrets**: when `notify.webhookUrlFile` or `notify.slack.botTokenFile` is set, warns if the file is missing or accessible by group or others. These files only affect `tabane watch`, so the result is a warning.
+4. **Storage**: verifies `storage.path` exists, is a directory, and is writable.
+5. **Sources**: runs a local status read across enabled sources other than OpenRouter and reports per-source failures as warnings.
 
-Exit code is `0` when config, keys, and storage pass (even if an optional source warns), and `1` on any `fail`.
+Exit code is `0` when config, keys, and storage pass (even if a notification secret or an optional source warns), and `1` on any `fail`.
+
+`tabane status` exits with `2` when a window with a fresh reading reaches `goals.warnPercent`, otherwise with `1` when a source cannot be read. Other commands exit with `1` on an error. Set `TABANE_DEBUG=1` to print the stack trace after an error message.
 
 ### A machine is shown as stopped
 

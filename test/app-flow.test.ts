@@ -416,6 +416,64 @@ describe('app flow', () => {
     expect(await readFile(path, 'utf8')).toBe('{}');
   });
 
+  it('creates a missing folder storage directory with mode 700 when its parent exists', async () => {
+    const ctx = context(newCalls());
+    const result = await initMachine(
+      { env: 'laptop', storage: { type: 'folder', path: join(home, 'ledger') }, timeZone: 'Asia/Tokyo' },
+      ctx,
+    );
+    expect(result.storageDirectory).toBe('created');
+    const info = await stat(join(home, 'ledger'));
+    expect(info.isDirectory()).toBe(true);
+    if (process.platform !== 'win32') expect(info.mode & 0o777).toBe(0o700);
+  });
+
+  it('leaves an existing storage directory and its mode unchanged', async () => {
+    const ctx = context(newCalls());
+    await mkdir(join(home, 'ledger'), { mode: 0o755 });
+    const before = (await stat(join(home, 'ledger'))).mode;
+    const result = await initMachine(
+      { env: 'laptop', storage: { type: 'folder', path: join(home, 'ledger') }, timeZone: 'Asia/Tokyo' },
+      ctx,
+    );
+    expect(result.storageDirectory).toBeUndefined();
+    expect((await stat(join(home, 'ledger'))).mode).toBe(before);
+  });
+
+  it('does not create the parent of a synced folder that is not present yet', async () => {
+    const ctx = context(newCalls());
+    const result = await initMachine(
+      { env: 'laptop', storage: { type: 'folder', path: join(home, 'Drive', 'tabane') }, timeZone: 'Asia/Tokyo' },
+      ctx,
+    );
+    expect(result.storageDirectory).toBe('missing');
+    await expect(stat(join(home, 'Drive'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(configPath(ctx.environment))).resolves.toBeDefined();
+  });
+
+  it('creates the local rclone staging directory with its parents', async () => {
+    const ctx = context(newCalls());
+    const staging = join(home, 'state', 'tabane', 'staging');
+    const result = await initMachine(
+      { env: 'laptop', storage: { type: 'rclone', path: staging, remote: 'dash:tabane' }, timeZone: 'Asia/Tokyo' },
+      ctx,
+    );
+    expect(result.storageDirectory).toBe('created');
+    const info = await stat(staging);
+    expect(info.isDirectory()).toBe(true);
+    if (process.platform !== 'win32') expect(info.mode & 0o777).toBe(0o700);
+  });
+
+  it('leaves git storage to the clone step', async () => {
+    const ctx = context(newCalls());
+    const result = await initMachine(
+      { env: 'laptop', storage: { type: 'git', path: join(home, 'ledger') }, timeZone: 'Asia/Tokyo' },
+      ctx,
+    );
+    expect(result.storageDirectory).toBeUndefined();
+    await expect(stat(join(home, 'ledger'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('rejects an invalid time zone without creating keys or config', async () => {
     const ctx = context(newCalls());
     await expect(
