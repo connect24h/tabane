@@ -357,6 +357,26 @@ describe('mergeLedger', () => {
     expect(merge({ existing: first.months, limits: limits(initial.toReversed()) }).changed).toEqual([]);
   });
 
+  it('preserves both same-day weekly cycles for a named account and merges reset jitter', () => {
+    const reading = (observedAt: string, usedPercent: number, resetsAt: string) =>
+      new Map([
+        ['claude', { observedAt, notes: [], windows: [{ name: '7d', account: 'alpha', usedPercent, resetsAt }] }],
+      ]);
+    const beforeReset = reading('2026-12-03T08:00:00Z', 80, '2026-12-03T09:00:00Z');
+    const afterReset = reading('2026-12-03T10:00:00Z', 5, '2026-12-10T09:00:00Z');
+    const jitter = reading('2026-12-03T11:00:00Z', 6, '2026-12-10T09:04:00Z');
+
+    const first = merge({ limits: beforeReset });
+    const second = merge({ existing: first.months, limits: afterReset });
+    const result = merge({ existing: second.months, limits: jitter });
+
+    expect(result.months['2026-12']?.limits['2026-12-03']?.claude).toMatchObject([
+      { account: 'alpha', usedPercent: 80, resetsAt: '2026-12-03T09:00:00Z' },
+      { account: 'alpha', usedPercent: 6, resetsAt: '2026-12-10T09:04:00Z' },
+    ]);
+    expect(merge({ existing: result.months, limits: afterReset }).changed).toEqual([]);
+  });
+
   it('retains the newest 40 windows before sorting the stored slots', () => {
     const windows = Array.from({ length: MAX_LIMIT_WINDOWS + 3 }, (_, i): LimitWindow => ({
       name: '7d',

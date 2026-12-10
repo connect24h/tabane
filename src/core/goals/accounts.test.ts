@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { mergeLedger } from '../ledger/merge.ts';
 import type { LedgerMonth, LimitObservation } from '../ledger/schema.ts';
+import type { LimitWindow } from '../usage.ts';
 import { accountWindows, ACCOUNT_STALE_MS } from './accounts.ts';
 
 const now = new Date('2026-12-04T12:00:00Z');
@@ -303,6 +305,50 @@ describe('accountWindows', () => {
     });
     expect(result.find(({ accountLabel }) => accountLabel === 'beta')?.history).toMatchObject([{ usedPercent: 92 }]);
     expect(result.find(({ accountLabel }) => accountLabel === undefined)?.history).toMatchObject([{ usedPercent: 40 }]);
+  });
+
+  it('reports current usage and both weekly cycles after a same-day reset for a named account', () => {
+    const collect = (
+      existing: Readonly<Record<string, LedgerMonth>>,
+      reading: LimitWindow & { readonly observedAt: string },
+    ) =>
+      mergeLedger({
+        existing,
+        env: 'one',
+        counted: {},
+        limits: new Map([['claude', { observedAt: reading.observedAt, notes: [], windows: [reading] }]]),
+        now: new Date(reading.observedAt),
+        timeZone: 'UTC',
+      }).months;
+    const oldReset = '2026-12-04T10:00:00Z';
+    const newReset = '2026-12-11T10:00:00Z';
+    const beforeReset = {
+      name: '7d',
+      account: 'alpha',
+      usedPercent: 80,
+      resetsAt: oldReset,
+      observedAt: '2026-12-04T09:00:00Z',
+    };
+    const first = collect({}, beforeReset);
+    const collected = collect(first, {
+      ...beforeReset,
+      usedPercent: 5,
+      resetsAt: newReset,
+      observedAt: '2026-12-04T11:30:00Z',
+    });
+    const jittered = month('two', [{ account: 'alpha', usedPercent: 4, resetsAt: '2026-12-11T10:03:00Z' }]);
+
+    expect(accountWindows([...Object.values(collected), jittered], now, 90)).toMatchObject([
+      {
+        accountLabel: 'alpha',
+        usedPercent: 5,
+        resetsAt: newReset,
+        history: [
+          { usedPercent: 80, resetsAt: oldReset, inProgress: false },
+          { usedPercent: 5, resetsAt: newReset, inProgress: true },
+        ],
+      },
+    ]);
   });
 
   it('ignores future observations and returns no accounts for empty ledgers', () => {

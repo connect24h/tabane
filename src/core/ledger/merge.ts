@@ -1,5 +1,5 @@
 import { TabaneError } from '../errors.ts';
-import { normalizeWindowName } from '../goals/windows.ts';
+import { normalizeWindowName, windowMinutes } from '../goals/windows.ts';
 import {
   newestReading,
   observationDate,
@@ -110,21 +110,22 @@ function mergeSlots(
   const slots = [...previous];
   for (const observation of incoming.toSorted((a, b) => newestReading(b, a) || compareSlots(a, b))) {
     const name = normalizeWindowName(observation.name);
+    const named = observation.account !== undefined;
+    const weekly = windowMinutes(name) === 7 * 24 * 60;
     const match = slots
       .map((slot, index) => ({ slot, index }))
       .filter(({ slot }) => {
         if (normalizeWindowName(slot.name) !== name || slot.account !== observation.account) return false;
-        if (observation.account !== undefined) return true;
+        if (named && !weekly) return true;
         if (observation.resetsAt === null) return slot.resetsAt === null;
         return (
           resetDistance(slot, observation) <= RESET_TOLERANCE_MS &&
-          !usageDropped(slot, observation) &&
-          !usageDropped(observation, slot)
+          (named || (!usageDropped(slot, observation) && !usageDropped(observation, slot)))
         );
       })
       .sort(
         (a, b) =>
-          (observation.account === undefined && observation.resetsAt !== null
+          (!named && observation.resetsAt !== null
             ? usageDistance(a.slot, observation) - usageDistance(b.slot, observation) ||
               resetDistance(a.slot, observation) - resetDistance(b.slot, observation)
             : 0) || newestReading(a.slot, b.slot),
