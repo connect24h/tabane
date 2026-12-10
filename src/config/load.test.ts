@@ -268,8 +268,18 @@ describe('parseConfig', () => {
       'notify.webhookUrlFile',
     ],
     [
+      'a GitHub fine-grained personal access token',
+      { storage: { type: 'git', path: '~/Sync/tabane', branch: `github_pat_${'A0_'.repeat(10)}` } },
+      'storage.branch',
+    ],
+    [
       'a Slack bot token',
       { notify: { slack: { channel: '#alerts', botTokenFile: `~/xoxb-${'0'.repeat(24)}` } } },
+      'notify.slack.botTokenFile',
+    ],
+    [
+      'a Slack user token',
+      { notify: { slack: { channel: '#alerts', botTokenFile: `~/xoxp-${'0-'.repeat(8)}0` } } },
       'notify.slack.botTokenFile',
     ],
   ])('refuses %s pasted into the config without echoing it', (_name, patch, path) => {
@@ -278,7 +288,9 @@ describe('parseConfig', () => {
     expect(message).not.toContain('AGE-SECRET-KEY');
     expect(message).not.toContain('sk-or');
     expect(message).not.toContain('example.invalid');
+    expect(message).not.toContain('github_pat_');
     expect(message).not.toContain('xoxb-');
+    expect(message).not.toContain('xoxp-');
   });
 });
 

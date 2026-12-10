@@ -25,6 +25,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- Config loading rejects pasted GitHub fine-grained personal access tokens and Slack user tokens
+  without including their values in the error message.
 - `tabane hook install` no longer replaces an existing Claude Code, Codex or agy status line. It stops and
   explains, and `--force` first saves the original file as `<name>.tabane-backup-<UTC time>` (mode 0600).
 - Git storage commits and pushes only `YYYY-MM.json` and `YYYY-MM.json.age` files, and warns about other
