@@ -194,12 +194,41 @@ export async function saveClaudeStatus(
   return true;
 }
 
-function regressesAgyCycle(existing: LimitWindow, incoming: LimitWindow, nowMs: number): boolean {
+const AGY_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isPlaceholderAgyReset(
+  existing: LimitWindow,
+  incoming: LimitWindow,
+  nowMs: number,
+  known: readonly LimitWindow[],
+): boolean {
+  if (incoming.usedPercent !== 0) return false;
+  const existingResetMs = Date.parse(existing.resetsAt ?? '');
+  if (!(existingResetMs > nowMs) || (existing.usedPercent ?? 0) <= 0) return false;
+  const incomingResetMs = Date.parse(incoming.resetsAt ?? '');
+  const fiveHourMissingReset = known.some((w) => w.name === '5h' && w.usedPercent === 0 && w.resetsAt === null);
+  if (incoming.name === '5h' && incoming.resetsAt === null) return true;
+  if (incoming.name === '7d') {
+    const looksLikeNowPlusWeek =
+      Number.isFinite(incomingResetMs) && Math.abs(incomingResetMs - (nowMs + AGY_WEEK_MS)) <= RESET_TOLERANCE_MS;
+    if (looksLikeNowPlusWeek || fiveHourMissingReset) return true;
+  }
+  return false;
+}
+
+function regressesAgyCycle(
+  existing: LimitWindow,
+  incoming: LimitWindow,
+  nowMs: number,
+  known: readonly LimitWindow[],
+): boolean {
+  if (isPlaceholderAgyReset(existing, incoming, nowMs, known)) return true;
   const existingResetMs = Date.parse(existing.resetsAt ?? '');
   const incomingResetMs = Date.parse(incoming.resetsAt ?? '');
-  return (
-    existingResetMs > incomingResetMs + RESET_TOLERANCE_MS || (incomingResetMs <= nowMs && existingResetMs > nowMs)
-  );
+  if (incomingResetMs <= nowMs && existingResetMs > nowMs) return true;
+  // A live reading with actual usage recovers from a previously saved 0% placeholder reset.
+  if (existing.usedPercent === 0 && (incoming.usedPercent ?? 0) > 0 && incomingResetMs > nowMs) return false;
+  return existingResetMs > incomingResetMs + RESET_TOLERANCE_MS;
 }
 
 function parseAgyStatusFile(text: string) {
@@ -274,7 +303,7 @@ export async function saveAgyStatus(
       const key = AGY_KEYS[incoming.name];
       if (key === undefined) continue;
       const existing = previous?.windows.find((w) => w.name === incoming.name);
-      const retained = existing !== undefined && regressesAgyCycle(existing, incoming, now.getTime());
+      const retained = existing !== undefined && regressesAgyCycle(existing, incoming, now.getTime(), known);
       const bucket = retained ? existing : incoming;
       if (bucket.usedPercent === null) continue;
       updated ||= !retained;

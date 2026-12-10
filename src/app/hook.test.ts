@@ -155,6 +155,46 @@ it('stores multiple named Antigravity accounts independently and prevents per-ac
   expect(await saveAgyStatus(JSON.stringify({ quota: olderBeta }), fixture.ctx, { account: 'beta' })).toBe(false);
 });
 
+it('rejects placeholder 0% now+7d fallback resets and recovers if one was already stored', async () => {
+  const fixture = await snapshotFixture(agySnapshotPath);
+  const liveQuota = {
+    'gemini-5h': agyBucket(0.9, '2026-12-03T16:00:00Z'),
+    'gemini-weekly': agyBucket(0.585, '2026-12-07T22:08:19Z'),
+  };
+  expect(await saveAgyStatus(JSON.stringify({ quota: liveQuota }), fixture.ctx, { account: 'alpha' })).toBe(true);
+  const before = await fixture.read();
+
+  fixture.advance();
+  const placeholderReset = new Date(fixture.ctx.now().getTime() + 7 * 24 * 60 * 60 * 1000 - 1000).toISOString();
+  const placeholderQuota = {
+    'gemini-5h': { remaining_fraction: 1, reset_time: null },
+    'gemini-weekly': { remaining_fraction: 1, reset_time: placeholderReset },
+  };
+  expect(await saveAgyStatus(JSON.stringify({ quota: placeholderQuota }), fixture.ctx, { account: 'alpha' })).toBe(
+    false,
+  );
+  expect(await fixture.read()).toBe(before);
+
+  const recovery = await snapshotFixture(agySnapshotPath);
+  const bogusReset = new Date(recovery.ctx.now().getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  expect(
+    await saveAgyStatus(
+      JSON.stringify({ quota: { 'gemini-weekly': { remaining_fraction: 1, reset_time: bogusReset } } }),
+      recovery.ctx,
+      { account: 'alpha' },
+    ),
+  ).toBe(true);
+  recovery.advance();
+  const realWeekly = agyBucket(0.11, '2026-12-07T22:08:19Z');
+  expect(
+    await saveAgyStatus(JSON.stringify({ quota: { 'gemini-weekly': realWeekly } }), recovery.ctx, { account: 'alpha' }),
+  ).toBe(true);
+  expect(JSON.parse(await recovery.read())).toMatchObject({
+    quota: { 'gemini-weekly': realWeekly },
+    accounts: { 'acct:alpha': { quota: { 'gemini-weekly': realWeekly } } },
+  });
+});
+
 function input(used: number, reset = '2026-12-07T00:02:00Z') {
   return JSON.stringify({
     email: 'private email field',
