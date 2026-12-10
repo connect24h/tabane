@@ -22,6 +22,8 @@ export interface OpenRouterOptions {
   readonly keyFile?: string | undefined;
   /** credits mode: the local state file (for example <stateDir>/openrouter-credits.json) */
   readonly stateFile: string;
+  /** false: compute credits in memory without saving the updated state */
+  readonly writeState?: boolean;
   /** The ledger's zone; credits are attributed to the run's day in it */
   readonly timeZone: string;
 }
@@ -45,7 +47,7 @@ export function createOpenRouterSource(options: OpenRouterOptions, deps: OpenRou
         const response = await getJson('/key', key, keyResponseSchema, deps, ctx.signal);
         const previous = await readCreditsState(options.stateFile);
         const state = recordCredits(previous, response.data, dayIn(ctx.now, options.timeZone));
-        await writeCreditsState(options.stateFile, state);
+        if (options.writeState !== false) await writeCreditsState(options.stateFile, state);
         const events = creditEvents(state, ctx.since, ctx.now, options.timeZone);
         const limits = keyLimit(response.data, ctx.now);
         return limits === undefined ? { events } : { events, limits };

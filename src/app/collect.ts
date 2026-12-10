@@ -140,7 +140,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const since = firstRun || run.backfill === true ? new Date(0) : startOfDay(recountStart(now, timeZone), timeZone);
 
   const [built, workspaceLabels] = await Promise.all([
-    buildSources(config, ctx),
+    buildSources(config, ctx, { writeState: write }),
     write ? captureHerdrWorkspaces(config.sources.herdr, ctx, now) : undefined,
   ]);
   const outcomes = await readSources(built.sources, { since, now });

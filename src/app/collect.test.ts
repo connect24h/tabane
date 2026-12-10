@@ -24,6 +24,12 @@ const existing: LedgerMonth = {
   days: {},
   limits: {},
 };
+const disabledSources = {
+  claude: { enabled: false },
+  codex: { enabled: false },
+  agy: { enabled: false },
+  grok: { enabled: false },
+};
 let root: string;
 
 beforeEach(async () => {
@@ -85,13 +91,6 @@ async function writeClaudeLog(timestamps: readonly string[]) {
 }
 
 describe('collect heartbeat', () => {
-  const disabledSources = {
-    claude: { enabled: false },
-    codex: { enabled: false },
-    agy: { enabled: false },
-    grok: { enabled: false },
-  };
-
   it('preserves the stored collection timestamp when every enabled source fails', async () => {
     await storeMonth(existing);
     const before = await readCurrentMonth();
@@ -189,6 +188,53 @@ describe('collect heartbeat', () => {
     expect(result.changed).toEqual(['2026-11']);
     expect(result.months['2026-11']?.days['2026-11-01']?.claude?.['synthetic-model']?.input).toBe(1);
   });
+});
+
+it.each([
+  {
+    label: 'an existing state file',
+    previousState: JSON.stringify({ version: 1, lastTotalUsd: 10, days: { '2026-12-02': 2 } }),
+    expectedCost: 2.5,
+  },
+  { label: 'no state file', previousState: undefined, expectedCost: 1 },
+])('previews OpenRouter credits with $label without writing state', async ({ previousState, expectedCost }) => {
+  const stateDir = join(root, 'state');
+  const stateFile = join(stateDir, 'openrouter-credits.json');
+  if (previousState !== undefined) {
+    await mkdir(stateDir);
+    await writeFile(stateFile, previousState, { mode: 0o600 });
+  }
+  const environment = {
+    platform: process.platform,
+    homeDir: root,
+    variables: { TABANE_STATE_DIR: stateDir, SYNTHETIC_KEY: 'synthetic' },
+  };
+  const config = parseConfig(
+    {
+      env: existing.env,
+      encryption: { enabled: false },
+      storage: { type: 'folder', path: root },
+      sources: { ...disabledSources, openrouter: { enabled: true, mode: 'credits', keyEnv: 'SYNTHETIC_KEY' } },
+    },
+    { ...environment, localTimeZone: 'UTC' },
+  );
+  const ctx: AppContext = {
+    environment,
+    localTimeZone: 'UTC',
+    now: () => now,
+    fetch: () => Promise.resolve(Response.json({ data: { usage: 12.5, usage_daily: 1 } })),
+    run: () => Promise.reject(new Error('Unexpected command execution')),
+  };
+
+  const result = await collect(config, ctx, { write: false });
+
+  expect(result.failures).toEqual([]);
+  expect(result.months['2026-12']?.days['2026-12-03']?.openrouter?.spend?.costUsd).toBe(expectedCost);
+  if (previousState === undefined) {
+    await expect(readFile(stateFile, 'utf-8')).rejects.toMatchObject({ code: 'ENOENT' });
+  } else {
+    expect(await readFile(stateFile, 'utf-8')).toBe(previousState);
+  }
 });
 
 it.each(['EIO', 'ENOENT'])('preserves Claude usage and recounts Codex when a Claude log reports %s', async (code) => {

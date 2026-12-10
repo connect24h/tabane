@@ -24,7 +24,7 @@ export interface BuiltSources {
   readonly problems: readonly string[];
 }
 
-function builtinSources(config: Config, ctx: AppContext): Source[] {
+function builtinSources(config: Config, ctx: AppContext, writeState: boolean): Source[] {
   const { homeDir, variables } = ctx.environment;
   const state = stateDir(ctx.environment);
   const { claude, codex, agy, grok, openrouter } = config.sources;
@@ -89,6 +89,7 @@ function builtinSources(config: Config, ctx: AppContext): Source[] {
           keyEnv: openrouter.keyEnv,
           keyFile: openrouter.keyFile,
           stateFile: join(state, 'openrouter-credits.json'),
+          writeState,
           timeZone: config.timeZone,
         },
         { fetch: ctx.fetch, variables, platform: ctx.environment.platform },
@@ -103,8 +104,12 @@ function builtinSources(config: Config, ctx: AppContext): Source[] {
  * refused: anyone who can write to the storage must not be able to choose what this machine reads
  * or runs.
  */
-export async function buildSources(config: Config, ctx: AppContext): Promise<BuiltSources> {
-  const sources = builtinSources(config, ctx);
+export async function buildSources(
+  config: Config,
+  ctx: AppContext,
+  options: { readonly writeState?: boolean } = {},
+): Promise<BuiltSources> {
+  const sources = builtinSources(config, ctx, options.writeState ?? true);
   const problems: string[] = [];
   const storageRoot = config.storage.path;
 
