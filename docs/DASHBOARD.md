@@ -83,7 +83,7 @@ Four summary cards for the selected date range, each showing the current value, 
 - **Tokens**: sum of all token counts (`input + cachedInput + cacheWrite + output`).
 - **API-equivalent cost**: sum of estimated USD costs for records with known pricing. As noted in the footer, this is an estimate from public API prices and differs from actual subscription charges.
 - **Active environments**: `<active> / <total>` machines that recorded tokens, events, or spend during the selected range.
-- **Cache ratio**: `cachedInput / (input + cachedInput)` expressed as a percentage.
+- **Cache ratio**: `cachedInput / (input + cachedInput + cacheWrite)` expressed as a percentage. Cache writes count as input, so sources that report them are not overstated.
 
 ## Stacked bars
 

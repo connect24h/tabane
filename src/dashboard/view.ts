@@ -65,17 +65,24 @@ function entriesOf(input: DashboardInput, today: string): readonly Entry[] {
 function summarize(entries: readonly Entry[]): Summary {
   let tokens = 0,
     input = 0,
-    cached = 0;
+    cached = 0,
+    written = 0;
   let costUsd: number | null = null;
   const envs = new Set<string>();
   for (const entry of entries) {
     tokens += totalTokens(entry.usage);
     input += entry.usage.input;
     cached += entry.usage.cachedInput;
+    written += entry.usage.cacheWrite;
     if (entry.usage.costUsd !== null) costUsd = (costUsd ?? 0) + entry.usage.costUsd;
     if (active(entry)) envs.add(entry.env);
   }
-  return { tokens, costUsd, activeEnvs: envs.size, cacheRatio: input + cached > 0 ? cached / (input + cached) : null };
+  return {
+    tokens,
+    costUsd,
+    activeEnvs: envs.size,
+    cacheRatio: input + cached + written > 0 ? cached / (input + cached + written) : null,
+  };
 }
 
 function contextOf(input: DashboardInput): Context {

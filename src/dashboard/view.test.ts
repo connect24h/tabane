@@ -55,7 +55,7 @@ describe('dashboard range view', () => {
     expect(range.kpis.costUsd).toMatchObject({ value: 1.5, previous: 3, deltaPercent: -50 });
     expect(range.kpis.activeEnvs).toMatchObject({ value: 1, previous: 1 });
     expect(range.totalEnvs).toBe(3);
-    expect(range.kpis.cacheRatio.value).toBeCloseTo(2 / 3);
+    expect(range.kpis.cacheRatio.value).toBeCloseTo(1 / 3);
     expect(range.kpis.cacheRatio.deltaPercent).toBeNull();
     expect(range.kpis.tokens.series).toEqual([0, 0, 0, 0, 0, 0, 100]);
     expect(buildDashboardView(input).ranges[365].kpis.tokens.series).toHaveLength(30);
@@ -63,9 +63,15 @@ describe('dashboard range view', () => {
 
   it('keeps unknown costs null, counts known zero costs and handles zero input cache ratios', () => {
     const unknown = buildDashboardView(
-      dashboardInput({ months: [oneDay('2026-12-03', 'laptop', { input: 0, cachedInput: 0, costUsd: null })] }),
+      dashboardInput({
+        months: [oneDay('2026-12-03', 'laptop', { input: 0, cachedInput: 0, cacheWrite: 0, costUsd: null })],
+      }),
     ).ranges[30];
     expect(unknown.kpis.cacheRatio.value).toBeNull();
+    const writeOnly = buildDashboardView(
+      dashboardInput({ months: [oneDay('2026-12-03', 'laptop', { input: 0, cachedInput: 0, cacheWrite: 30 })] }),
+    ).ranges[30];
+    expect(writeOnly.kpis.cacheRatio.value).toBe(0);
     expect(unknown.kpis.costUsd.value).toBeNull();
     const known = buildDashboardView(dashboardInput({ months: [oneDay('2026-12-03', 'laptop', { costUsd: 0 })] }))
       .ranges[30];
