@@ -24,7 +24,17 @@ export interface BuiltSources {
   readonly problems: readonly string[];
 }
 
-function builtinSources(config: Config, ctx: AppContext, writeState: boolean): Source[] {
+interface BuildSourcesOptions {
+  readonly writeState?: boolean;
+  /** The ledger time zone for OpenRouter credits. Defaults to the configured time zone. */
+  readonly timeZone?: string;
+}
+
+function builtinSources(
+  config: Config,
+  ctx: AppContext,
+  { writeState = true, timeZone = config.timeZone }: BuildSourcesOptions,
+): Source[] {
   const { homeDir, variables } = ctx.environment;
   const state = stateDir(ctx.environment);
   const { claude, codex, agy, grok, openrouter } = config.sources;
@@ -90,7 +100,7 @@ function builtinSources(config: Config, ctx: AppContext, writeState: boolean): S
           keyFile: openrouter.keyFile,
           stateFile: join(state, 'openrouter-credits.json'),
           writeState,
-          timeZone: config.timeZone,
+          timeZone,
         },
         { fetch: ctx.fetch, variables, platform: ctx.environment.platform },
       ),
@@ -107,9 +117,9 @@ function builtinSources(config: Config, ctx: AppContext, writeState: boolean): S
 export async function buildSources(
   config: Config,
   ctx: AppContext,
-  options: { readonly writeState?: boolean } = {},
+  options: BuildSourcesOptions = {},
 ): Promise<BuiltSources> {
-  const sources = builtinSources(config, ctx, options.writeState ?? true);
+  const sources = builtinSources(config, ctx, options);
   const problems: string[] = [];
   const storageRoot = config.storage.path;
 

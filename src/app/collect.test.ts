@@ -237,6 +237,60 @@ it.each([
   }
 });
 
+it.each([
+  { command: 'collect', write: true },
+  { command: 'preview', write: false },
+])('uses the ledger time zone for OpenRouter credits across a month boundary in $command', async ({ write }) => {
+  const decemberDay = '2026-12-31';
+  const januaryDay = '2027-01-01';
+  await storeMonth({
+    ...existing,
+    timeZone: 'Asia/Tokyo',
+    updatedAt: '2026-12-31T14:00:00.000Z',
+    days: {
+      [decemberDay]: {
+        openrouter: { spend: { input: 0, output: 0, cachedInput: 0, cacheWrite: 0, events: 1, costUsd: 5 } },
+      },
+    },
+  });
+  const stateDir = join(root, 'state');
+  const stateFile = join(stateDir, 'openrouter-credits.json');
+  const previousState = { version: 1, lastTotalUsd: 10, days: { [decemberDay]: 5 } };
+  await mkdir(stateDir);
+  await writeFile(stateFile, JSON.stringify(previousState), { mode: 0o600 });
+  const environment = {
+    platform: process.platform,
+    homeDir: root,
+    variables: { TABANE_STATE_DIR: stateDir, SYNTHETIC_KEY: 'synthetic' },
+  };
+  const config = parseConfig(
+    {
+      env: existing.env,
+      timeZone: 'America/Los_Angeles',
+      encryption: { enabled: false },
+      storage: { type: 'folder', path: root },
+      sources: { ...disabledSources, openrouter: { enabled: true, mode: 'credits', keyEnv: 'SYNTHETIC_KEY' } },
+    },
+    { ...environment, localTimeZone: 'UTC' },
+  );
+  const ctx: AppContext = {
+    environment,
+    localTimeZone: 'UTC',
+    now: () => new Date('2026-12-31T16:00:00Z'),
+    fetch: () => Promise.resolve(Response.json({ data: { usage: 12 } })),
+    run: () => Promise.reject(new Error('Unexpected command execution')),
+  };
+
+  const result = await collect(config, ctx, { write, publish: false });
+
+  expect(result.failures).toEqual([]);
+  expect(result.months['2026-12']?.days[decemberDay]?.openrouter?.spend?.costUsd).toBe(5);
+  expect(result.months['2027-01']?.days[januaryDay]?.openrouter?.spend?.costUsd).toBe(2);
+  expect(JSON.parse(await readFile(stateFile, 'utf-8'))).toEqual(
+    write ? { version: 1, lastTotalUsd: 12, days: { [decemberDay]: 5, [januaryDay]: 2 } } : previousState,
+  );
+});
+
 it.each(['EIO', 'ENOENT'])('preserves Claude usage and recounts Codex when a Claude log reports %s', async (code) => {
   const timestamp = '2026-12-03T10:00:00Z';
   await writeClaudeLog([timestamp, timestamp]);
