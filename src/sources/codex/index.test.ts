@@ -117,6 +117,64 @@ it('selects the latest rate limits including secondary-only records', async () =
   ]);
 });
 
+it.each(['primary', 'secondary'] as const)(
+  'preserves token deltas across midnight and keeps the other window when %s is invalid',
+  async (invalidWindow) => {
+    const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+    roots.push(root);
+    const validWindow = invalidWindow === 'primary' ? 'secondary' : 'primary';
+    const beforeMidnight = '2026-01-02T23:59:00.000Z';
+    const count = (timestamp: string, input_tokens: number, rate_limits?: unknown) =>
+      JSON.stringify({
+        timestamp,
+        payload: { type: 'token_count', info: { total_token_usage: { input_tokens } }, rate_limits },
+      });
+    await writeFile(
+      join(root, 'rollout-invalid-window.jsonl'),
+      [
+        count(since.toISOString(), 10),
+        count(beforeMidnight, 20, {
+          [invalidWindow]: { used_percent: 'invalid', window_minutes: 10080 },
+          [validWindow]: { used_percent: 30, window_minutes: 300 },
+        }),
+        count(ctx.now.toISOString(), 25),
+      ].join('\n'),
+    );
+
+    const result = await createCodexSource({ sessionsDir: root }).read(ctx);
+    expect(result.events.map(({ at, tokens }) => [at.toISOString(), tokens.input])).toEqual([
+      [since.toISOString(), 10],
+      [beforeMidnight, 10],
+      [ctx.now.toISOString(), 5],
+    ]);
+    expect(result.limits?.windows).toEqual([
+      { name: '5h', usedPercent: 30, resetsAt: null, observedAt: beforeMidnight },
+    ]);
+  },
+);
+
+it('keeps valid rate limits when cumulative token usage is invalid', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  await writeFile(
+    join(root, 'rollout-invalid-totals.jsonl'),
+    JSON.stringify({
+      timestamp: since.toISOString(),
+      payload: {
+        type: 'token_count',
+        info: { total_token_usage: { input_tokens: 'invalid', output_tokens: 10 } },
+        rate_limits: { primary: { used_percent: 30, window_minutes: 300 } },
+      },
+    }),
+  );
+
+  const result = await createCodexSource({ sessionsDir: root }).read(ctx);
+  expect(result.events).toEqual([]);
+  expect(result.limits?.windows).toEqual([
+    { name: '5h', usedPercent: 30, resetsAt: null, observedAt: since.toISOString() },
+  ]);
+});
+
 it.each([
   [-1, null],
   [253402300800, null],

@@ -30,12 +30,12 @@ const windowSchema = z.object({
     .transform((value) => Math.max(0, Math.min(100, value)))
     .nullish(),
   window_minutes: z.number().positive().nullish(),
-  // An unusable reset time should not discard cumulative token counts in the same record.
+  // A window can still report usage when its reset time is unusable.
   resets_at: z.number().nonnegative().lt(FIRST_FIVE_DIGIT_YEAR_SECONDS).nullish().catch(null),
 });
 const limitsSchema = z.object({
-  primary: windowSchema.nullish(),
-  secondary: windowSchema.nullish(),
+  primary: windowSchema.nullish().catch(undefined),
+  secondary: windowSchema.nullish().catch(undefined),
   rate_limit_reached_type: z
     .string()
     .regex(/^[A-Za-z0-9_ -]{1,40}$/)
@@ -49,8 +49,9 @@ const lineSchema = z.object({
     .object({
       type: z.string().nullish(),
       model: modelNameSchema.nullish(),
-      info: z.object({ total_token_usage: totalsSchema.nullish() }).nullish(),
-      rate_limits: limitsSchema.nullish(),
+      // A malformed token total or rate limit should not discard the other reading.
+      info: z.object({ total_token_usage: totalsSchema.nullish() }).nullish().catch(undefined),
+      rate_limits: limitsSchema.nullish().catch(undefined),
     })
     .nullish(),
 });
