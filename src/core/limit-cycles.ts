@@ -90,7 +90,12 @@ function splitCycle<T extends Reading>(readings: readonly T[], { origin, compati
 /** Groups timed readings by reset jitter and, for inferred accounts, by compatible usage. */
 export function clusterLimitCycles<T extends Reading>(readings: readonly T[], options: ClusterOptions<T>): T[][] {
   const cycles: T[][] = [];
-  for (const reading of readings.toSorted((a, b) => Date.parse(a.resetsAt ?? '') - Date.parse(b.resetsAt ?? ''))) {
+  const byReset = readings.toSorted((a, b) => {
+    if (a.resetsAt === null) return b.resetsAt === null ? 0 : 1;
+    if (b.resetsAt === null) return -1;
+    return Date.parse(a.resetsAt) - Date.parse(b.resetsAt);
+  });
+  for (const reading of byReset) {
     const cycle = cycles.at(-1);
     const anchor = cycle?.[0];
     if (cycle !== undefined && anchor !== undefined && resetDistance(anchor, reading) <= RESET_TOLERANCE_MS) {
