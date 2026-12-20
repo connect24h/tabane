@@ -138,7 +138,7 @@ export async function loadDashboardInput(
   const spend = monthlySpend(months, monthOf(dayIn(now, config.timeZone)));
   const namedMonths = months.map((month) => labelLedgerMonth(month, config.accountAliases[month.env]));
   const work = includeWork
-    ? await readWorkFiles(config.storage.path, ctx.environment.platform, (bytes) => decrypt(bytes, identities))
+    ? await readWorkFiles(config.storage.path, ctx.environment.platform, (bytes) => decrypt(bytes, identities), budget)
     : undefined;
   work?.problems.forEach(warnWork);
   return {
