@@ -106,7 +106,11 @@ function contextOf(input: DashboardInput): Context {
       }
     }
   const byDay = new Map<string, Entry[]>();
-  for (const entry of entries) byDay.set(entry.day, [...(byDay.get(entry.day) ?? []), entry]);
+  for (const entry of entries) {
+    const rows = byDay.get(entry.day);
+    if (rows === undefined) byDay.set(entry.day, [entry]);
+    else rows.push(entry);
+  }
   return {
     today,
     entries,

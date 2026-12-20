@@ -61,6 +61,35 @@ describe('dashboard range view', () => {
     expect(buildDashboardView(input).ranges[365].kpis.tokens.series).toHaveLength(30);
   });
 
+  it('combines models and counts each active environment once in the daily KPI series', () => {
+    const input = dashboardInput({
+      months: [
+        ledger({
+          days: {
+            '2026-12-03': {
+              claude: {
+                'model-a': usage,
+                'model-b': { ...usage, input: 70, cachedInput: 0, cacheWrite: 0, costUsd: null },
+              },
+            },
+          },
+        }),
+        ledger({
+          env: 'desktop',
+          days: {
+            '2026-12-02': { claude: { 'model-a': usage } },
+            '2026-12-03': { claude: { 'model-a': { ...usage, costUsd: 0.5 } } },
+          },
+        }),
+      ],
+    });
+    const { kpis } = buildDashboardView(input).ranges[7];
+    expect(kpis.tokens.series).toEqual([0, 0, 0, 0, 0, 100, 310]);
+    expect(kpis.costUsd.series).toEqual([null, null, null, null, null, 1.5, 2]);
+    expect(kpis.activeEnvs.series).toEqual([0, 0, 0, 0, 0, 1, 2]);
+    expect(kpis.cacheRatio.series).toEqual([null, null, null, null, null, 1 / 3, 40 / 190]);
+  });
+
   it('keeps unknown costs null, counts known zero costs and handles zero input cache ratios', () => {
     const unknown = buildDashboardView(
       dashboardInput({

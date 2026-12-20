@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat, utimes } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -10,14 +10,19 @@ it('keeps the replacement lock when the stale owner releases it', async () => {
     const path = join(root, 'snapshot.json');
     const lockPath = `${path}.lock`;
     const releaseFirst = await lockSnapshot(path);
-    await utimes(lockPath, new Date(0), new Date(0));
+    const originalOwner = await readdir(lockPath);
+    const past = new Date(Date.now() - 61_000);
+    await utimes(lockPath, past, past);
     const releaseSecond = await lockSnapshot(path);
+    const replacementOwner = await readdir(lockPath);
+    expect(replacementOwner).toEqual([expect.stringMatching(/^[0-9a-f]{32}$/)]);
+    expect(replacementOwner).not.toEqual(originalOwner);
 
     await releaseFirst();
-    expect((await stat(lockPath)).isDirectory()).toBe(true);
+    expect(await readdir(lockPath)).toEqual(replacementOwner);
 
     await releaseSecond();
-    await expect(stat(lockPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readdir(root)).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -29,11 +34,13 @@ it('takes over an expired empty lock directory from an older version', async () 
     const path = join(root, 'snapshot.json');
     const lockPath = `${path}.lock`;
     await mkdir(lockPath);
-    await utimes(lockPath, new Date(0), new Date(0));
+    const past = new Date(Date.now() - 61_000);
+    await utimes(lockPath, past, past);
 
     const release = await lockSnapshot(path);
+    expect(await readdir(lockPath)).toEqual([expect.stringMatching(/^[0-9a-f]{32}$/)]);
     await release();
-    await expect(stat(lockPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readdir(root)).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
