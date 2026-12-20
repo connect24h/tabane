@@ -4,13 +4,15 @@ import { z } from 'zod';
 import { TabaneError } from '../core/errors.ts';
 import { rcloneRemoteSchema } from '../core/rules.ts';
 import { envDir, listMonthFiles, MONTH_FILE_NAME_PATTERN, monthFileNameSchema } from './month-files.ts';
-import type { StorageConfig, Store, StoreDeps } from './store.ts';
+import type { StorageConfig, Store, StoreDeps, StoreSyncOptions } from './store.ts';
+import { prepareWorkDirectory, workFileName, writeWorkFile } from './work-files.ts';
 
 const failureSchema = z.object({ stderr: z.string() });
 const outputSchema = z.object({ stdout: z.string() });
 const listingSchema = z.array(z.object({ Path: z.string() }));
 const MONTH_FILTER = `{{${MONTH_FILE_NAME_PATTERN.source.slice(1, -1)}}}`;
 const ENV_FILTER = '{{[a-z0-9][a-z0-9-]{0,31}}}';
+const WORK_FILTER = String.raw`{{[a-z0-9][a-z0-9-]{0,31}\.json\.age}}`;
 
 function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
@@ -55,7 +57,20 @@ class RcloneStore implements Store {
   }
 
   private remoteDir(env: string): string {
-    return `${this.remote}${this.remote.endsWith(':') ? '' : '/'}data/${env}`;
+    return this.remotePath(`data/${env}`);
+  }
+
+  private remotePath(path: string): string {
+    return `${this.remote}${this.remote.endsWith(':') ? '' : '/'}${path}`;
+  }
+
+  private async copyDown(args: readonly string[]): Promise<void> {
+    try {
+      await this.command(['copy', '--update', ...args]);
+    } catch (error) {
+      const failure = failureSchema.safeParse(error);
+      if (!failure.success || !failure.data.stderr.includes('directory not found')) throw error;
+    }
   }
 
   private async command(args: readonly string[]): Promise<string> {
@@ -69,43 +84,62 @@ class RcloneStore implements Store {
       const local = envDir(this.root, env);
       await prepareDataDirectory(this.root);
       await createDirectory(local);
-      try {
-        await this.command(['copy', '--update', '--include', `/${MONTH_FILTER}`, '--', this.remoteDir(env), local]);
-      } catch (error) {
-        const failure = failureSchema.safeParse(error);
-        if (!failure.success || !failure.data.stderr.includes('directory not found')) throw error;
-      }
+      await this.copyDown(['--include', `/${MONTH_FILTER}`, '--', this.remoteDir(env), local]);
     } catch {
       throw new TabaneError('STORAGE_FAILED', 'Cannot sync rclone storage');
     }
   }
 
-  async syncAll(): Promise<void> {
+  async syncAll(options: StoreSyncOptions = {}): Promise<void> {
     try {
       const local = await prepareDataDirectory(this.root);
-      const remote = `${this.remote}${this.remote.endsWith(':') ? '' : '/'}data`;
-      try {
-        await this.command([
-          'copy',
-          '--update',
-          '--filter',
-          '- /constructor/**',
-          '--filter',
-          '- /prototype/**',
-          '--filter',
-          `+ /${ENV_FILTER}/${MONTH_FILTER}`,
-          '--filter',
-          '- **',
-          '--',
-          remote,
-          local,
-        ]);
-      } catch (error) {
-        const failure = failureSchema.safeParse(error);
-        if (!failure.success || !failure.data.stderr.includes('directory not found')) throw error;
-      }
+      await this.copyDown([
+        '--filter',
+        '- /constructor/**',
+        '--filter',
+        '- /prototype/**',
+        '--filter',
+        `+ /${ENV_FILTER}/${MONTH_FILTER}`,
+        '--filter',
+        '- **',
+        '--',
+        this.remotePath('data'),
+        local,
+      ]);
     } catch {
       throw new TabaneError('STORAGE_FAILED', 'Cannot sync rclone storage');
+    }
+    if (options.includeWork === false) return;
+    try {
+      const work = await prepareWorkDirectory(this.root);
+      await this.copyDown([
+        '--filter',
+        '- /constructor.json.age',
+        '--filter',
+        '- /prototype.json.age',
+        '--filter',
+        `+ /${WORK_FILTER}`,
+        '--filter',
+        '- **',
+        '--',
+        this.remotePath('work'),
+        work,
+      ]);
+    } catch {
+      const problem = 'Cannot sync rclone work results';
+      if (options.warnWork === undefined) throw new TabaneError('STORAGE_FAILED', problem);
+      options.warnWork(problem);
+    }
+  }
+
+  async publishWork(env: string, _message: string, ciphertext: Uint8Array): Promise<boolean> {
+    const remote = this.remotePath(`work/${workFileName(env)}`);
+    const local = await writeWorkFile(this.root, env, ciphertext);
+    try {
+      await this.command(['copyto', '--ignore-times', '--', local, remote]);
+      return true;
+    } catch {
+      throw new TabaneError('STORAGE_FAILED', 'Cannot publish rclone work results');
     }
   }
 
@@ -151,7 +185,7 @@ class RcloneStore implements Store {
   }
 }
 
-/** Creates an rclone copy backend restricted to monthly ledgers. */
+/** Creates an rclone copy backend restricted to monthly ledgers and encrypted work snapshots. */
 export function createRcloneStore(config: Extract<StorageConfig, { type: 'rclone' }>, deps: StoreDeps): Store {
   return new RcloneStore(config, deps);
 }

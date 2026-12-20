@@ -533,7 +533,9 @@ export async function watchOnce(
 ): Promise<WatchResult> {
   const now = ctx.now();
   const observationContext = { ...ctx, now: () => now };
-  const ledger = options.ledger ? await loadDashboardInput(config, observationContext, { sync: true }) : undefined;
+  const ledger = options.ledger
+    ? await loadDashboardInput(config, observationContext, { sync: true, includeWork: false })
+    : undefined;
   const status = ledger
     ? { windows: ledger.windows, failures: ledger.problems }
     : await localStatus(config, observationContext);

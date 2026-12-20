@@ -1,0 +1,57 @@
+import { z } from 'zod';
+import { loadAppConfig } from '../../app/config.ts';
+import { publishWorkResults, readWorkResultsInput } from '../../app/work-results.ts';
+import { TabaneError } from '../../core/errors.ts';
+import { MAX_WORK_RESULTS_BYTES, parseWorkResults } from '../../core/work-results.ts';
+import { parseInput, parseOptions } from '../args.ts';
+import type { CliIO } from '../io.ts';
+
+const USAGE = 'Usage: tabane work-results publish [--file <path>]';
+
+async function readStdin(stdin: CliIO['stdin']): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of stdin) {
+    const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    size += bytes.byteLength;
+    if (size > MAX_WORK_RESULTS_BYTES) {
+      throw new TabaneError('CONFIG_INVALID', 'Invalid work results: document exceeds 4 MiB');
+    }
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks, size);
+}
+
+function decodeInput(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new TabaneError('CONFIG_INVALID', 'Invalid work results: expected UTF-8');
+  }
+}
+
+/** Publishes the summary produced by tabane-work from stdin or a file. */
+export async function workResultsCommand(args: readonly string[], io: CliIO): Promise<number> {
+  const { values, positionals } = parseOptions(args, { file: { type: 'string' } }, true);
+  if (values.help) {
+    io.stdout.write(`${USAGE}\nRead work results JSON from stdin unless a file is supplied.\n`);
+    return 0;
+  }
+  if (positionals.length !== 1 || positionals[0] !== 'publish') throw new TabaneError('CONFIG_INVALID', USAGE);
+  const { file } = parseInput(
+    z.object({
+      file: z
+        .string()
+        .min(1)
+        .refine((value) => !value.includes('\0'))
+        .optional(),
+    }),
+    values,
+  );
+  const bytes =
+    file === undefined ? await readStdin(io.stdin) : await readWorkResultsInput(file, io.context.environment.platform);
+  const results = parseWorkResults(decodeInput(bytes));
+  const published = await publishWorkResults(await loadAppConfig(io.context), io.context, results);
+  io.stdout.write(published ? 'Work results published.\n' : 'Work results saved.\n');
+  return 0;
+}

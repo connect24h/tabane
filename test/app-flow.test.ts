@@ -601,7 +601,7 @@ describe('app flow', () => {
     });
   });
 
-  it('dashboard synchronization pulls all environments while unpublished collection skips sync', async () => {
+  it('dashboard synchronization pulls months and work snapshots while unpublished collection skips sync', async () => {
     const calls = newCalls();
     const ctx = context(calls);
     const config = await setUp(ctx);
@@ -610,7 +610,7 @@ describe('app flow', () => {
       storage: { type: 'rclone', path: config.storage.path, remote: 'synthetic:ledger' },
     };
     await loadDashboardInput(remote, ctx, { sync: true });
-    expect(calls.commands).toEqual([
+    expect(calls.commands.slice(0, 1)).toEqual([
       {
         cmd: 'rclone',
         args: [
@@ -629,6 +629,9 @@ describe('app flow', () => {
           join(home, 'ledger', 'data'),
         ],
       },
+    ]);
+    expect(calls.commands.slice(1).map(({ cmd, args }) => [cmd, ...args.slice(-2)])).toEqual([
+      ['rclone', 'synthetic:ledger/work', join(home, 'ledger', 'work')],
     ]);
     calls.commands.length = 0;
     await collect(remote, ctx, { publish: false });

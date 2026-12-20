@@ -5,6 +5,7 @@ import { DASHBOARD_IDENTITY, gitBranchSchema } from '../core/rules.ts';
 import { MONTH_FILE_NAME_PATTERN } from './month-files.ts';
 import type { CollectionStore, StorageConfig, Store, StoreDeps } from './store.ts';
 import { withGitLock } from './git-lock.ts';
+import { workFileName, writeWorkFile } from './work-files.ts';
 
 const outputSchema = z.object({ stdout: z.string() });
 const countSchema = z.string().regex(/^\d+$/);
@@ -90,10 +91,9 @@ class GitStore implements Store {
     return Number(result.data) > 0;
   }
 
-  private async publishChanges(env: string, message: string): Promise<boolean> {
-    const month = `:(glob)data/${env}/[0-9][0-9][0-9][0-9]-[0-9][0-9].json`;
+  private async publishChanges(env: string, message: string, pathspecs: readonly string[]): Promise<boolean> {
     const paths: string[] = [];
-    for (const path of this.deps.encryptedOnly === true ? [month + '.age'] : [month, month + '.age']) {
+    for (const path of pathspecs) {
       const status = await this.git(env, [
         'status',
         '--porcelain=v1',
@@ -168,9 +168,22 @@ class GitStore implements Store {
   private async publishEnv(env: string, message: string, warn?: (problem: string) => void): Promise<boolean> {
     try {
       if (warn !== undefined) await this.warnAboutTrackedExtras(env, warn);
-      return await this.publishChanges(env, message);
+      const month = `:(glob)data/${env}/[0-9][0-9][0-9][0-9]-[0-9][0-9].json`;
+      const paths = this.deps.encryptedOnly === true ? [month + '.age'] : [month, month + '.age'];
+      return await this.publishChanges(env, message, paths);
     } catch {
       throw new TabaneError('STORAGE_FAILED', 'Cannot publish git storage');
+    }
+  }
+
+  private async publishWorkSnapshot(env: string, message: string, ciphertext: Uint8Array): Promise<boolean> {
+    const filename = workFileName(env);
+    await this.syncEnv(env);
+    await writeWorkFile(this.root, env, ciphertext);
+    try {
+      return await this.publishChanges(env, message, [`:(literal)work/${filename}`]);
+    } catch {
+      throw new TabaneError('STORAGE_FAILED', 'Cannot publish git work results');
     }
   }
 
@@ -179,6 +192,7 @@ class GitStore implements Store {
       operation({
         sync: (env) => this.syncEnv(env),
         publish: (env, message, _written, warn) => this.publishEnv(env, message, warn),
+        publishWork: (env, message, ciphertext) => this.publishWorkSnapshot(env, message, ciphertext),
       }),
     );
   }
@@ -194,6 +208,10 @@ class GitStore implements Store {
   // add -A records format changes, so git does not need the written filenames.
   async publish(...args: Parameters<Store['publish']>): Promise<boolean> {
     return this.withWriteLock((store) => store.publish(...args));
+  }
+
+  async publishWork(...args: Parameters<Store['publishWork']>): Promise<boolean> {
+    return this.withWriteLock((store) => store.publishWork(...args));
   }
 }
 

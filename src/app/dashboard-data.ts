@@ -16,6 +16,7 @@ import {
   ReadLimitError,
   type ReadBudget,
 } from '../storage/month-files.ts';
+import { readWorkFiles } from '../storage/work-files.ts';
 import type { AppContext } from './context.ts';
 import { readIdentities } from './keys.ts';
 import { openConfiguredStore, PLAINTEXT_MIGRATION_WARNING } from './store.ts';
@@ -45,6 +46,10 @@ export interface DashboardOptions {
   readonly sync?: boolean;
   /** Include the reminder to disable plaintext migration in a built report. */
   readonly warnPlaintextMigration?: boolean;
+  /** Usage-only consumers can skip work snapshots. */
+  readonly includeWork?: boolean;
+  /** Reports work snapshots that could not be loaded. */
+  readonly warnWork?: (problem: string) => void;
   /** Total bytes to read from storage; defaults to {@link MAX_DASHBOARD_READ_BYTES}. */
   readonly maxReadBytes?: number;
 }
@@ -59,7 +64,7 @@ async function dashboardIdentities(config: Config, ctx: AppContext): Promise<rea
 }
 
 /**
- * Reads every machine's months from storage and evaluates the goals. A month that cannot be read is
+ * Reads months and work snapshots from storage and evaluates the goals. A file that cannot be read is
  * reported as a problem and left out; it never stops the dashboard.
  */
 export async function loadDashboardInput(
@@ -68,10 +73,15 @@ export async function loadDashboardInput(
   options: DashboardOptions = {},
 ): Promise<DashboardInput> {
   const now = ctx.now();
-  if (options.sync === true) await openConfiguredStore(config, ctx).syncAll();
+  const problems: string[] = [];
+  const warnWork = (problem: string): void => {
+    problems.push(problem);
+    options.warnWork?.(problem);
+  };
+  const includeWork = options.includeWork !== false;
+  if (options.sync === true) await openConfiguredStore(config, ctx).syncAll({ includeWork, warnWork });
 
   const identities = await dashboardIdentities(config, ctx);
-  const problems: string[] = [];
   let readPlaintext = false;
   const encryptedOnly = config.encryption.enabled && !config.encryption.allowPlaintextMigration;
   const warnIgnoredPlaintext = encryptedOnly ? (problem: string) => problems.push(problem) : undefined;
@@ -127,6 +137,10 @@ export async function loadDashboardInput(
   const { cautionPercent, warnPercent, monthlyBudgetUsd } = config.goals;
   const spend = monthlySpend(months, monthOf(dayIn(now, config.timeZone)));
   const namedMonths = months.map((month) => labelLedgerMonth(month, config.accountAliases[month.env]));
+  const work = includeWork
+    ? await readWorkFiles(config.storage.path, ctx.environment.platform, (bytes) => decrypt(bytes, identities))
+    : undefined;
+  work?.problems.forEach(warnWork);
   return {
     generatedAt: now.toISOString(),
     timeZone: config.timeZone,
@@ -136,6 +150,7 @@ export async function loadDashboardInput(
     cautionPercent,
     warnPercent,
     months,
+    workResults: work?.snapshots ?? [],
     collection: collectionHealth(months, now, config.dashboard.staleCollectHours),
     windows: accountWindows(namedMonths, now, warnPercent),
     budgets: Object.entries(monthlyBudgetUsd).map(([source, budget]) =>

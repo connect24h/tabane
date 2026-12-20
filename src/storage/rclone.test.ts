@@ -25,7 +25,7 @@ describe('rclone storage', () => {
   });
 
   it.each(['synthetic:ledger/', 'synthetic:'])(
-    'syncs only month files from every environment of %s',
+    'syncs monthly ledgers and encrypted work snapshots from every environment of %s',
     async (remote) => {
       const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
       await openStore({ type: 'rclone', path: root, remote }, { run }).syncAll();
@@ -49,10 +49,40 @@ describe('rclone storage', () => {
           ],
           { env: {} },
         ],
+        [
+          'rclone',
+          [
+            'copy',
+            '--update',
+            '--filter',
+            '- /constructor.json.age',
+            '--filter',
+            '- /prototype.json.age',
+            '--filter',
+            String.raw`+ /{{[a-z0-9][a-z0-9-]{0,31}\.json\.age}}`,
+            '--filter',
+            '- **',
+            '--',
+            remote === 'synthetic:' ? 'synthetic:work' : 'synthetic:ledger/work',
+            join(root, 'work'),
+          ],
+          { env: {} },
+        ],
       ]);
       expect((await stat(join(root, 'data'))).isDirectory()).toBe(true);
     },
   );
+
+  it('overwrites only the specified environment work object', async () => {
+    const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+    await expect(store.publishWork('machine-a', 'synthetic', Buffer.from('synthetic ciphertext'))).resolves.toBe(true);
+    expect(run).toHaveBeenCalledExactlyOnceWith(
+      'rclone',
+      ['copyto', '--ignore-times', '--', join(root, 'work/machine-a.json.age'), 'synthetic:work/machine-a.json.age'],
+      { env: {} },
+    );
+  });
 
   it('allows a missing all-environment remote but hides other sync errors', async () => {
     const run = vi.fn<StoreDeps['run']>().mockRejectedValue({ stderr: 'directory not found' });
@@ -63,6 +93,17 @@ describe('rclone storage', () => {
       code: 'STORAGE_FAILED',
       message: 'Cannot sync rclone storage',
     });
+  });
+
+  it('reports a work sync failure without losing synced months', async () => {
+    const run = vi
+      .fn<StoreDeps['run']>()
+      .mockResolvedValueOnce({ stdout: '' })
+      .mockRejectedValueOnce(new Error('private'));
+    const warnWork = vi.fn<(problem: string) => void>();
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+    await expect(store.syncAll({ warnWork })).resolves.toBeUndefined();
+    expect(warnWork).toHaveBeenCalledExactlyOnceWith('Cannot sync rclone work results');
   });
 
   it('uploads only regular monthly ledgers and prefers encrypted duplicates', async () => {

@@ -27,6 +27,27 @@ function dataBlock(html: string): string {
 }
 
 describe('redesigned dashboard', () => {
+  it('localizes work results and marks them stale only after 26 hours', () => {
+    const results = {
+      schema: 'tabane-work-results/v1',
+      generatedAt: '2026-12-02T10:00:00Z',
+      days: 7,
+      projects: [],
+    } as const;
+    const html = renderDashboard(
+      dashboardInput({
+        lang: 'ja',
+        workResults: [
+          { env: 'on-time', results },
+          { env: 'late', results: { ...results, generatedAt: '2026-12-02T09:59:59Z' } },
+        ],
+      }),
+    );
+    expect(html).toContain('作業の結果（環境ごと）');
+    expect(html).toContain('直近7日間');
+    expect(html.match(/class="badge stale"/g)).toHaveLength(1);
+    expect(html).toMatch(/<h3>late<\/h3>[\s\S]*?class="badge stale"/);
+  });
   it('renders the default range without JavaScript and keeps the dashboard section order', () => {
     const html = renderDashboard(populated());
     const staticHtml = html.replace(/<script[\s\S]*?<\/script>/g, '');

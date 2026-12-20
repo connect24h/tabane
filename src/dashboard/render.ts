@@ -16,6 +16,7 @@ import { DASHBOARD_STYLES } from './styles.ts';
 import type { CalendarView } from './types.ts';
 import { RANGE_DAYS } from './types.ts';
 import { buildDashboardView } from './view.ts';
+import { renderWorkResults } from './work-results.ts';
 
 /** Three CLI-coloured strands tied by one band: the bundle the name refers to. */
 function brandMark(): ViewNode {
@@ -329,6 +330,7 @@ export function renderDashboard(input: DashboardInput): string {
   const sections = [
     ...attention(input, limits.alerts, stopped.length),
     h('div', { class: 'panels', id: 'panels' }, panels),
+    ...renderWorkResults(input),
     ...problemsSection(input, stopped),
     ...layoutAnnouncer(input),
   ];

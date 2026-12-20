@@ -7,8 +7,12 @@ import type { AppContext } from './context.ts';
 import { loadDashboardInput } from './dashboard-data.ts';
 
 /** Renders self-contained dashboard HTML and returns the ledger's diagnostics. */
-export async function buildReport(config: Config, ctx: AppContext) {
-  const input = await loadDashboardInput(config, ctx, { sync: true, warnPlaintextMigration: true });
+export async function buildReport(config: Config, ctx: AppContext, warnWork?: (problem: string) => void) {
+  const input = await loadDashboardInput(config, ctx, {
+    sync: true,
+    warnPlaintextMigration: true,
+    ...(warnWork === undefined ? {} : { warnWork }),
+  });
   return { html: renderDashboard(input), problems: input.problems };
 }
 

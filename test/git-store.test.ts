@@ -353,6 +353,36 @@ describe('git storage with a local bare remote', () => {
     await writeFile(join(root, 'data', env, '2026-12.json'), text);
   }
 
+  it('publishes one work snapshot under the write lock without staging months or other environments', async () => {
+    const store = openStore({ type: 'git', path: first }, { run });
+    await write(first, 'machine-a', 'synthetic month');
+    await mkdir(join(first, 'work'));
+    await writeFile(join(first, 'work', 'machine-b.json.age'), 'unrelated ciphertext');
+    await run('git', ['add', '--', 'work/machine-b.json.age'], { cwd: first });
+    if (store.withWriteLock === undefined) throw new Error('Expected the git write lock');
+    for (const value of ['first ciphertext', 'updated ciphertext']) {
+      expect(
+        await store.withWriteLock((locked) =>
+          locked.publishWork('machine-a', 'work: machine-a 2026-12-03', Buffer.from(value)),
+        ),
+      ).toBe(true);
+    }
+    const reader = openStore({ type: 'git', path: second }, { run });
+    await reader.syncAll();
+    expect(await readFile(join(second, 'work', 'machine-a.json.age'), 'utf8')).toBe('updated ciphertext');
+    expect((await run('git', ['ls-tree', '-r', '--name-only', 'HEAD'], { cwd: remote })).stdout.trim()).toBe(
+      'work/machine-a.json.age',
+    );
+    expect((await run('git', ['log', '-1', '--format=%s'], { cwd: second })).stdout.trim()).toBe(
+      'work: machine-a 2026-12-03',
+    );
+    await writeFile(join(first, 'work', 'machine-a.json.age'), 'unpublished ciphertext');
+    expect(await store.publish('machine-a', 'collect', ['2026-12.json'])).toBe(true);
+    expect((await run('git', ['show', 'HEAD:work/machine-a.json.age'], { cwd: remote })).stdout).toBe(
+      'updated ciphertext',
+    );
+  });
+
   it('overrides author and committer identities configured in an isolated HOME', async () => {
     const syntheticHome = join(temporary, 'home');
     await mkdir(syntheticHome);

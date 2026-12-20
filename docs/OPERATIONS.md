@@ -50,6 +50,19 @@ End-to-end delay from using an AI CLI on one machine to seeing it on the dashboa
 
 If you use `tabane serve` instead of `tabane build`, `tabane serve` pulls storage once at startup and re-reads local files on each browser reload. With a synced folder, reloading the page shows newly synced files right away. With git or rclone, run a pull or restart `tabane serve` to fetch remote updates.
 
+### Publishing task results
+
+On each machine that runs `tabane-work`, run this command after `tabane collect` in the same scheduled job:
+
+```sh
+tabane-work results --json | tabane work-results publish
+```
+
+Publication requires tabane's encryption to be enabled. The command replaces `work/<env>.json.age`
+in the shared ledger using the same recipients as the month files. Use `--file <path>` to read a
+saved JSON result instead of stdin. The next dashboard build shows each environment's latest result
+and marks it stale after 26 hours.
+
 ## Adding another machine
 
 You need the dashboard machine's public key (`age1...`). It was printed when you ran `tabane init` on the dashboard machine, and it is also stored in the header comment of `dashboard.key` and in `encryption.recipients` in the dashboard machine's `config.json`.

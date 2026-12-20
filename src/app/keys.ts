@@ -1,5 +1,6 @@
+import type { Config } from '../config/schema.ts';
 import { TabaneError } from '../core/errors.ts';
-import { parseIdentityFile } from '../crypto/age.ts';
+import { parseIdentityFile, recipientOf } from '../crypto/age.ts';
 import { readSecretFile } from '../io/secrets.ts';
 
 /**
@@ -11,4 +12,11 @@ export async function readIdentities(path: string, platform: string): Promise<re
   const identities = parseIdentityFile(await readSecretFile(path, platform));
   if (identities.length === 0) throw new TabaneError('KEY_MISSING', `No age identity in ${path}`);
   return identities;
+}
+
+/** Reads the publishing machine's keys and adds its own recipient to the configured recipients. */
+export async function collectionKeys(encryption: Extract<Config['encryption'], { enabled: true }>, platform: string) {
+  const identities = await readIdentities(encryption.identityFile, platform);
+  const own = await recipientOf(identities[0] ?? '');
+  return { identities, recipients: [...new Set([...encryption.recipients, own])] };
 }

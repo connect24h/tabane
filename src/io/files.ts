@@ -8,13 +8,14 @@ export async function readBoundedFile(
   path: string,
   platform: string,
   maxBytes: number,
-  checkMode?: (mode: number) => void,
+  options: { readonly checkMode?: (mode: number) => void; readonly noFollow?: boolean } = {},
 ): Promise<Buffer> {
-  const handle = await open(path, platform === 'win32' ? 'r' : constants.O_RDONLY | constants.O_NONBLOCK);
+  const flags = constants.O_RDONLY | constants.O_NONBLOCK | (options.noFollow === true ? constants.O_NOFOLLOW : 0);
+  const handle = await open(path, platform === 'win32' ? 'r' : flags);
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.size > maxBytes) throw new Error('Invalid file size or type');
-    checkMode?.(info.mode);
+    options.checkMode?.(info.mode);
 
     const buffer = Buffer.alloc(maxBytes + 1);
     let size = 0;
@@ -36,7 +37,9 @@ export async function readBoundedTextFile(
   maxBytes: number,
   checkMode?: (mode: number) => void,
 ): Promise<string> {
-  return (await readBoundedFile(path, platform, maxBytes, checkMode)).toString('utf8');
+  return (await readBoundedFile(path, platform, maxBytes, checkMode === undefined ? {} : { checkMode })).toString(
+    'utf8',
+  );
 }
 
 /** Atomically writes private text or bytes through an exclusive mode-600 temporary file. */

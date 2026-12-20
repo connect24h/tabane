@@ -9,6 +9,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   // Loading only the selected command keeps the status-line hook and version check lightweight.
   init: async (args, io) => (await import('./commands/init.ts')).initCommand(args, io),
   collect: async (args, io) => (await import('./commands/collect.ts')).collectCommand(args, io),
+  'work-results': async (args, io) => (await import('./commands/work-results.ts')).workResultsCommand(args, io),
   preview: async (args, io) => (await import('./commands/preview.ts')).previewCommand(args, io),
   status: async (args, io) => (await import('./commands/status.ts')).statusCommand(args, io),
   watch: async (args, io) => (await import('./commands/watch.ts')).watchCommand(args, io),
@@ -26,6 +27,7 @@ Bundle AI CLI usage into an encrypted ledger.
 Commands:
   init         Set up this machine and its encryption keys
   collect      Collect and publish usage
+  work-results publish  Publish this environment's task results
   preview      Show canonical JSON that would leave this machine
   status       Show local rate-limit windows
   watch        Watch windows and send configured notifications

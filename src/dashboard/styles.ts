@@ -330,6 +330,14 @@ body.dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; 
 table { width: 100%; border-collapse: separate; border-spacing: 3px; font-size: var(--text-sm); }
 .matrix-table { min-width: 680px; margin: -3px; width: calc(100% + 6px); }
 .matrix-table time + .badge { margin-inline-start: 6px; }
+.work-results-grid { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(450px, 100%), 1fr)); align-items: start; }
+.work-results-grid h3, .work-project h4 { margin: 0; overflow-wrap: anywhere; }
+.work-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-3); row-gap: var(--space-1); }
+.work-project { margin-top: var(--space-3); }
+.work-project th, .work-project td.n { text-align: start; }
+.work-recent { list-style: none; padding: 0; margin: var(--space-2) 0 0; font-size: var(--text-sm); }
+.work-recent li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: var(--space-1) var(--space-2); padding-block: var(--space-1); overflow-wrap: anywhere; }
+.work-recent time { grid-column: 2; color: var(--muted); }
 th { color: var(--faint); font-weight: var(--weight-medium); text-align: left; padding: var(--space-1) var(--space-2); white-space: nowrap; font-size: var(--text-xs); }
 tbody th { color: var(--text); font-size: var(--text-sm); }
 td.n { text-align: right; padding: var(--space-2); border-radius: var(--radius-sm); white-space: nowrap; }

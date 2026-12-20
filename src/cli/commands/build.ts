@@ -27,7 +27,11 @@ export async function buildCommand(args: readonly string[], io: CliIO): Promise<
     }),
     values,
   );
-  const { html, problems } = await buildReport(await loadAppConfig(io.context), io.context);
+  const { html, problems } = await buildReport(
+    await loadAppConfig(io.context),
+    io.context,
+    values.json ? undefined : (problem) => io.stderr.write(`Warning: ${problem}\n`),
+  );
   await writePrivateFile(output, html);
   if (values.json) {
     io.stdout.write(`${JSON.stringify({ output, problems })}\n`);

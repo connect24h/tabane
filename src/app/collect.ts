@@ -10,12 +10,12 @@ import type { LedgerMonth } from '../core/ledger/schema.ts';
 import { aggregateWorkspaces } from '../core/ledger/workspaces.ts';
 import { addDays, dayIn, startOfDay } from '../core/time.ts';
 import type { Id, LimitSnapshot, UsageEvent } from '../core/usage.ts';
-import { decrypt, encrypt, recipientOf } from '../crypto/age.ts';
+import { decrypt, encrypt } from '../crypto/age.ts';
 import { listMonthFiles, readMonthFile, writeMonths } from '../storage/month-files.ts';
 import type { CollectionStore } from '../storage/store.ts';
 import type { AppContext } from './context.ts';
 import { captureHerdrWorkspaces } from './herdr-workspaces.ts';
-import { readIdentities } from './keys.ts';
+import { collectionKeys } from './keys.ts';
 import { readSources } from './read-sources.ts';
 import { openConfiguredStore, PLAINTEXT_MIGRATION_WARNING } from './store.ts';
 import { buildSources } from './sources.ts';
@@ -111,10 +111,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   let identities: readonly string[] = [];
   let recipients: readonly string[] | null = null;
   if (config.encryption.enabled) {
-    identities = await readIdentities(config.encryption.identityFile, ctx.environment.platform);
-    const own = await recipientOf(identities[0] ?? '');
-    // The machine's own key is a recipient too, so it can read its months back and merge into them.
-    recipients = [...new Set([...config.encryption.recipients, own])];
+    ({ identities, recipients } = await collectionKeys(config.encryption, ctx.environment.platform));
   }
 
   const encryptedOnly = config.encryption.enabled && !config.encryption.allowPlaintextMigration;

@@ -8,13 +8,21 @@ export interface CollectionStore {
   sync(env: string): Promise<void>;
   /** Publishes changes; written contains month filenames (including their format) from this run. */
   publish(env: string, message: string, written: readonly string[], warn?: (problem: string) => void): Promise<boolean>;
+  /** Replaces and publishes this environment's encrypted work snapshot. */
+  publishWork(env: string, message: string, ciphertext: Uint8Array): Promise<boolean>;
+}
+
+/** Dashboard sync options for work snapshots alongside the monthly ledgers. */
+export interface StoreSyncOptions {
+  readonly includeWork?: boolean;
+  readonly warnWork?: (problem: string) => void;
 }
 
 /** A local data root with optional synchronization to user-owned storage. */
 export interface Store extends CollectionStore {
   readonly root: string;
-  /** Pulls every environment for dashboard reads. */
-  syncAll(): Promise<void>;
+  /** Pulls months and work snapshots for dashboard reads. */
+  syncAll(options?: StoreSyncOptions): Promise<void>;
   /** Holds the storage lock for the callback, including its sync and publish calls. */
   withWriteLock?<T>(operation: (store: CollectionStore) => Promise<T>): Promise<T>;
 }
