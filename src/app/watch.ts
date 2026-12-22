@@ -10,6 +10,7 @@ import { label, messages } from '../dashboard/i18n.ts';
 import type { AppContext } from './context.ts';
 import { readBoundedTextFile, writePrivateFile } from '../io/files.ts';
 import { readSecretFile } from '../io/secrets.ts';
+import { withStateWriteLock } from '../storage/write-lock.ts';
 import { loadDashboardInput } from './dashboard-data.ts';
 import { localStatus } from './status.ts';
 
@@ -548,28 +549,31 @@ export async function watchOnce(
   );
   const statePath = join(stateDir(ctx.environment), 'watch-state.json');
   const settings = { now, config };
-  const { state, original } = await readState(statePath, ctx.environment.platform, settings);
-  const { targets, notified, resetTimes } = windowTargets(status.windows, config, state);
   const channels = notificationChannels(config, ctx);
   const stopped =
     ledger?.collection.filter((health) => health.stale).map((health) => stoppedAlert(health, settings)) ?? [];
-  const alerts = [...windowAlerts(warnings, targets, settings), ...stopped];
-  const { sent, errors } = await deliverNotifications(
-    pendingNotifications(alerts, channels, notified),
-    notified,
-    config.dashboard.lang,
-  );
-  if (original !== undefined || sent.length > 0) {
-    const present =
-      ledger?.problems.length === 0
-        ? new Set([...targets.values(), ...stopped.map((alert) => alert.target)])
-        : undefined;
-    const compact = compactState({ notified, resetTimes }, settings, present === undefined ? {} : { present });
-    const updated = `${JSON.stringify({
-      notified: [...compact.notified],
-      resetTimes: Object.fromEntries(compact.resetTimes),
-    })}\n`;
-    if (updated !== original) await writePrivateFile(statePath, updated);
-  }
-  return { warnings, sent, errors: [...status.failures, ...errors] };
+
+  return withStateWriteLock(statePath, async () => {
+    const { state, original } = await readState(statePath, ctx.environment.platform, settings);
+    const { targets, notified, resetTimes } = windowTargets(status.windows, config, state);
+    const alerts = [...windowAlerts(warnings, targets, settings), ...stopped];
+    const { sent, errors } = await deliverNotifications(
+      pendingNotifications(alerts, channels, notified),
+      notified,
+      config.dashboard.lang,
+    );
+    if (original !== undefined || sent.length > 0) {
+      const present =
+        ledger?.problems.length === 0
+          ? new Set([...targets.values(), ...stopped.map((alert) => alert.target)])
+          : undefined;
+      const compact = compactState({ notified, resetTimes }, settings, present === undefined ? {} : { present });
+      const updated = `${JSON.stringify({
+        notified: [...compact.notified],
+        resetTimes: Object.fromEntries(compact.resetTimes),
+      })}\n`;
+      if (updated !== original) await writePrivateFile(statePath, updated);
+    }
+    return { warnings, sent, errors: [...status.failures, ...errors] };
+  });
 }

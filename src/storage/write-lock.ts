@@ -1,7 +1,7 @@
 import type { BigIntStats } from 'node:fs';
 import { lstat, mkdir, open, readFile, stat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { z } from 'zod';
 import { TabaneError } from '../core/errors.ts';
@@ -135,12 +135,12 @@ async function acquire(path: string, label: string, overrides: Partial<WriteLock
 
 interface WriteLock {
   readonly path: string;
-  readonly backend: 'git' | 'local';
+  readonly backend: 'git' | 'local' | 'state';
   readonly deps?: Partial<WriteLockDeps> | undefined;
 }
 
 async function withWriteLock<T>({ path, backend, deps }: WriteLock, operation: () => Promise<T>): Promise<T> {
-  const label = `${backend} storage lock`;
+  const label = backend === 'state' ? 'local state lock' : `${backend} storage lock`;
   try {
     await acquire(path, label, deps ?? {});
   } catch (error) {
@@ -165,6 +165,14 @@ export function withGitLock<T>(
   operation: () => Promise<T>,
 ): Promise<T> {
   return withWriteLock({ path: join(root, '.git', 'tabane.lock'), backend: 'git', deps }, operation);
+}
+
+/** Serializes updates to a local state file using a sibling lock file. */
+export async function withStateWriteLock<T>(path: string, operation: () => Promise<T>): Promise<T> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 }).catch((error: unknown) => {
+    throw new TabaneError('STORAGE_FAILED', 'Cannot prepare local state lock', { cause: error });
+  });
+  return withWriteLock({ path: `${path}.lock`, backend: 'state' }, operation);
 }
 
 async function localLockPath(root: string): Promise<string> {

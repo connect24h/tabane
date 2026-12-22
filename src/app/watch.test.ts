@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import { parseConfig } from '../config/load.ts';
@@ -12,6 +13,7 @@ import { loadDashboardInput } from './dashboard-data.ts';
 import { notifyHerdr, watchOnce } from './watch.ts';
 
 vi.mock('./dashboard-data.ts');
+vi.mock('node:timers/promises', { spy: true });
 
 const NOW = '2026-12-05T07:00:00Z';
 const savedState = z.object({ notified: z.array(z.string()), resetTimes: z.record(z.string(), z.number()) });
@@ -96,6 +98,56 @@ async function watchFixture(
     },
   };
 }
+
+function deferred() {
+  let signal: (() => void) | undefined;
+  const promise = new Promise<void>((resolve) => {
+    signal = resolve;
+  });
+  return { promise, resolve: () => signal?.() };
+}
+
+it.each([true, false])('serializes overlapping checks when the first Slack response has ok=%s', async (ok) => {
+  const watch = await watchFixture({ webhook: true });
+  const reading = { env: 'machine-a', resetsAt: '2026-12-05T10:00:00Z' };
+  const sending = deferred();
+  const overlapping = deferred();
+  const finishDelivery = deferred();
+  onTestFinished(() => {
+    vi.mocked(sleep).mockReset();
+  });
+  watch.fetch
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockImplementationOnce(async () => {
+      sending.resolve();
+      await finishDelivery.promise;
+      return Response.json(ok ? { ok } : { ok, error: 'ratelimited' });
+    })
+    .mockImplementation(() => {
+      overlapping.resolve();
+      return Promise.resolve(Response.json({ ok: true }));
+    });
+
+  const first = watch.check([reading]);
+  await sending.promise;
+  // Let the second check reach either lock contention or a duplicate send before the first saves.
+  vi.mocked(sleep).mockImplementationOnce(async () => {
+    overlapping.resolve();
+    await first;
+  });
+  const second = watch.check([reading]);
+  await overlapping.promise;
+  finishDelivery.resolve();
+  const [firstResult, secondResult] = await Promise.all([first, second]);
+
+  expect(firstResult.sent).toHaveLength(1);
+  expect(firstResult.errors).toEqual(ok ? [] : ['slack: ratelimited']);
+  expect(secondResult.sent).toHaveLength(ok ? 0 : 1);
+  expect(secondResult.errors).toEqual([]);
+  expect((await watch.check([reading])).sent).toEqual([]);
+  const deliveries = watch.fetch.mock.calls.map(([url]) => new URL(url).hostname);
+  expect(deliveries).toEqual(['hooks.example.invalid', 'slack.com', ...(ok ? [] : ['slack.com'])]);
+});
 
 const agmsg = { team: 'team-a', from: 'tabane', to: 'worker_1' };
 
