@@ -3,17 +3,22 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../config/load.ts';
 import { ledgerMonthSchema, type LedgerMonth } from '../core/ledger/schema.ts';
+import { ZERO_TOKENS } from '../core/usage.ts';
 import { writeMonths } from '../storage/month-files.ts';
 import { collect } from './collect.ts';
 import type { AppContext } from './context.ts';
+import { readSources } from './read-sources.ts';
 
 vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
   return { ...actual, createReadStream: vi.fn(actual.createReadStream) };
 });
+vi.mock('node:timers/promises', { spy: true });
+vi.mock('./read-sources.ts', { spy: true });
 
 const now = new Date('2026-12-03T12:00:00Z');
 const existing: LedgerMonth = {
@@ -37,6 +42,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.mocked(fs.createReadStream).mockReset();
+  vi.mocked(readSources).mockReset();
+  vi.mocked(sleep).mockReset();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -90,6 +97,93 @@ async function writeClaudeLog(timestamps: readonly string[]) {
       .join('\n'),
   );
 }
+
+function deferred() {
+  let signal: (() => void) | undefined;
+  const promise = new Promise<void>((resolve) => {
+    signal = resolve;
+  });
+  return { promise, resolve: () => signal?.() };
+}
+
+it.each([
+  ['folder', 'folder'],
+  ['rclone', 'rclone'],
+  ['rclone', 'folder'],
+])('preserves usage and quotas when %s and %s collections overlap', async (firstBackend, secondBackend) => {
+  await storeMonth(existing);
+  const readingFirst = deferred();
+  const releaseFirst = deferred();
+  const secondWaiting = deferred();
+  const firstDay = '2026-12-02';
+  const secondDay = '2026-12-03';
+  vi.mocked(readSources).mockImplementation(async (_sources, { now }) => {
+    const first = now.toISOString().startsWith(firstDay);
+    if (first) {
+      readingFirst.resolve();
+      await releaseFirst.promise;
+    }
+    const count = first ? 2 : 3;
+    return [
+      {
+        id: 'claude',
+        ok: true,
+        reading: {
+          events: [{ at: now, model: 'synthetic-model', tokens: { ...ZERO_TOKENS, input: count }, costUsd: null }],
+          limits: {
+            observedAt: now.toISOString(),
+            windows: [{ name: '7d', account: 'synthetic', usedPercent: count, resetsAt: null }],
+            notes: [],
+          },
+        },
+      },
+    ];
+  });
+  vi.mocked(sleep).mockImplementationOnce(() => {
+    secondWaiting.resolve();
+    return Promise.resolve();
+  });
+
+  const start = (type: string, day: string, publish: boolean) => {
+    const environment = { platform: process.platform, homeDir: root, variables: {} };
+    const config = parseConfig(
+      {
+        env: existing.env,
+        encryption: { enabled: false },
+        storage: { type, path: root, ...(type === 'rclone' ? { remote: 'synthetic:' } : {}) },
+        sources: disabledSources,
+      },
+      { ...environment, localTimeZone: 'UTC' },
+    );
+    return collect(
+      config,
+      {
+        environment,
+        localTimeZone: 'UTC',
+        now: () => new Date(`${day}T12:00:00Z`),
+        fetch: () => Promise.reject(new Error('Unexpected network access')),
+        run: () => Promise.resolve({ stdout: '' }),
+      },
+      { publish },
+    );
+  };
+  const first = start(firstBackend, firstDay, true);
+  await Promise.race([readingFirst.promise, first]);
+  const second = start(secondBackend, secondDay, secondBackend === 'rclone');
+  try {
+    // Without a lock, the second collection finishes before the first can write its stale result.
+    await Promise.race([secondWaiting.promise, second]);
+  } finally {
+    releaseFirst.resolve();
+    await Promise.all([first, second]);
+  }
+
+  const month = ledgerMonthSchema.parse(JSON.parse(await readCurrentMonth()));
+  expect(month.days[firstDay]?.claude?.['synthetic-model']?.input).toBe(2);
+  expect(month.days[secondDay]?.claude?.['synthetic-model']?.input).toBe(3);
+  expect(month.limits[firstDay]?.claude).toMatchObject([{ usedPercent: 2 }]);
+  expect(month.limits[secondDay]?.claude).toMatchObject([{ usedPercent: 3 }]);
+});
 
 describe('collect heartbeat', () => {
   it('preserves the stored collection timestamp when every enabled source fails', async () => {

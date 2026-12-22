@@ -359,7 +359,6 @@ describe('git storage with a local bare remote', () => {
     await mkdir(join(first, 'work'));
     await writeFile(join(first, 'work', 'machine-b.json.age'), 'unrelated ciphertext');
     await run('git', ['add', '--', 'work/machine-b.json.age'], { cwd: first });
-    if (store.withWriteLock === undefined) throw new Error('Expected the git write lock');
     for (const value of ['first ciphertext', 'updated ciphertext']) {
       expect(
         await store.withWriteLock((locked) =>

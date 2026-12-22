@@ -108,7 +108,11 @@ sources, so one broken CLI never stops the daily run or erases its own history.
 6. Write the changed months atomically. With encryption enabled, encrypt to the configured recipients and the machine's own key.
 7. When publication is enabled, call `store.publish(env)` to commit and push with git or upload with rclone.
 
-Step 5 is pure. The other steps handle input, storage and encryption. Git storage operations acquire a lock file in the clone's `.git` directory. Contending runs wait up to 10 minutes and can take over a lock more than 30 minutes old when its process has exited.
+Step 5 is pure. The other steps handle input, storage and encryption. A writing collection holds a
+lock from before sync and ledger reads until local writes and publication finish. Git keeps its lock in
+the clone's `.git` directory. Folder and rclone share a machine-local lock for the same physical storage
+directory, outside the synchronized files. Rclone dashboard downloads acquire this lock too. Contending
+runs wait up to 10 minutes and can take over a lock more than 30 minutes old when its process has exited.
 
 ## Ledger format
 

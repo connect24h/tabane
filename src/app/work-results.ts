@@ -4,7 +4,6 @@ import { dayIn } from '../core/time.ts';
 import { MAX_WORK_RESULTS_BYTES, type WorkResults } from '../core/work-results.ts';
 import { encrypt } from '../crypto/age.ts';
 import { readBoundedFile } from '../io/files.ts';
-import type { CollectionStore } from '../storage/store.ts';
 import type { AppContext } from './context.ts';
 import { collectionKeys } from './keys.ts';
 import { openConfiguredStore } from './store.ts';
@@ -33,6 +32,5 @@ export async function publishWorkResults(config: Config, ctx: AppContext, result
   const ciphertext = await encrypt(text, recipients);
   const store = openConfiguredStore(config, ctx);
   const message = `work: ${config.env} ${dayIn(ctx.now(), config.timeZone)}`;
-  const publish = (locked: CollectionStore) => locked.publishWork(config.env, message, ciphertext);
-  return store.withWriteLock === undefined ? publish(store) : store.withWriteLock(publish);
+  return store.publishWork(config.env, message, ciphertext);
 }

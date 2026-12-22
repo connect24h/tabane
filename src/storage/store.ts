@@ -1,7 +1,7 @@
 import { createFolderStore } from './folder.ts';
 import { createGitStore } from './git.ts';
-import type { GitLockDeps } from './git-lock.ts';
 import { createRcloneStore } from './rclone.ts';
+import type { WriteLockDeps } from './write-lock.ts';
 
 /** Storage operations for collection on a single machine. */
 export interface CollectionStore {
@@ -24,7 +24,7 @@ export interface Store extends CollectionStore {
   /** Pulls months and work snapshots for dashboard reads. */
   syncAll(options?: StoreSyncOptions): Promise<void>;
   /** Holds the storage lock for the callback, including its sync and publish calls. */
-  withWriteLock?<T>(operation: (store: CollectionStore) => Promise<T>): Promise<T>;
+  withWriteLock<T>(operation: (store: CollectionStore) => Promise<T>): Promise<T>;
 }
 
 /** Parsed configuration supplied by the app layer. */
@@ -35,7 +35,7 @@ export type StorageConfig =
 
 /** Command execution is injected so backends never read the process environment. */
 export interface StoreDeps {
-  readonly gitLock?: Partial<GitLockDeps>;
+  readonly gitLock?: Partial<WriteLockDeps>;
   /** Excludes plaintext months from publication unless a format migration is requested. */
   readonly encryptedOnly?: boolean;
   /** Both command backends receive this environment (empty when omitted); git removes identity overrides. */

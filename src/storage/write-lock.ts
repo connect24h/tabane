@@ -1,5 +1,6 @@
 import type { BigIntStats } from 'node:fs';
-import { lstat, open, readFile, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, stat, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { z } from 'zod';
@@ -10,8 +11,8 @@ const STALE_MS = 30 * 60_000;
 const MAX_BACKOFF_MS = 5_000;
 const ownerSchema = z.object({ pid: z.int().min(1).max(2_147_483_647), startedAt: z.int() });
 
-/** Clock, delay and process information for the git advisory lock. */
-export interface GitLockDeps {
+/** Clock, delay and process information for a storage advisory lock. */
+export interface WriteLockDeps {
   readonly now: () => number;
   readonly sleep: (ms: number) => Promise<void>;
   readonly isPidAlive: (pid: number) => boolean;
@@ -33,7 +34,7 @@ function isPidAlive(pid: number): boolean {
 }
 
 /** Returns the original contention error, or undefined after acquiring the lock. */
-async function tryCreate(path: string, deps: GitLockDeps): Promise<Error | undefined> {
+async function tryCreate(path: string, deps: WriteLockDeps): Promise<Error | undefined> {
   const file = await open(path, 'wx', 0o600).catch((error: unknown) => {
     if (
       error instanceof Error &&
@@ -66,7 +67,7 @@ function parseOwner(text: string): z.infer<typeof ownerSchema> | undefined {
   }
 }
 
-async function staleLock(path: string, deps: GitLockDeps): Promise<BigIntStats | undefined> {
+async function staleLock(path: string, deps: WriteLockDeps): Promise<BigIntStats | undefined> {
   try {
     const info = await lstat(path, { bigint: true });
     if (!info.isFile() || info.size > 256n) return undefined;
@@ -83,7 +84,7 @@ async function staleLock(path: string, deps: GitLockDeps): Promise<BigIntStats |
   return undefined;
 }
 
-async function reapStaleLock(path: string, deps: GitLockDeps): Promise<boolean> {
+async function reapStaleLock(path: string, deps: WriteLockDeps): Promise<boolean> {
   const stale = await staleLock(path, deps);
   if (stale === undefined) return false;
 
@@ -107,7 +108,7 @@ async function reapStaleLock(path: string, deps: GitLockDeps): Promise<boolean> 
   }
 }
 
-async function acquire(path: string, overrides: Partial<GitLockDeps>): Promise<void> {
+async function acquire(path: string, label: string, overrides: Partial<WriteLockDeps>): Promise<void> {
   const deps = { now: Date.now, sleep: setTimeout, isPidAlive, platform: process.platform, ...overrides };
   const elapsedNow = overrides.now ?? (() => performance.now());
   const deadline = elapsedNow() + WAIT_MS;
@@ -122,7 +123,7 @@ async function acquire(path: string, overrides: Partial<GitLockDeps>): Promise<v
     const reaped = exists && (await reapStaleLock(path, deps));
     const remaining = deadline - elapsedNow();
     if (remaining <= 0)
-      throw new TabaneError('STORAGE_FAILED', 'Timed out after 10 minutes waiting for git storage lock', {
+      throw new TabaneError('STORAGE_FAILED', `Timed out after 10 minutes waiting for ${label}`, {
         cause: permissionError ?? busy,
       });
     if (!reaped) {
@@ -132,24 +133,59 @@ async function acquire(path: string, overrides: Partial<GitLockDeps>): Promise<v
   }
 }
 
-/** Holds the clone's lock until the operation succeeds or fails. */
-export async function withGitLock<T>(
-  root: string,
-  deps: Partial<GitLockDeps> | undefined,
-  operation: () => Promise<T>,
-): Promise<T> {
-  const path = join(root, '.git', 'tabane.lock');
+interface WriteLock {
+  readonly path: string;
+  readonly backend: 'git' | 'local';
+  readonly deps?: Partial<WriteLockDeps> | undefined;
+}
+
+async function withWriteLock<T>({ path, backend, deps }: WriteLock, operation: () => Promise<T>): Promise<T> {
+  const label = `${backend} storage lock`;
   try {
-    await acquire(path, deps ?? {});
+    await acquire(path, label, deps ?? {});
   } catch (error) {
     if (error instanceof TabaneError) throw error;
-    throw new TabaneError('STORAGE_FAILED', 'Cannot acquire git storage lock in .git', { cause: error });
+    throw new TabaneError('STORAGE_FAILED', `Cannot acquire ${label}${backend === 'git' ? ' in .git' : ''}`, {
+      cause: error,
+    });
   }
   try {
     return await operation();
   } finally {
     await unlink(path).catch(() => {
-      throw new TabaneError('STORAGE_FAILED', 'Cannot remove git storage lock from .git');
+      throw new TabaneError('STORAGE_FAILED', `Cannot remove ${label}${backend === 'git' ? ' from .git' : ''}`);
     });
   }
+}
+
+/** Holds the clone's lock until the operation succeeds or fails. */
+export function withGitLock<T>(
+  root: string,
+  deps: Partial<WriteLockDeps> | undefined,
+  operation: () => Promise<T>,
+): Promise<T> {
+  return withWriteLock({ path: join(root, '.git', 'tabane.lock'), backend: 'git', deps }, operation);
+}
+
+async function localLockPath(root: string): Promise<string> {
+  const uid = process.getuid?.();
+  // Keep PID-based locks outside the synced folder and use one location across POSIX launch environments.
+  const directory = uid === undefined ? join(tmpdir(), 'tabane-locks') : join('/tmp', `tabane-locks-${uid}`);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const info = await lstat(directory);
+  if (!info.isDirectory() || (uid !== undefined && (info.uid !== uid || (info.mode & 0o077) !== 0))) {
+    throw new Error('Expected a private lock directory');
+  }
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  // Aliases of one physical directory must share a lock, including across folder and rclone.
+  const { dev, ino } = await stat(root, { bigint: true });
+  return join(directory, `${dev}-${ino}.lock`);
+}
+
+/** Serializes writes to one physical folder or rclone cache on this machine. */
+export async function withLocalWriteLock<T>(root: string, operation: () => Promise<T>): Promise<T> {
+  const path = await localLockPath(root).catch((error: unknown) => {
+    throw new TabaneError('STORAGE_FAILED', 'Cannot prepare local storage lock', { cause: error });
+  });
+  return withWriteLock({ path, backend: 'local' }, operation);
 }

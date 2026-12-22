@@ -4,8 +4,9 @@ import { z } from 'zod';
 import { TabaneError } from '../core/errors.ts';
 import { rcloneRemoteSchema } from '../core/rules.ts';
 import { envDir, listMonthFiles, MONTH_FILE_NAME_PATTERN, monthFileNameSchema } from './month-files.ts';
-import type { StorageConfig, Store, StoreDeps, StoreSyncOptions } from './store.ts';
+import type { CollectionStore, StorageConfig, Store, StoreDeps, StoreSyncOptions } from './store.ts';
 import { prepareWorkDirectory, workFileName, writeWorkFile } from './work-files.ts';
+import { withLocalWriteLock } from './write-lock.ts';
 
 const failureSchema = z.object({ stderr: z.string() });
 const outputSchema = z.object({ stdout: z.string() });
@@ -79,6 +80,10 @@ class RcloneStore implements Store {
     return parsed.data.stdout;
   }
 
+  async withWriteLock<T>(operation: (store: CollectionStore) => Promise<T>): Promise<T> {
+    return withLocalWriteLock(this.root, () => operation(this));
+  }
+
   async sync(env: string): Promise<void> {
     try {
       const local = envDir(this.root, env);
@@ -91,6 +96,10 @@ class RcloneStore implements Store {
   }
 
   async syncAll(options: StoreSyncOptions = {}): Promise<void> {
+    await withLocalWriteLock(this.root, () => this.syncDashboard(options));
+  }
+
+  private async syncDashboard(options: StoreSyncOptions): Promise<void> {
     try {
       const local = await prepareDataDirectory(this.root);
       await this.copyDown([

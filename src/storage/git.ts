@@ -4,8 +4,8 @@ import { idSchema } from '../core/usage.ts';
 import { DASHBOARD_IDENTITY, gitBranchSchema } from '../core/rules.ts';
 import { MONTH_FILE_NAME_PATTERN } from './month-files.ts';
 import type { CollectionStore, StorageConfig, Store, StoreDeps } from './store.ts';
-import { withGitLock } from './git-lock.ts';
 import { workFileName, writeWorkFile } from './work-files.ts';
+import { withGitLock } from './write-lock.ts';
 
 const outputSchema = z.object({ stdout: z.string() });
 const countSchema = z.string().regex(/^\d+$/);

@@ -245,5 +245,5 @@ export async function collect(config: Config, ctx: AppContext, options: CollectO
   const run = (lockedStore: CollectionStore) =>
     collectWithStore(config, ctx, { ...options, write, publish, now, store: lockedStore });
 
-  return write && store.withWriteLock !== undefined ? store.withWriteLock(run) : run(store);
+  return write ? store.withWriteLock(run) : run(store);
 }

@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
-import { withGitLock } from './git-lock.ts';
+import { withGitLock } from './write-lock.ts';
 
 vi.mock('node:fs/promises', { spy: true });
 
