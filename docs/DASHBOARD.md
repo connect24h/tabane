@@ -34,6 +34,8 @@ Set `sources.claude.account` or `sources.codex.account` for one account per coll
 
 `accountAliases` maps an environment and source to a confirmed account name. For example, `"accountAliases": { "laptop": { "claude": "primary" }, "desktop": { "claude": "primary" } }` identifies both collectors' unlabelled Claude quotas as `primary`. The dashboard applies this to existing observations when it renders. Add the same entry to each collector's config to include the account name in new ledger observations. Reports that already carry a name keep it. Use this setting when the unlabelled observations for a given environment and source all belong to that account.
 
+For a named account, tabane uses the freshest observation from each machine and prefers live cycles. The newest eligible observation sets the reset time, location and age. The displayed usage is the largest reported percentage among those latest observations with reset times within five minutes of it. When the newest reading has no reset time, its usage is shown directly.
+
 For readings without a label, tabane tracks active cycles per work location. It compares the latest readings within the same CLI and window, using reset times within five minutes and compatible usage to infer shared accounts. The heading names the reporting locations and adds a number when it needs to distinguish multiple accounts. When an identical reset time and nearby usage identify one named candidate, the heading labels it as a candidate. Each account keeps its own quota and history. The card footer shows the primary observation's location and age.
 
 ### Bar colours and pace marker
@@ -68,7 +70,7 @@ A matrix table with one row per machine (`env`) found in the ledger:
 - **Total**: sum of tokens for that machine in the selected range.
 - **Last day used**: relative date (`Today`, `Yesterday`, or `<n> d ago`) of the machine's most recent recorded activity across all history.
 - **Limit observation**: relative age of the latest rate-limit observation from that machine, marked with a `Stale` badge if older than 6 hours.
-- **Last collection**: the latest `lastCollectedAt` heartbeat, or the latest `updatedAt` if the machine has no heartbeat. The column shows the time in `timeZone` and adds a `stopped` badge when the collection age exceeds `dashboard.staleCollectHours` (default 26, range 1–2,160 hours).
+- **Last collection**: the latest `lastCollectedAt` heartbeat, or the latest `updatedAt` if the machine has no heartbeat. The column shows the time in `timeZone` and the collector build version, using `Unknown` for older records without a version. It adds a `stopped` badge when the collection age exceeds `dashboard.staleCollectHours` (default 26, range 1–2,160 hours).
 
 ## herdr workspace usage
 
@@ -85,6 +87,8 @@ Four summary cards for the selected date range, each showing the current value, 
 - **Active environments**: `<active> / <total>` machines that recorded tokens, events, or spend during the selected range.
 - **Cache ratio**: `cachedInput / (input + cachedInput + cacheWrite)` expressed as a percentage. Cache writes count as input, so sources that report them are not overstated.
 
+A note below the cards lists machines whose last collection was before today in `timeZone` and marks today’s totals as partial.
+
 ## Stacked bars
 
 Shows token volume over time as stacked vertical bars:
@@ -98,13 +102,13 @@ Shows token volume over time as stacked vertical bars:
 
 ## Weekly-window history
 
-Plots the maximum observed `usedPercent` for up to the last 12 weekly (`7d`) reset cycles per account. Each account has a distinct shade of its CLI colour.
+Plots up to the last 12 weekly (`7d`) reset cycles per account. For named accounts, each cycle uses the largest of the latest non-null readings from each machine. For inferred accounts, it uses the largest observation in the cycle. A zero-usage past cycle is omitted if a later reset was reported before that cycle’s reset. Each account has a distinct shade of its CLI colour.
 
 - Completed cycles are drawn as solid bars; the current in-progress cycle is translucent (`opacity: 0.55`) and labelled `In progress`.
 - Horizontal grid lines mark `0%`, `50%`, and `100%` (dashed).
 - Hover, focus, or tap a bar to see the account label, reset timestamp, cycle status (`In progress` or `Completed`), and maximum percentage reached.
 
-This chart always shows the last 12 weekly cycles regardless of the header date range selector.
+This chart shows up to 12 weekly cycles regardless of the header date range selector.
 
 ## Model share
 
@@ -122,6 +126,10 @@ A 53-week heatmap (`Days used (1 year)`) ending on local today in the configured
 - **Summary counters**: **Days used**, **Current streak** (consecutive active days ending today), and **Longest streak**.
 - Hover, focus, or tap a cell to see the date and token total (or `No data`). The charts also provide native tooltips.
 
+## Task results by project
+
+Each project card shows totals across environments, the six counts per environment, generation times, staleness and each snapshot’s day span. The 20 most recent tasks are ordered newest first and labelled by environment. Projects with no counts or tasks are listed together on one line.
+
 ## Problems
 
 The **Problems** card appears at the bottom of the page only when there is at least one issue to report. Problems never prevent the rest of the dashboard from rendering.
@@ -129,6 +137,7 @@ The **Problems** card appears at the bottom of the page only when there is at le
 Items listed here include:
 
 - **Stopped machines** show as `{env}: no collection for {hours} h (last {at})`. The elapsed hours are rounded down and the last collection time uses `YYYY-MM-DD HH:mm` in `timeZone`.
+- **Profiles without quota readings**: when multiple profiles are configured for a source, lists each profile with no quota observation in the ledger so you can check its sign-in.
 - **Unreadable month files**: files that failed age decryption, JSON/schema parsing, size checks, or path verification.
 - **Duplicate plaintext files**: stray `<YYYY-MM>.json` files ignored because an encrypted `<YYYY-MM>.json.age` file exists for the same month.
 - **Safety cap notices**: skipped machine folders beyond `100`, months beyond `240` per machine, or month files beyond `64 MiB` read in total for one page. Every machine's newest month is read first, so the oldest history is dropped first; the notice names the first skipped machine and month.

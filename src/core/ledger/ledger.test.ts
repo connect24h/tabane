@@ -437,6 +437,14 @@ describe('serializeMonth and ledgerMonthSchema', () => {
     expect(ledgerMonthSchema.safeParse({ ...month, lastCollectedAt: '2026-12-03' }).success).toBe(false);
   });
 
+  it('round-trips collector versions and rejects invalid metadata', () => {
+    const built = { ...month, env: 'env-a', collectorVersion: '0.7.0-rc.1+abcdef0' };
+    expect(ledgerMonthSchema.parse(JSON.parse(serializeMonth(built)))).toEqual(built);
+    for (const collectorVersion of ['', 'v'.repeat(65), '0.7.0\n', '0.7.0/<tag>']) {
+      expect(ledgerMonthSchema.safeParse({ ...built, collectorVersion }).success).toBe(false);
+    }
+  });
+
   it.each([
     ['a wrong version', { ...month, version: 2 }],
     ['an invalid env', { ...month, env: 'My Laptop' }],

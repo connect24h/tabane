@@ -1,7 +1,7 @@
 import './quiet-warnings.ts';
 import { createInterface, type Interface } from 'node:readline/promises';
 import { processContext } from '../app/context.ts';
-import { main } from './main.ts';
+import { BUILD_VERSION, main } from './main.ts';
 
 async function run(): Promise<void> {
   const controller = new AbortController();
@@ -25,7 +25,7 @@ async function run(): Promise<void> {
             },
           }
         : {}),
-      context: processContext(),
+      context: processContext(BUILD_VERSION),
       signal: controller.signal,
       exitCode: (code) => {
         process.exitCode = code;

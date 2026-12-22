@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -466,6 +466,101 @@ describe('CLI', () => {
     expect(result.stdout).toBe(`claude 5h  ${used}%  ${used >= 90 ? 'warning' : 'ok'}  resets 14:00\n`);
     expect(result.stderr).toBe('');
     expect((await invoke(['status', '--json'])).stdout).toContain('"windows"');
+  });
+
+  it('merges status with the two latest on-disk months and keeps local windows when ledger reads fail', async () => {
+    const ledger = join(home, 'ledger');
+    const run = vi.fn(ctx.run);
+    const fetch = vi.fn(ctx.fetch);
+    ctx = {
+      ...ctx,
+      run,
+      fetch,
+      now: () => new Date('2026-12-01T12:00:00Z'),
+      environment: { ...ctx.environment, variables: { TABANE_STATE_DIR: join(home, 'state') } },
+    };
+    const config = appConfigPath(ctx);
+    await mkdir(configDir(ctx.environment), { recursive: true });
+    await writeFile(
+      config,
+      JSON.stringify({
+        env: 'env-a',
+        storage: { type: 'git', path: ledger },
+        encryption: { enabled: false },
+        sources: { claude: { account: 'account-a' }, openrouter: { enabled: true } },
+      }),
+      { mode: 0o600 },
+    );
+    const resetsAt = '2026-12-07T00:00:00Z';
+    await invoke(
+      ['hook', 'claude-statusline', '--account', 'account-a'],
+      JSON.stringify({
+        rate_limits: { seven_day: { used_percentage: 20, resets_at: Date.parse(resetsAt) / 1000 } },
+      }),
+    );
+    const dir = join(ledger, 'data', 'env-b');
+    await mkdir(dir, { recursive: true });
+    const observedAt = '2026-11-30T20:00:00Z';
+    const remote = { name: '7d', usedPercent: 95, resetsAt, observedAt, account: 'account-a' };
+    const previous = join(dir, '2026-11.json');
+    const content = JSON.stringify({
+      version: 1,
+      env: 'env-b',
+      month: '2026-11',
+      updatedAt: observedAt,
+      days: {},
+      limits: {
+        '2026-11-30': {
+          claude: [
+            remote,
+            { ...remote, name: '5h', resetsAt: '2026-12-01T00:00:00Z' },
+            { ...remote, name: '30d', observedAt: '2026-11-30T11:00:00Z' },
+          ],
+          openrouter: [remote],
+        },
+      },
+    });
+    await writeFile(previous, content);
+    await writeFile(join(dir, '2026-10.json'), 'invalid old month');
+
+    const local = await invoke(['status', '--json']);
+    expect(local).toMatchObject({ code: 0, stderr: '' });
+    expect(JSON.parse(local.stdout)).toMatchObject({ windows: [{ usedPercent: 20 }], failures: [], warning: false });
+    const merged = await invoke(['status', '--ledger', '--json']);
+    expect(merged).toMatchObject({ code: 2, stderr: '' });
+    expect(JSON.parse(merged.stdout)).toMatchObject({
+      windows: [
+        {
+          source: 'claude',
+          usedPercent: 95,
+          accountLabel: 'account-a',
+          observingEnv: 'env-a',
+          envs: ['env-a', 'env-b'],
+        },
+      ],
+      failures: [],
+      warning: true,
+    });
+    expect(await readFile(previous, 'utf-8')).toBe(content);
+    expect(await readdir(join(ledger, 'data'))).toEqual(['env-b']);
+
+    await writeFile(previous, 'invalid recent month');
+    const degraded = await invoke(['status', '--ledger', '--json']);
+    expect(degraded).toMatchObject({ code: 1, stderr: '' });
+    expect(JSON.parse(degraded.stdout)).toMatchObject({
+      windows: [{ usedPercent: 20 }],
+      failures: ['Cannot read ledger month'],
+      warning: false,
+    });
+    await rename(ledger, join(home, 'offline'));
+    const unavailable = await invoke(['status', '--ledger', '--json']);
+    expect(unavailable).toMatchObject({ code: 1, stderr: '' });
+    expect(JSON.parse(unavailable.stdout)).toMatchObject({
+      windows: [{ usedPercent: 20 }],
+      failures: ['Cannot open local ledger folder'],
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('numbers distinct local accounts for the same source and normalized window', async () => {

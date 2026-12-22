@@ -88,6 +88,12 @@ export const ledgerMonthSchema = z
     timeZone: z.string().min(1).max(64).refine(isValidTimeZone, 'unknown time zone').optional(),
     updatedAt: isoTimestamp,
     lastCollectedAt: isoTimestamp.optional(),
+    collectorVersion: z
+      .string()
+      .min(1)
+      .max(64)
+      .regex(/^[a-zA-Z0-9.+-]+$/)
+      .optional(),
     /** First day eligible for agy usage based on step timestamps rather than conversation dates. */
     agyStepDaysFrom: daySchema.optional(),
     days: ledgerDaysSchema,

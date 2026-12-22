@@ -104,7 +104,7 @@ sources, so one broken CLI never stops the daily run or erases its own history.
    run, everything the logs still hold). With `sources.herdr.enabled`, also refresh the local
    session-to-workspace cache from the herdr 0.9 snapshot. The status-line hooks refresh the same
    cache. An atomic file replace and a local snapshot lock protect concurrent updates.
-5. In `core`, aggregate events into days, merge them into existing months and add a collection timestamp to current-month writes. A writing run also plans an idle heartbeat if the current-month file is missing or its last collection is more than 12 hours old.
+5. In `core`, aggregate events into days, merge them into existing months and add a collection timestamp and the injected build version to current-month writes. A writing run also plans an idle heartbeat if the current-month file is missing or its last collection is more than 12 hours old.
 6. Write the changed months atomically. With encryption enabled, encrypt to the configured recipients and the machine's own key.
 7. When publication is enabled, call `store.publish(env)` to commit and push with git or upload with rclone.
 
@@ -122,6 +122,7 @@ Each month file holds one JSON document. It is stored as `data/<env>/<YYYY-MM>.j
   "timeZone": "Europe/Berlin",
   "updatedAt": "2026-12-03T22:50:00.000Z",
   "lastCollectedAt": "2026-12-03T22:50:00.000Z",
+  "collectorVersion": "0.7.0+abcdef0",
   "days": {
     "2026-12-03": {
       "claude": {
@@ -155,7 +156,8 @@ Each month file holds one JSON document. It is stored as `data/<env>/<YYYY-MM>.j
   replaced when the recount reports that day; a day it no longer reports keeps its recorded value,
   because CLIs delete logs (sometimes within two weeks). Older days keep their values and only gain
   sources that had none, so history survives after a CLI deletes its logs.
-- `timeZone`, `lastCollectedAt`, and `workspaces` are optional for compatibility with earlier collectors.
+- `timeZone`, `lastCollectedAt`, `collectorVersion`, and `workspaces` are optional for compatibility with earlier collectors.
+  The collector version comes from `scripts/build.mjs`, which appends the short Git commit to the package version when available.
   `costUsd`, `usedPercent` and `resetsAt` can be `null` when unknown.
 - `workspaces` maps a day to workspace labels, then source IDs and total token counts. It is a
   subset of `days`. A recount replaces a day/source's workspace breakdown when it reports mapped
@@ -176,18 +178,24 @@ Each month file holds one JSON document. It is stored as `data/<env>/<YYYY-MM>.j
 
 ## Dashboard
 
-`core/goals/accounts.ts` first selects each environment's latest observation per source/window,
-then infers shared accounts from non-expired reset times within five minutes. It retains the newest
-observation, its location and the participating locations; no account identifiers are stored. Null
-usage is displayed only when no environment has a value. Six-hour freshness and up to twelve weekly
-cycle maxima are evaluated using an explicitly supplied time. Local `status` and `watch` reuse the
-account inference for locally reported windows. `watch --ledger` uses the dashboard snapshot for
-both usage alerts and collection health.
+`core/goals/accounts.ts` evaluates named accounts and infers shared accounts for unlabelled readings.
+Named accounts use each environment’s latest observation and prefer live readings when available.
+The newest eligible reading sets the reset cycle and freshness. Its cycle uses the largest eligible
+percentage within five minutes of the reset, or the newest reading’s own usage when its reset is unknown.
+Weekly history uses the last non-null reading per environment for named accounts. It drops superseded
+zero-usage cycles before keeping up to twelve cycles.
+
+`status --ledger` uses the dashboard’s bounded local month reader for the current and previous months
+and evaluates local and stored readings together. `watch --ledger` uses the dashboard snapshot for
+usage alerts and collection health. The app keeps dashboard-only missing-profile diagnostics outside
+the storage problems used by watch to report failures and compact notification state.
 
 `dashboard/view.ts` computes local-day ranges of 7, 30, 90 and 365 days, their previous periods,
 KPI sparklines, chart breakdowns, work locations, model shares and a 53-week activity calendar. Yearly
 charts use 52 buckets; the oldest bucket includes eight days so no day of the 365-day range is lost.
-All aggregation happens in TypeScript. `dashboard.lang` selects the English or Japanese label table,
+The locations matrix shows collector versions alongside collection times, and the summary flags partial
+current-day totals. Work snapshots are grouped by project ID during rendering and retain their per-environment
+counts and spans. All aggregation happens in TypeScript. `dashboard.lang` selects the English or Japanese label table,
 independently of the ledger's calendar time zone.
 
 The renderer emits a complete default view (30 days, grouped by environment), including static

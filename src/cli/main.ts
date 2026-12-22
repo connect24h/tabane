@@ -4,6 +4,7 @@ import { printError } from './errors.ts';
 import type { CliIO, Command } from './io.ts';
 
 declare const __TABANE_VERSION__: string;
+export const BUILD_VERSION = typeof __TABANE_VERSION__ === 'undefined' ? 'dev' : __TABANE_VERSION__;
 
 const COMMANDS: Readonly<Record<string, Command>> = {
   // Loading only the selected command keeps the status-line hook and version check lightweight.
@@ -46,9 +47,7 @@ async function dispatch(argv: readonly string[], io: CliIO): Promise<number> {
   const name = argv[0];
   if (name === undefined || name.startsWith('-')) {
     const { values } = parseOptions(argv, { version: { type: 'boolean' } });
-    io.stdout.write(
-      values.version ? `${typeof __TABANE_VERSION__ === 'undefined' ? 'dev' : __TABANE_VERSION__}\n` : HELP,
-    );
+    io.stdout.write(values.version ? `${BUILD_VERSION}\n` : HELP);
     return 0;
   }
   const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;

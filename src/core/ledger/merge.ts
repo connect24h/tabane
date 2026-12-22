@@ -201,7 +201,7 @@ export function mergeLedger(input: MergeInput): MergeResult {
 /** Stamps the current month on planned writes and when an idle collect is due for a heartbeat. */
 export function withCollectionHeartbeat(
   plan: MergeResult,
-  input: Pick<MergeInput, 'env' | 'now' | 'timeZone'>,
+  input: Pick<MergeInput, 'env' | 'now' | 'timeZone'> & Pick<LedgerMonth, 'collectorVersion'>,
   write: boolean,
 ): MergeResult {
   const { now, timeZone } = input;
@@ -218,7 +218,11 @@ export function withCollectionHeartbeat(
   return {
     months: {
       ...plan.months,
-      [month]: { ...(current ?? emptyMonth(month, input, stamp)), lastCollectedAt: stamp },
+      [month]: {
+        ...(current ?? emptyMonth(month, input, stamp)),
+        lastCollectedAt: stamp,
+        ...(input.collectorVersion === undefined ? {} : { collectorVersion: input.collectorVersion }),
+      },
     },
     changed: writingCurrent ? plan.changed : [...plan.changed, month].sort(),
   };

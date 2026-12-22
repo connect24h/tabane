@@ -60,8 +60,8 @@ tabane-work results --json | tabane work-results publish
 
 Publication requires tabane's encryption to be enabled. The command replaces `work/<env>.json.age`
 in the shared ledger using the same recipients as the month files. Use `--file <path>` to read a
-saved JSON result instead of stdin. The next dashboard build shows each environment's latest result
-and marks it stale after 26 hours.
+saved JSON result instead of stdin. The dashboard groups the latest snapshots by project,
+shows the original day span for each environment and marks snapshots stale after 26 hours.
 
 ## Adding another machine
 
@@ -454,9 +454,15 @@ Exit code is `0` when config, keys, and storage pass (even if a notification sec
 
 `tabane status` exits with `2` when a window with a fresh reading reaches `goals.warnPercent`, otherwise with `1` when a source cannot be read. Other commands exit with `1` on an error. Set `TABANE_DEBUG=1` to print the stack trace after an error message.
 
+### Check quota across machines
+
+Run `tabane status --ledger --json` to combine local quota with the current and previous ledger months already on disk. It leaves out readings older than 24 hours and windows that have reset since a reading more than six hours old. The command skips OpenRouter, performs no storage sync or writes, and includes ledger read failures in `failures` while still returning local windows. If the dashboard reports a profile without quota readings, check that profile’s sign-in on the collector.
+
 ### A machine is shown as stopped
 
 Look for the `stopped` badge in **Last collection** in the **Work locations** table and `{env}: no collection for {hours} h (last {at})` under **Problems**. Both appear once the latest collection is older than `dashboard.staleCollectHours` (26 hours by default).
+
+The same column shows the collector build version. The summary can report partial totals before the stopped badge appears when collections for the current day are still missing.
 
 Start with the affected machine's scheduler.
 

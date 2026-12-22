@@ -4,6 +4,7 @@ import type { LedgerMonth } from '../ledger/schema.ts';
 export interface CollectionHealth {
   readonly env: string;
   readonly lastCollectedAt: string;
+  readonly collectorVersion?: string;
   readonly stale: boolean;
   readonly source: 'heartbeat' | 'updatedAt';
 }
@@ -14,23 +15,32 @@ export function collectionHealth(
   now: Date,
   staleHours: number,
 ): readonly CollectionHealth[] {
-  const latest = new Map<string, { stamp: string; time: number; source: CollectionHealth['source'] }>();
+  const latest = new Map<
+    string,
+    {
+      stamp: string;
+      time: number;
+      source: CollectionHealth['source'];
+      collectorVersion: LedgerMonth['collectorVersion'];
+    }
+  >();
   for (const month of months) {
     const stamp = month.lastCollectedAt ?? month.updatedAt;
     const source = month.lastCollectedAt === undefined ? 'updatedAt' : 'heartbeat';
     const time = Date.parse(stamp);
     const previous = latest.get(month.env);
     if (previous === undefined || (source === previous.source ? time > previous.time : source === 'heartbeat')) {
-      latest.set(month.env, { stamp, time, source });
+      latest.set(month.env, { stamp, time, source, collectorVersion: month.collectorVersion });
     }
   }
 
   const nowMs = now.getTime();
   return [...latest]
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([env, { stamp, time, source }]) => ({
+    .map(([env, { stamp, time, source, collectorVersion }]) => ({
       env,
       lastCollectedAt: time > nowMs ? now.toISOString() : stamp,
+      ...(collectorVersion === undefined ? {} : { collectorVersion }),
       stale: Math.max(0, nowMs - time) > staleHours * 60 * 60 * 1000,
       source,
     }));

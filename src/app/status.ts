@@ -1,30 +1,35 @@
-// `tabane status` and `tabane watch`: the current rate-limit usage on this machine, read straight
-// from the local CLI records (no storage, no network for the CLI sources), so it is fast enough
-// for a status line and runs every 15 minutes without sending anything anywhere.
+// Status reads local CLI records and can also merge observations already on disk.
 
+import { stat } from 'node:fs/promises';
 import type { Config } from '../config/schema.ts';
+import { errorMessage, TabaneError } from '../core/errors.ts';
 import { accountWindows, type AccountWindow } from '../core/goals/accounts.ts';
 import { observationDate } from '../core/limit-cycles.ts';
 import { labelLimitSnapshot } from '../core/ledger/account-aliases.ts';
 import { LEDGER_VERSION, type LedgerMonth } from '../core/ledger/schema.ts';
-import { dayIn, monthOf } from '../core/time.ts';
+import { addDays, dayIn, monthOf } from '../core/time.ts';
 import type { AppContext } from './context.ts';
+import { readLedgerMonths } from './ledger-data.ts';
 import { readSources } from './read-sources.ts';
 import { buildSources } from './sources.ts';
 
-/** Local rate limits and failures, without reading shared storage or network sources. */
+/** Rate-limit windows and failures from status. */
 export interface LocalStatus {
   readonly windows: readonly AccountWindow[];
-  /** Sources that failed to report */
+  /** Source and ledger read failures */
   readonly failures: readonly string[];
   /** true when any window is at or above the warning threshold */
   readonly warning: boolean;
 }
 
-/** Reads recent local limit observations without fetching or updating OpenRouter credit state. */
-export async function localStatus(config: Config, ctx: AppContext): Promise<LocalStatus> {
+/** Reads recent local observations and optionally merges in the latest months already on disk. */
+export async function localStatus(
+  config: Config,
+  ctx: AppContext,
+  options: { readonly ledger?: boolean } = {},
+): Promise<LocalStatus> {
   const now = ctx.now();
-  const built = await buildSources(config, ctx);
+  const built = await buildSources(config, ctx, { writeState: false });
   const since = new Date(now.getTime() - 24 * 60 * 60 * 1000);
   const outcomes = await readSources(
     built.sources.filter((source) => source.id !== 'openrouter'),
@@ -62,6 +67,26 @@ export async function localStatus(config: Config, ctx: AppContext): Promise<Loca
     }
     if (invalidTimestamp) failures.push(`${outcome.id}: invalid limit snapshot observedAt`);
   }
-  const windows = accountWindows(months, now, config.goals.warnPercent);
+  if (options.ledger === true) {
+    const current = monthOf(dayIn(now, config.timeZone));
+    try {
+      const root = await stat(config.storage.path).catch(() => undefined);
+      if (!root?.isDirectory()) throw new TabaneError('LEDGER_UNREADABLE', 'Cannot open local ledger folder');
+      const ledger = await readLedgerMonths(config, ctx, {
+        months: new Set([current, monthOf(addDays(`${current}-01`, -1))]),
+      });
+      failures.push(...ledger.problems);
+      months.push(...ledger.namedMonths);
+    } catch (error) {
+      failures.push(errorMessage(error));
+    }
+  }
+  // Old ledger windows would make a source with a fresh window look outdated to schedulers.
+  const windows = accountWindows(months, now, config.goals.warnPercent).filter(
+    (window) =>
+      window.source !== 'openrouter' &&
+      (options.ledger !== true ||
+        (Date.parse(window.observedAt) >= since.getTime() && !(window.stale && window.level === 'reset'))),
+  );
   return { windows, failures, warning: windows.some((w) => w.level === 'warning') };
 }

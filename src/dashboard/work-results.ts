@@ -1,4 +1,4 @@
-import type { EnvironmentWorkResults, WorkResults } from '../core/work-results.ts';
+import type { WorkResults } from '../core/work-results.ts';
 import { formatCollectionTime } from './format.ts';
 import { ageLabel, label, messages } from './i18n.ts';
 import type { DashboardInput } from './input.ts';
@@ -8,14 +8,23 @@ const STALE_MS = 26 * 60 * 60 * 1000;
 const STATUSES = { done: 'workDone', failed: 'workFailed', rejected: 'workRejected' } as const;
 const BADGES = { done: 'ok', failed: 'crit', rejected: 'warn' } as const;
 
-function dateTime(at: string, timeZone: string): ViewNode {
-  return h('time', { datetime: at }, formatCollectionTime(at, timeZone));
+type Messages = ReturnType<typeof messages>;
+type Project = WorkResults['projects'][number];
+
+interface ProjectEnv {
+  readonly env: string;
+  readonly counts: readonly number[];
+  readonly generatedAt: string;
+  readonly days: number;
 }
 
-function projectTable(project: WorkResults['projects'][number], t: ReturnType<typeof messages>): ViewNode {
-  const primary = [t.workDone, t.workFailed, t.workRejected];
-  const waiting = [t.workMerge, t.workProposals, t.workAttention];
-  const counts = [
+interface ProjectResults {
+  readonly envs: Map<string, ProjectEnv>;
+  readonly recent: (Project['recent'][number] & { readonly env: string })[];
+}
+
+function countsOf(project: Project): readonly number[] {
+  return [
     project.done,
     project.failed,
     project.rejected,
@@ -23,74 +32,145 @@ function projectTable(project: WorkResults['projects'][number], t: ReturnType<ty
     project.waiting.proposals,
     project.waiting.attention,
   ];
+}
+
+function sumCounts(a: readonly number[], b: readonly number[]): readonly number[] {
+  return a.map((count, i) => count + (b[i] ?? 0));
+}
+
+function byProject(snapshots: NonNullable<DashboardInput['workResults']>): ReadonlyMap<string, ProjectResults> {
+  const projects = new Map<string, ProjectResults>();
+  for (const { env, results } of snapshots) {
+    for (const project of results.projects) {
+      const group: ProjectResults = projects.get(project.id) ?? { envs: new Map(), recent: [] };
+      const counts = countsOf(project);
+      const previous = group.envs.get(env);
+      group.envs.set(env, {
+        env,
+        counts: previous === undefined ? counts : sumCounts(previous.counts, counts),
+        generatedAt: results.generatedAt,
+        days: results.days,
+      });
+      group.recent.push(...project.recent.map((task) => ({ ...task, env })));
+      projects.set(project.id, group);
+    }
+  }
+  return projects;
+}
+
+function dateTime(at: string, timeZone: string): ViewNode {
+  return h('time', { datetime: at }, formatCollectionTime(at, timeZone));
+}
+
+function countHeaders(t: Messages): ViewNode[] {
+  return [t.workDone, t.workFailed, t.workRejected, t.workMerge, t.workProposals, t.workAttention].map((name) =>
+    h('th', { scope: 'col', class: 'n' }, name),
+  );
+}
+
+function countCells(counts: readonly number[]): ViewNode[] {
+  return counts.map((count) => h('td', { class: 'n num' }, String(count)));
+}
+
+function totalsTable(counts: readonly number[], t: Messages): ViewNode {
   return h('table', {}, [
+    h('caption', {}, t.total),
     h('colgroup', { span: 3 }),
     h('colgroup', { span: 3 }),
     h('thead', {}, [
       h('tr', {}, [
-        ...primary.map((name) => h('th', { scope: 'col', rowspan: 2 }, name)),
+        ...[t.workDone, t.workFailed, t.workRejected].map((name) =>
+          h('th', { scope: 'col', rowspan: 2, class: 'n' }, name),
+        ),
         h('th', { scope: 'colgroup', colspan: 3 }, t.workWaiting),
       ]),
-      h(
-        'tr',
-        {},
-        waiting.map((name) => h('th', { scope: 'col' }, name)),
-      ),
+      h('tr', {}, countHeaders(t).slice(3)),
     ]),
-    h('tbody', {}, [
-      h(
-        'tr',
-        {},
-        counts.map((count) => h('td', { class: 'n num' }, String(count))),
-      ),
-    ]),
+    h('tbody', {}, [h('tr', {}, countCells(counts))]),
   ]);
 }
 
-function projectResults(project: WorkResults['projects'][number], input: DashboardInput, titleId: string): ViewNode {
-  const t = messages(input.lang);
-  const recent = project.recent.map((task) =>
-    h('li', {}, [
-      h('span', { class: `badge ${BADGES[task.status]}` }, t[STATUSES[task.status]]),
-      h('span', {}, task.title),
-      dateTime(task.finishedAt, input.timeZone),
+function envTable(envs: readonly ProjectEnv[], input: DashboardInput, t: Messages): ViewNode {
+  const now = Date.parse(input.generatedAt);
+  return h('table', {}, [
+    h('thead', {}, [
+      h('tr', {}, [
+        h('th', { scope: 'col' }, t.env),
+        ...countHeaders(t),
+        h('th', { scope: 'col' }, t.workGenerated),
+        h('th', { scope: 'col' }, t.workSpan),
+      ]),
     ]),
-  );
-  return h('div', { class: 'work-project' }, [
-    h('h4', { id: titleId }, project.id),
+    h(
+      'tbody',
+      {},
+      envs.map(({ env, counts, generatedAt, days }) =>
+        h('tr', {}, [
+          h('th', { scope: 'row' }, env),
+          ...countCells(counts),
+          h('td', {}, [
+            dateTime(generatedAt, input.timeZone),
+            h('div', { class: 'note' }, [
+              h('span', {}, ageLabel(generatedAt, input.generatedAt, input.lang)),
+              ...(now - Date.parse(generatedAt) > STALE_MS ? [h('span', { class: 'badge stale' }, t.stale)] : []),
+            ]),
+          ]),
+          h('td', {}, label(t.workDays, { n: days })),
+        ]),
+      ),
+    ),
+  ]);
+}
+
+function workCard(
+  id: string,
+  group: ProjectResults,
+  totals: readonly number[],
+  input: DashboardInput,
+  t: Messages,
+): ViewNode {
+  const titleId = `work-project-${id}`;
+  const recent = group.recent
+    .toSorted((a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt))
+    .slice(0, 20)
+    .map((task) =>
+      h('li', {}, [
+        h('span', { class: `badge ${BADGES[task.status]}` }, t[STATUSES[task.status]]),
+        h('span', {}, task.title),
+        h('div', { class: 'note' }, [h('span', {}, `${task.env} · `), dateTime(task.finishedAt, input.timeZone)]),
+      ]),
+    );
+  return h('article', { class: 'card work-project' }, [
+    h('h3', { id: titleId }, id),
     h('div', { class: 'scroll-x', tabindex: 0, role: 'region', 'aria-labelledby': titleId }, [
-      projectTable(project, t),
+      totalsTable(totals, t),
+      envTable([...group.envs.values()], input, t),
     ]),
     ...(recent.length === 0 ? [] : [h('ul', { class: 'work-recent' }, recent)]),
   ]);
 }
 
-function workCard({ env, results }: EnvironmentWorkResults, input: DashboardInput): ViewNode {
-  const t = messages(input.lang);
-  const stale = Date.parse(input.generatedAt) - Date.parse(results.generatedAt) > STALE_MS;
-  return h('article', { class: 'card' }, [
-    h('h3', {}, env),
-    h('p', { class: 'work-meta note' }, [
-      h('span', {}, [h('span', {}, `${t.workGenerated} `), dateTime(results.generatedAt, input.timeZone)]),
-      h('span', {}, ageLabel(results.generatedAt, input.generatedAt, input.lang)),
-      h('span', {}, label(t.workDays, { n: results.days })),
-      ...(stale ? [h('span', { class: 'badge stale' }, t.stale)] : []),
-    ]),
-    ...results.projects.map((project, index) => projectResults(project, input, `work-${env}-project-${index}`)),
-  ]);
-}
-
-/** Renders the latest available snapshot for each environment as a standalone dashboard section. */
+/** Groups work snapshots across environments by project for the dashboard. */
 export function renderWorkResults(input: DashboardInput): ViewNode[] {
   if (input.workResults === undefined || input.workResults.length === 0) return [];
+  const t = messages(input.lang);
+  const cards: ViewNode[] = [];
+  const empty: string[] = [];
+  for (const [id, group] of [...byProject(input.workResults)].sort(([a], [b]) => a.localeCompare(b))) {
+    const totals = [...group.envs.values()].reduce<readonly number[]>(
+      (sum, row) => sumCounts(sum, row.counts),
+      [0, 0, 0, 0, 0, 0],
+    );
+    if (group.recent.length === 0 && totals.every((count) => count === 0)) empty.push(id);
+    else cards.push(workCard(id, group, totals, input, t));
+  }
   return [
     h('section', { id: 'work-results', 'aria-labelledby': 'work-results-title' }, [
-      h('h2', { id: 'work-results-title' }, messages(input.lang).workResults),
-      h(
-        'div',
-        { class: 'work-results-grid' },
-        input.workResults.map((snapshot) => workCard(snapshot, input)),
-      ),
+      h('h2', { id: 'work-results-title' }, t.workResults),
+      ...(cards.length === 0 ? [] : [h('div', { class: 'work-results-grid' }, cards)]),
+      ...(empty.length === 0
+        ? []
+        : [h('p', { class: 'note' }, label(t.workEmptyProjects, { projects: empty.join(t.listSeparator) }))]),
     ]),
   ];
 }

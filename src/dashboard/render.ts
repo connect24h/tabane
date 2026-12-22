@@ -1,4 +1,5 @@
 import { isSafeDashboardHref } from '../core/rules.ts';
+import { dayIn } from '../core/time.ts';
 import { calendarChart, historyChart, historyLegend } from './charts.ts';
 import { CLIENT_SCRIPT } from './client.ts';
 import { formatCollectionTime } from './format.ts';
@@ -195,6 +196,7 @@ function problemsSection(input: DashboardInput, stopped: DashboardInput['collect
   const now = Date.parse(input.generatedAt);
   const problems = [
     ...input.problems,
+    ...(input.missingProfiles ?? []).map(({ source, account }) => label(t.missingProfile, { source, account })),
     ...stopped.map(({ env, lastCollectedAt }) =>
       label(t.collectionProblem, {
         env,
@@ -215,6 +217,22 @@ function problemsSection(input: DashboardInput, stopped: DashboardInput['collect
           ),
         ]),
       ];
+}
+
+function partialToday(input: DashboardInput): ViewNode[] {
+  const t = messages(input.lang);
+  const today = dayIn(new Date(input.generatedAt), input.timeZone);
+  const missing = input.collection
+    .filter(({ lastCollectedAt }) => dayIn(new Date(lastCollectedAt), input.timeZone) < today)
+    .map(({ env, lastCollectedAt }) =>
+      label(t.missingTodayEnv, {
+        env,
+        at: formatCollectionTime(lastCollectedAt, input.timeZone),
+      }),
+    );
+  return missing.length === 0
+    ? []
+    : [h('p', { class: 'note' }, label(t.partialToday, { envs: missing.join(t.listSeparator) }))];
 }
 
 function readout(id: string, input: DashboardInput, hint = true): ViewNode {
@@ -322,6 +340,7 @@ export function renderDashboard(input: DashboardInput): string {
         ]),
     panel(input, 'kpis', { title: t.summary, titleId: 'kpis-title', card: false }, [
       h('div', { id: 'kpis' }, [selected.kpis]),
+      ...partialToday(input),
     ]),
     tokenTrend(input, selected),
     ...historyAndShare(input, selected),

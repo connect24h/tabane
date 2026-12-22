@@ -18,7 +18,7 @@ export const ACCOUNT_STALE_MS = 6 * 60 * 60 * 1000;
 const WEEK_MINUTES = 7 * 24 * 60;
 const ALIAS_EVIDENCE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-/** The largest observed usage in a reset cycle, including whether that cycle is still running. */
+/** Usage in a reset cycle, including whether that cycle is still running. */
 export interface WeeklyCycle {
   readonly resetsAt: string;
   readonly usedPercent: number;
@@ -83,21 +83,58 @@ function timedValues(observations: Group): Group {
   return observations.filter((obs) => obs.usedPercent !== null && obs.resetsAt !== null);
 }
 
-function weeklyHistory(cycles: readonly Group[], now: Date): readonly WeeklyCycle[] {
-  return cycles
+function maxUsage(readings: Group): number | null {
+  return readings.reduce<number | null>(
+    (max, { usedPercent }) => (usedPercent === null ? max : Math.max(max ?? 0, usedPercent)),
+    null,
+  );
+}
+
+function weeklyHistory(
+  cycles: readonly Group[],
+  winner: SourceObservation,
+  now: Date,
+  named?: Group,
+): readonly WeeklyCycle[] {
+  const history = cycles
     .flatMap((cycle) => {
       const reset = (cycle.find((obs) => isLive(obs, now)) ?? cycle[0])?.resetsAt;
       if (reset == null) return [];
       return [
         {
           resetsAt: reset,
-          usedPercent: cycle.reduce((max, obs) => Math.max(max, obs.usedPercent ?? 0), 0),
+          usedPercent: maxUsage(named === undefined ? cycle : latestPerEnv(cycle)) ?? 0,
           inProgress: Date.parse(reset) > now.getTime(),
         },
       ];
     })
-    .sort((a, b) => Date.parse(a.resetsAt) - Date.parse(b.resetsAt))
-    .slice(-12);
+    .sort((a, b) => Date.parse(a.resetsAt) - Date.parse(b.resetsAt));
+  if (history.length === 0) return [];
+  const readings = (named ?? cycles.flat())
+    .flatMap(({ resetsAt, observedAt }) =>
+      resetsAt === null ? [] : [{ reset: Date.parse(resetsAt), observed: Date.parse(observedAt) }],
+    )
+    .sort((a, b) => b.reset - a.reset);
+  let next = 0;
+  let earliest = Infinity;
+  const currentReset = winner.resetsAt === null ? Infinity : Date.parse(winner.resetsAt);
+  // As resets get earlier, include more readings that could have superseded the cycle.
+  const kept: WeeklyCycle[] = [];
+  for (const cycle of history.reverse()) {
+    const reset = Date.parse(cycle.resetsAt);
+    for (
+      let reading = readings[next];
+      reading !== undefined && reading.reset > reset + RESET_TOLERANCE_MS;
+      reading = readings[++next]
+    ) {
+      earliest = Math.min(earliest, reading.observed);
+    }
+    if (cycle.usedPercent !== 0 || Math.abs(currentReset - reset) <= RESET_TOLERANCE_MS || earliest >= reset) {
+      kept.push(cycle);
+      if (kept.length === 12) break;
+    }
+  }
+  return kept.reverse();
 }
 
 function evaluateGroup(
@@ -105,12 +142,19 @@ function evaluateGroup(
   cycles: readonly Group[],
   now: Date,
   warnPercent: number,
+  named?: Group,
 ): Omit<AccountWindow, 'account' | 'accounts'> {
-  const winner = group[0];
+  const live = named === undefined ? [] : group.filter((obs) => isLive(obs, now));
+  const candidates = live.length > 0 ? live : group;
+  const winner = candidates[0];
   if (!winner) throw new Error('An account group must contain an observation');
-  const status = evaluateWindow(winner, now, warnPercent);
+  const usedPercent =
+    named === undefined || winner.resetsAt === null
+      ? winner.usedPercent
+      : maxUsage(candidates.filter((obs) => resetDistance(winner, obs) <= RESET_TOLERANCE_MS));
+  const status = evaluateWindow({ ...winner, usedPercent }, now, warnPercent);
   const stale = now.getTime() - Date.parse(winner.observedAt) > ACCOUNT_STALE_MS;
-  const unknown = winner.usedPercent === null;
+  const unknown = usedPercent === null;
   return {
     ...status,
     ...(winner.account === undefined ? {} : { accountLabel: winner.account }),
@@ -121,7 +165,7 @@ function evaluateGroup(
     stale,
     envs: group.map((obs) => obs.env),
     observingEnv: winner.env,
-    history: weeklyHistory(cycles, now),
+    history: weeklyHistory(cycles, winner, now, named),
   };
 }
 
@@ -132,6 +176,7 @@ function isLive(obs: SourceObservation, now: Date): boolean {
 interface AccountGroup {
   readonly latest: Group;
   readonly history: readonly Group[];
+  readonly named?: Group;
 }
 
 function inferredHistory(
@@ -278,14 +323,15 @@ export function accountWindows(
       );
       const groups = [...named.values()].map((records): AccountGroup => ({
         latest: latestPerEnv(records),
+        named: records,
         history:
           windowMinutes(records[0]?.name ?? '') === WEEK_MINUTES
             ? clusterLimitCycles(timedValues(records), { splitDrops: false })
             : [],
       }));
       const ordered = [...groups, ...inferred]
-        .map(({ latest, history }) => {
-          const window = evaluateGroup(latest, history, now, warnPercent);
+        .map(({ latest, history, named: records }) => {
+          const window = evaluateGroup(latest, history, now, warnPercent, records);
           const accountCandidate =
             window.accountLabel === undefined ? suggestAccountAlias(latest, named, now) : undefined;
           return accountCandidate === undefined ? window : { ...window, accountCandidate };

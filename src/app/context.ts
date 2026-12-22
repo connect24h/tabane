@@ -16,6 +16,8 @@ export interface AppContext {
   readonly environment: Environment;
   /** The machine's IANA zone, used when the config sets none */
   readonly localTimeZone: string;
+  /** The running collector's build version. */
+  readonly collectorVersion?: string;
   readonly now: () => Date;
   readonly fetch: Fetch;
   readonly run: (cmd: string, args: readonly string[], options: RunOptions) => ReturnType<StoreRun>;
@@ -24,10 +26,11 @@ export interface AppContext {
 const execFileAsync = promisify(execFile);
 
 /** The real context of the running process. Only the CLI calls this. */
-export function processContext(): AppContext {
+export function processContext(collectorVersion: string): AppContext {
   return {
     environment: { platform: process.platform, homeDir: homedir(), variables: process.env },
     localTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    collectorVersion,
     now: () => new Date(),
     fetch: (url, init) => fetch(url, init),
     run: async (cmd, args, options) => {

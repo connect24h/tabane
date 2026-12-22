@@ -351,6 +351,110 @@ describe('accountWindows', () => {
     ]);
   });
 
+  it('takes the largest current-cycle usage from per-env latest readings for a named account', () => {
+    const account = 'account-a';
+    const observedAt = '2026-12-04T11:30:00Z';
+    const result = accountWindows(
+      [
+        month('env-a', [{ account, usedPercent: 15, observedAt }]),
+        month('env-b', [
+          { account, usedPercent: 99, observedAt: '2026-12-04T09:00:00Z' },
+          { account, usedPercent: 72, resetsAt: '2026-12-07T00:05:00Z' },
+        ]),
+        month('env-c', [{ account, usedPercent: 91, resetsAt: '2026-12-06T00:00:00Z' }]),
+        month('env-d', [{ account, usedPercent: 98, resetsAt: '2026-12-04T12:00:00Z', observedAt: now.toISOString() }]),
+      ],
+      now,
+      90,
+    );
+    expect(result).toMatchObject([
+      {
+        accountLabel: account,
+        usedPercent: 72,
+        observedAt,
+        resetsAt: reset,
+        observingEnv: 'env-a',
+        stale: false,
+      },
+    ]);
+    expect(result[0]?.envs).toHaveLength(4);
+    expect(result[0]?.history).toContainEqual({ resetsAt: reset, usedPercent: 72, inProgress: true });
+  });
+
+  it('reports the latest named cycle as reset with no usage when all readings expired', () => {
+    const account = 'account-a';
+    const resetsAt = now.toISOString();
+    expect(
+      accountWindows(
+        [
+          month('env-a', [{ account, resetsAt, usedPercent: 25, observedAt: '2026-12-04T11:30:00Z' }]),
+          month('env-b', [{ account, resetsAt, usedPercent: 62 }]),
+        ],
+        now,
+        90,
+      ),
+    ).toMatchObject([{ level: 'reset', usedPercent: 0, observingEnv: 'env-a' }]);
+  });
+
+  it('keeps the newest named reading as-is when its reset is unknown', () => {
+    const account = 'account-a';
+    expect(
+      accountWindows(
+        [
+          month('env-a', [{ account, usedPercent: 10, resetsAt: null, observedAt: now.toISOString() }]),
+          month('env-b', [{ account, usedPercent: 70 }]),
+        ],
+        now,
+        90,
+      ),
+    ).toMatchObject([{ resetsAt: null, usedPercent: 10, observingEnv: 'env-a' }]);
+  });
+
+  it('uses each env’s last non-null weekly reading and removes superseded zero cycles before the history limit', () => {
+    const account = 'account-a';
+    const pastReset = '2026-11-28T12:00:00Z';
+    const zeroReset = '2026-12-01T12:00:00Z';
+    const currentReset = '2026-12-11T12:00:00Z';
+    const sliding = Array.from({ length: 14 }, (_, i) => ({
+      account,
+      usedPercent: 0,
+      resetsAt: new Date(Date.parse('2026-12-08T00:00:00Z') + i * 3600000).toISOString(),
+      observedAt: new Date(Date.parse('2026-12-03T00:00:00Z') + i * 3600000).toISOString(),
+    }));
+    const result = accountWindows(
+      [
+        month(
+          'env-a',
+          [
+            { account, resetsAt: pastReset, usedPercent: 98, observedAt: '2026-11-26T00:00:00Z' },
+            { account, resetsAt: pastReset, usedPercent: 50, observedAt: '2026-11-27T00:00:00Z' },
+            { account, resetsAt: pastReset, usedPercent: null, observedAt: '2026-11-28T00:00:00Z' },
+            { account, resetsAt: zeroReset, usedPercent: 0, observedAt: '2026-12-01T11:00:00Z' },
+            ...sliding,
+            { account, resetsAt: '2026-12-12T12:00:00Z', usedPercent: 0, observedAt: '2026-12-04T10:00:00Z' },
+            { account, resetsAt: currentReset, usedPercent: 0, observedAt: now.toISOString() },
+          ],
+          'agy',
+        ),
+        month('env-b', [{ account, resetsAt: pastReset, usedPercent: 60, observedAt: '2026-11-27T00:00:00Z' }], 'agy'),
+      ],
+      now,
+      90,
+    );
+    expect(result).toMatchObject([
+      {
+        usedPercent: 0,
+        resetsAt: currentReset,
+        history: [
+          { resetsAt: pastReset, usedPercent: 60 },
+          { resetsAt: zeroReset, usedPercent: 0 },
+          { resetsAt: currentReset, usedPercent: 0 },
+          { resetsAt: '2026-12-12T12:00:00Z', usedPercent: 0 },
+        ],
+      },
+    ]);
+  });
+
   it('ignores future observations and returns no accounts for empty ledgers', () => {
     expect(accountWindows([], now, 90)).toEqual([]);
     expect(accountWindows([month('one', [{ observedAt: '2026-12-05T00:00:00Z' }])], now, 90)).toEqual([]);

@@ -16,9 +16,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tabane doctor` warns when `notify.webhookUrlFile` or `notify.slack.botTokenFile` is missing or accessible
   by group or others.
 - `tabane watch` notes on stderr when no notification channel is configured.
+- `tabane status --ledger` combines local quota with the two most recent calendar months already on disk.
+- Dashboard: show collector build versions, partial daily totals and configured profiles without quota readings.
 
 ### Changed
 
+- Named accounts merge quota within the current reset cycle. Weekly history reflects per-machine corrections and omits superseded zero-usage cycles.
+- Dashboard: task results are grouped by project, with totals and an environment breakdown.
 - Dashboard: refreshed visual design with one token set for light and dark themes, a neutral ink accent,
   a blue-grey usage scale and clearer empty and attention states.
 - Recounts preserve each recorded source and day's totals and workspace breakdown when the corresponding recount is missing or reports fewer tokens.

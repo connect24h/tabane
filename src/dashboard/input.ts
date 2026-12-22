@@ -26,4 +26,6 @@ export interface DashboardInput {
   readonly budgets: readonly BudgetStatus[];
   /** Files that could not be read, already free of secrets and file contents */
   readonly problems: readonly string[];
+  /** Configured profiles with no quota observations in the ledger. */
+  readonly missingProfiles?: readonly { readonly source: string; readonly account: string }[];
 }

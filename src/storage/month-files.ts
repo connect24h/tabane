@@ -104,13 +104,19 @@ export async function listMonthFiles(
   root: string,
   env: string,
   warnIgnoredPlaintext?: (problem: string, plaintextOnlyMonth?: string) => void,
+  months?: ReadonlySet<string>,
 ): Promise<readonly MonthFile[]> {
   const dir = envDir(root, env);
   try {
     await checkEnvDirectory(dir);
     const entries = await readdir(dir, { withFileTypes: true });
     const files = entries
-      .filter((entry) => entry.isFile() && monthFileNameSchema.safeParse(entry.name).success)
+      .filter(
+        (entry) =>
+          entry.isFile() &&
+          monthFileNameSchema.safeParse(entry.name).success &&
+          (months === undefined || months.has(entry.name.slice(0, 7))),
+      )
       .map((entry) => ({
         env,
         month: entry.name.slice(0, 7),

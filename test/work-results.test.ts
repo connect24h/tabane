@@ -142,10 +142,10 @@ describe('work results in a folder ledger', () => {
     await expect(readdir(join(ledger, 'work'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
-  it('builds cards for two environments and warns about unreadable or invalid documents', async () => {
+  it('builds one project card across two environments and warns about unreadable or invalid documents', async () => {
     const output = join(home, 'report.html');
     expect((await invoke(['build', '-o', output])).code).toBe(0);
-    expect(await readFile(output, 'utf8')).not.toContain('Task results by environment');
+    expect(await readFile(output, 'utf8')).not.toContain('Task results by project');
 
     const { recipient } = await dashboardIdentity();
     expect((await invoke(['work-results', 'publish'], JSON.stringify(results))).code).toBe(0);
@@ -165,13 +165,17 @@ describe('work results in a folder ledger', () => {
     expect(result.stderr).not.toContain('ignored.json');
     const html = await readFile(output, 'utf8');
     const section = /<section id="work-results"[\s\S]*?<\/section>/.exec(html)?.[0];
-    expect(section).toContain('Task results by environment');
+    expect(section).toContain('Task results by project');
+    expect(section?.match(/<article /g)).toHaveLength(1);
     expect(section).toContain('laptop');
     expect(section).toContain('desktop');
     expect(section?.match(/>Stale</g)).toHaveLength(1);
     expect(section).toContain('1 h 0 min ago');
     expect(section).toContain('test.project_1');
-    for (const count of [11, 12, 13, 14, 15, 16]) expect(section).toContain(`>${count}<`);
+    for (const count of [11, 12, 13, 14, 15, 16]) {
+      expect(section).toContain(`>${count}<`);
+      expect(section).toContain(`>${count * 2}<`);
+    }
     expect(section).toContain('datetime="2026-12-03T10:30:00Z"');
     expect(section).toContain('&lt;script&gt;synthetic&lt;/script&gt;');
     expect(html).not.toContain('<script>synthetic</script>');

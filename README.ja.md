@@ -144,6 +144,8 @@ CLI ごとに1アカウントなら `sources.claude.account` または `sources.
 Claude のステータスラインでは `tabane hook claude-statusline --account <label>` または環境変数 `TABANE_ACCOUNT` で仮名を指定する。
 詳しくは[複数アカウントの設定](docs/OPERATIONS.ja.md#claude-と-codex-の複数アカウント)を参照する。
 
+作業場所の表には最終収集時刻と収集元のビルドバージョンを表示する。今日の記録がまだ届いていない環境があれば、概要に注記が付く。公開された作業結果は機械をまたいでプロジェクトごとに表示する。
+
 JavaScript を無効にしていても初期表示を閲覧できる。
 画面は外部リソースを読み込まない。
 
@@ -172,6 +174,7 @@ rclone を使う構成では、ダッシュボードの機械は、ほかの機�
 - **従量課金**（OpenRouter など）：利用者が決めた月の予算に対する使用額を示す。
 - `tabane status` は手元の上限使用率をアカウントごとに表示する。
   期限内の枠の新しい観測値が警告の閾値に達すると、終了コード 2 を返す。
+  `--ledger` を付けると、同期せずに手元の台帳の当月・前月分を合算する。
 - `tabane watch` は既定で15分間隔で点検し、`--once` を付けると1回で終了する。
   各アカウントの枠について、リセット周期ごとに通知先ごとに注意と警告をそれぞれ最大1回送る。
   同じ実行で両方の閾値に初めて達した場合は、警告だけを送る。
@@ -287,7 +290,7 @@ OpenRouter は設定で有効にする。
 | `tabane init --env <name> --storage <folder\|git\|rclone> --path <dir> [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>] [--account <source=label> ...] [--source-config <file>]` | この機械の鍵と設定を作る。`--account` で読み取り対象ごとにアカウント名を1つ付け、`--source-config` で名前付きプロファイルを含む `sources` の JSON を取り込む                                                                                                                               |
 | `tabane collect [--backfill] [--no-publish] [--reencrypt] [--json]`                                                                                                                                                    | ログを読み、この機械の月ファイルを書いて送る（宛先の鍵を変えたあとは `--reencrypt` で全月を暗号化し直す）                                                                                                                                                                                  |
 | `tabane preview`                                                                                                                                                                                                       | 台帳に反映する予定の変更を JSON で表示する                                                                                                                                                                                                                                                 |
-| `tabane status [--json]`                                                                                                                                                                                               | 手元の上限の枠をアカウントごとに表示する。同じ CLI と枠に複数のアカウントがあるときは、テキスト出力で `account 1/2` のように番号を付ける。JSON には `account` と `accounts` が含まれる。警告の閾値に達すると終了コード 2 を、閾値に達していなくても読み取りに失敗した対象があれば 1 を返す |
+| `tabane status [--ledger] [--json]`                                                                                                                                                                                    | 手元の上限の枠をアカウントごとに表示する。同じ CLI と枠に複数のアカウントがあるときは、テキスト出力で `account 1/2` のように番号を付ける。JSON には `account` と `accounts` が含まれる。警告の閾値に達すると終了コード 2 を、閾値に達していなくても読み取りに失敗した対象があれば 1 を返す |
 | `tabane watch [--once] [--ledger] [--interval <minutes>]`                                                                                                                                                              | 注意と警告の閾値で通知する。`--ledger` では全機械の台帳を点検し、収集停止も通知する                                                                                                                                                                                                        |
 | `tabane serve [--port <n>]`                                                                                                                                                                                            | 127.0.0.1 でダッシュボードを表示する                                                                                                                                                                                                                                                       |
 | `tabane build [-o, --output <file>] [--json]`                                                                                                                                                                          | ダッシュボードを1ファイルの HTML にする。`--json` では出力先と問題点を JSON で表示する                                                                                                                                                                                                     |

@@ -40,7 +40,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function runCollect(overrides: Record<string, unknown> = {}) {
+function runCollect(overrides: Record<string, unknown> = {}, collectorVersion?: string) {
   const environment = {
     platform: process.platform,
     homeDir: root,
@@ -58,6 +58,7 @@ function runCollect(overrides: Record<string, unknown> = {}) {
   const ctx: AppContext = {
     environment,
     localTimeZone: 'UTC',
+    ...(collectorVersion === undefined ? {} : { collectorVersion }),
     now: () => now,
     fetch: () => Promise.reject(new Error('Unexpected network access')),
     run: () => Promise.reject(new Error('Unexpected command execution')),
@@ -121,6 +122,25 @@ describe('collect heartbeat', () => {
 
     expect(result.written).toHaveLength(1);
     expect(result.months['2026-12']?.lastCollectedAt).toBe(now.toISOString());
+  });
+
+  it('stores the build version on current-month writes without triggering an idle write', async () => {
+    const month = { ...existing, env: 'env-a', lastCollectedAt: '2026-12-03T11:00:00Z' };
+    const older = { ...month, month: '2026-11' };
+    await storeMonth(month);
+    await storeMonth(older);
+    const version = '0.7.0+abcdef0';
+    const idle = await runCollect({ env: 'env-a', sources: disabledSources }, version);
+    expect(idle.written).toEqual([]);
+    expect(idle.months['2026-12']).not.toHaveProperty('collectorVersion');
+
+    await writeClaudeLog(['2026-11-30T11:00:00Z', '2026-12-03T10:00:00Z']);
+    const collected = await runCollect({ env: 'env-a' }, version);
+    expect(collected.changed).toEqual(['2026-11', '2026-12']);
+    expect(collected.months['2026-11']).not.toHaveProperty('collectorVersion');
+    expect(JSON.parse(await readFile(join(root, 'data', 'env-a', '2026-12.json'), 'utf-8'))).toMatchObject({
+      collectorVersion: version,
+    });
   });
 
   it('stamps a changed current month even when its heartbeat is fresh, leaving backfilled months unstamped', async () => {

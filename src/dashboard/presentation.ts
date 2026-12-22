@@ -139,13 +139,14 @@ function workspaceTable(rows: NonNullable<RangeView['workspaces']>, lang: Dashbo
 }
 
 function collectionCells(input: DashboardInput): ReadonlyMap<string, ViewNode> {
-  const { collectionStopped } = messages(input.lang);
+  const t = messages(input.lang);
   return new Map(
-    input.collection.map(({ env, lastCollectedAt, stale }) => [
+    input.collection.map(({ env, lastCollectedAt, collectorVersion, stale }) => [
       env,
       h('td', { class: 't' }, [
         h('time', { datetime: lastCollectedAt }, formatCollectionTime(lastCollectedAt, input.timeZone)),
-        ...(stale ? [h('span', { class: 'badge stale' }, collectionStopped)] : []),
+        ...(stale ? [h('span', { class: 'badge stale' }, t.collectionStopped)] : []),
+        h('span', { title: t.collectorVersion }, ` (${collectorVersion ?? t.unknown})`),
       ]),
     ]),
   );

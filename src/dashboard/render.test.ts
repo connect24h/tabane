@@ -32,22 +32,128 @@ describe('redesigned dashboard', () => {
       schema: 'tabane-work-results/v1',
       generatedAt: '2026-12-02T10:00:00Z',
       days: 7,
-      projects: [],
+      projects: [
+        {
+          id: 'project-a',
+          done: 1,
+          failed: 0,
+          rejected: 0,
+          waiting: { merge: 0, proposals: 0, attention: 0 },
+          recent: [],
+        },
+      ],
     } as const;
     const html = renderDashboard(
       dashboardInput({
         lang: 'ja',
         workResults: [
-          { env: 'on-time', results },
-          { env: 'late', results: { ...results, generatedAt: '2026-12-02T09:59:59Z' } },
+          { env: 'env-a', results },
+          { env: 'env-b', results: { ...results, generatedAt: '2026-12-02T09:59:59Z' } },
         ],
       }),
     );
-    expect(html).toContain('作業の結果（環境ごと）');
+    expect(html).toContain('作業の結果（プロジェクトごと）');
     expect(html).toContain('直近7日間');
     expect(html.match(/class="badge stale"/g)).toHaveLength(1);
-    expect(html).toMatch(/<h3>late<\/h3>[\s\S]*?class="badge stale"/);
+    expect(html).toMatch(/<th scope="row">env-b<\/th>(?:(?!<\/tr>)[\s\S])*?class="badge stale"/);
   });
+
+  it('merges recent project tasks newest first with their env and shows each snapshot’s day span', () => {
+    const empty = {
+      id: 'project-a',
+      done: 0,
+      failed: 0,
+      rejected: 0,
+      waiting: { merge: 0, proposals: 0, attention: 0 },
+      recent: [],
+    };
+    const generatedAt = '2026-12-03T12:00:00Z';
+    function snapshot(days: number, offset: number, idle: string) {
+      return {
+        schema: 'tabane-work-results/v1' as const,
+        generatedAt,
+        days,
+        projects: [
+          {
+            ...empty,
+            recent: Array.from({ length: 11 }, (_, id) => {
+              const minute = id * 2 + offset;
+              return {
+                id,
+                title: `task-${minute}`,
+                status: 'done' as const,
+                finishedAt: new Date(Date.parse(generatedAt) - minute * 60_000).toISOString(),
+              };
+            }),
+          },
+          { ...empty, id: idle },
+        ],
+      };
+    }
+    const html = renderDashboard(
+      dashboardInput({
+        workResults: [
+          { env: 'env-a', results: snapshot(7, 0, 'project-b') },
+          { env: 'env-b', results: snapshot(30, 1, 'project-c') },
+        ],
+      }),
+    );
+    const section = /<section id="work-results"[\s\S]*?<\/section>/.exec(html)?.[0] ?? '';
+    expect(section.match(/<article /g)).toHaveLength(1);
+    expect(section).toContain('No activity: project-b, project-c');
+    expect(section).toMatch(/>env-a<[^]*?Last 7 days[^]*?>env-b<[^]*?Last 30 days/);
+    const recent = /<ul class="work-recent">[\s\S]*?<\/ul>/.exec(section)?.[0] ?? '';
+    expect([...recent.matchAll(/>task-(\d+)<[^]*?>(env-[ab]) · /g)].map((match) => [match[1], match[2]])).toEqual(
+      Array.from({ length: 20 }, (_, minute) => [String(minute), minute % 2 === 0 ? 'env-a' : 'env-b']),
+    );
+  });
+
+  it.each([
+    [
+      'en',
+      'No collection has arrived today from: env-a (last 2026-12-03 23:59). Today’s totals are partial.',
+      'Unknown',
+      'Check that this profile is signed in.',
+    ],
+    [
+      'ja',
+      '今日の記録がまだ届いていない環境: env-a（最終 2026-12-03 23:59）。今日の合計は途中の値です。',
+      '不明',
+      'このプロファイルのサインインを確認してください。',
+    ],
+  ] as const)(
+    'shows a partial-day note in %s and the collector version in the locations matrix',
+    (lang, note, unknown, signIn) => {
+      const current = ledger({ env: 'env-b', lastCollectedAt: '2026-12-03T15:00:00Z' });
+      const input = dashboardInput({
+        lang,
+        timeZone: 'Asia/Tokyo',
+        generatedAt: '2026-12-03T15:01:00Z',
+        months: [
+          ledger({ env: 'env-a', lastCollectedAt: '2026-12-03T14:59:00Z', collectorVersion: '0.7.0+abcdef0' }),
+          current,
+        ],
+        missingProfiles: [{ source: 'agy', account: 'account-a' }],
+      });
+      const html = renderDashboard(input).split('<script')[0] ?? '';
+      const matrix = /<table class="matrix-table">[\s\S]*?<\/table>/.exec(html)?.[0];
+      expect(matrix).toContain('(0.7.0+abcdef0)');
+      expect(matrix).toContain(`(${unknown})`);
+      expect(html).toMatch(/id="kpis"[\s\S]*?<p class="note">/);
+      expect(html.split(note)).toHaveLength(2);
+      expect(html).toContain('agy / account-a');
+      expect(html).toContain(signIn);
+      expect(
+        renderDashboard(
+          dashboardInput({
+            ...input,
+            months: [current],
+            collection: input.collection.filter(({ env }) => env === 'env-b'),
+          }),
+        ),
+      ).not.toContain(note);
+    },
+  );
   it('renders the default range without JavaScript and keeps the dashboard section order', () => {
     const html = renderDashboard(populated());
     const staticHtml = html.replace(/<script[\s\S]*?<\/script>/g, '');
