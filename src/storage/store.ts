@@ -23,7 +23,7 @@ export interface Store extends CollectionStore {
   readonly root: string;
   /** Pulls months and work snapshots for dashboard reads. */
   syncAll(options?: StoreSyncOptions): Promise<void>;
-  /** Holds the storage lock for the callback, including its sync and publish calls. */
+  /** Holds the storage lock for the callback. Use the supplied store for operations inside it. */
   withWriteLock<T>(operation: (store: CollectionStore) => Promise<T>): Promise<T>;
 }
 
@@ -33,9 +33,11 @@ export type StorageConfig =
   | { readonly type: 'git'; readonly path: string; readonly branch?: string | undefined }
   | { readonly type: 'rclone'; readonly path: string; readonly remote: string };
 
-/** Command execution is injected so backends never read the process environment. */
+/** Process and state-directory dependencies for storage backends. */
 export interface StoreDeps {
   readonly gitLock?: Partial<WriteLockDeps>;
+  /** The caller's state directory for locks shared by the folder and rclone backends. */
+  readonly stateDir?: string;
   /** Excludes plaintext months from publication unless a format migration is requested. */
   readonly encryptedOnly?: boolean;
   /** Both command backends receive this environment (empty when omitted); git removes identity overrides. */
@@ -51,7 +53,7 @@ export interface StoreDeps {
 export function openStore(config: StorageConfig, deps: StoreDeps): Store {
   switch (config.type) {
     case 'folder':
-      return createFolderStore(config.path);
+      return createFolderStore(config.path, deps.stateDir);
     case 'git':
       return createGitStore(config, deps);
     case 'rclone':

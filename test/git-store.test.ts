@@ -251,7 +251,7 @@ describe('git storage lock', () => {
     );
     await expect(store.publish('machine-a', 'synthetic', [])).rejects.toMatchObject({
       code: 'STORAGE_FAILED',
-      message: 'Timed out after 10 minutes waiting for git storage lock',
+      message: `Timed out after 10 minutes waiting for git storage lock at ${lock}`,
     });
     expect(now).toBe(start + 10 * minute);
     expect(run).not.toHaveBeenCalled();
@@ -271,7 +271,7 @@ describe('git storage lock', () => {
     const store = openStore({ type: 'git', path: root }, { run, gitLock: { now: () => now, sleep, isPidAlive } });
     await expect(store.sync('machine-a')).rejects.toMatchObject({
       code: 'STORAGE_FAILED',
-      message: 'Timed out after 10 minutes waiting for git storage lock',
+      message: `Timed out after 10 minutes waiting for git storage lock at ${lock}`,
     });
     expect(run).not.toHaveBeenCalled();
     expect(isPidAlive).not.toHaveBeenCalled();

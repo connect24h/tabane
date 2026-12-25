@@ -110,9 +110,13 @@ sources, so one broken CLI never stops the daily run or erases its own history.
 
 Step 5 is pure. The other steps handle input, storage and encryption. A writing collection holds a
 lock from before sync and ledger reads until local writes and publication finish. Git keeps its lock in
-the clone's `.git` directory. Folder and rclone share a machine-local lock for the same physical storage
-directory, outside the synchronized files. Rclone dashboard downloads acquire this lock too. Contending
-runs wait up to 10 minutes and can take over a lock more than 30 minutes old when its process has exited.
+the clone's `.git` directory. Folder and rclone lock the same physical storage directory through a file
+in `storage-locks` under Tabane's local state directory. Use the same state directory across interactive
+and scheduled runs and across containers that share the ledger. During the upgrade, the backends also
+take the legacy temporary-directory lock when its directory is usable by the old version. This coordinates
+with older collections and rclone dashboard downloads that share that temporary directory. Work snapshot
+publication and rclone dashboard downloads hold the storage lock too. Each acquisition waits up to
+10 minutes and can take over a lock more than 30 minutes old when its process has exited.
 
 ## Ledger format
 

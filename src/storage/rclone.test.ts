@@ -1,9 +1,12 @@
-import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openStore } from './store.ts';
 import type { StoreDeps } from './store.ts';
+
+vi.mock('node:timers/promises', { spy: true });
 
 async function createLocalMonth(root: string): Promise<void> {
   const local = join(root, 'data', 'machine-a');
@@ -15,20 +18,78 @@ function listing(...files: string[]) {
   return { stdout: JSON.stringify(files.map((Path) => ({ Path }))) };
 }
 
+function deferred() {
+  let signal: (() => void) | undefined;
+  const promise = new Promise<void>((resolve) => {
+    signal = resolve;
+  });
+  return { promise, resolve: () => signal?.() };
+}
+
 describe('rclone storage', () => {
   let root: string;
+  let fixtureState: string;
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'tabane-rclone-'));
+    fixtureState = join(root, 'state');
   });
   afterEach(async () => {
+    vi.mocked(sleep).mockReset();
     await rm(root, { recursive: true, force: true });
+  });
+
+  it.each(['rclone', 'folder'] as const)('serializes %s work publication with dashboard sync', async (type) => {
+    const storage = join(root, 'ledger');
+    const downloading = deferred();
+    const finishDownload = deferred();
+    const waiting = deferred();
+    const run = vi.fn<StoreDeps['run']>().mockImplementation(async (_cmd, args) => {
+      if (args.at(-1) === join(storage, 'work')) {
+        downloading.resolve();
+        await finishDownload.promise;
+        await writeFile(join(storage, 'work', 'machine-a.json.age'), 'older snapshot');
+      }
+      return { stdout: '' };
+    });
+    vi.mocked(sleep).mockImplementationOnce(() => {
+      waiting.resolve();
+      return finishDownload.promise;
+    });
+    const rclone = { type: 'rclone', path: storage, remote: 'synthetic:' } as const;
+    const deps = { run, stateDir: fixtureState };
+    const dashboard = openStore(rclone, deps);
+    const publisher = openStore(type === 'rclone' ? rclone : { type, path: storage }, deps);
+    const sync = dashboard.syncAll();
+    await Promise.race([downloading.promise, sync]);
+    const publication = publisher.publishWork('machine-a', 'synthetic', Buffer.from('new snapshot'));
+    try {
+      expect(await Promise.race([waiting.promise.then(() => 'waiting'), publication])).toBe('waiting');
+      await expect(stat(join(storage, 'work', 'machine-a.json.age'))).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      finishDownload.resolve();
+      await Promise.all([sync, publication]);
+    }
+    expect(await readFile(join(storage, 'work', 'machine-a.json.age'), 'utf8')).toBe('new snapshot');
+  });
+
+  it.each(['rclone', 'folder'] as const)('publishes %s work through an already locked store', async (type) => {
+    const storage = join(root, 'ledger');
+    const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+    const config = type === 'rclone' ? { type, path: storage, remote: 'synthetic:' } : { type, path: storage };
+    const store = openStore(config, { run, stateDir: fixtureState });
+    vi.mocked(sleep).mockRejectedValueOnce(new Error('Unexpected attempt to reacquire the lock'));
+    await expect(
+      store.withWriteLock((locked) => locked.publishWork('machine-a', 'synthetic', Buffer.from('new snapshot'))),
+    ).resolves.toBe(type === 'rclone');
+    expect(sleep).not.toHaveBeenCalled();
+    expect(await readFile(join(storage, 'work', 'machine-a.json.age'), 'utf8')).toBe('new snapshot');
   });
 
   it.each(['synthetic:ledger/', 'synthetic:'])(
     'syncs monthly ledgers and encrypted work snapshots from every environment of %s',
     async (remote) => {
       const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
-      await openStore({ type: 'rclone', path: root, remote }, { run }).syncAll();
+      await openStore({ type: 'rclone', path: root, remote }, { run, stateDir: fixtureState }).syncAll();
       expect(run.mock.calls).toEqual([
         [
           'rclone',
@@ -75,7 +136,7 @@ describe('rclone storage', () => {
 
   it('overwrites only the specified environment work object', async () => {
     const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
-    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run, stateDir: fixtureState });
     await expect(store.publishWork('machine-a', 'synthetic', Buffer.from('synthetic ciphertext'))).resolves.toBe(true);
     expect(run).toHaveBeenCalledExactlyOnceWith(
       'rclone',
@@ -86,7 +147,7 @@ describe('rclone storage', () => {
 
   it('allows a missing all-environment remote but hides other sync errors', async () => {
     const run = vi.fn<StoreDeps['run']>().mockRejectedValue({ stderr: 'directory not found' });
-    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run, stateDir: fixtureState });
     await expect(store.syncAll()).resolves.toBeUndefined();
     run.mockRejectedValue(new Error('synthetic secret'));
     await expect(store.syncAll()).rejects.toMatchObject({
@@ -101,7 +162,7 @@ describe('rclone storage', () => {
       .mockResolvedValueOnce({ stdout: '' })
       .mockRejectedValueOnce(new Error('private'));
     const warnWork = vi.fn<(problem: string) => void>();
-    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+    const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run, stateDir: fixtureState });
     await expect(store.syncAll({ warnWork })).resolves.toBeUndefined();
     expect(warnWork).toHaveBeenCalledExactlyOnceWith('Cannot sync rclone work results');
   });
@@ -367,7 +428,10 @@ describe('rclone storage', () => {
       }
 
       const syncAllRoot = join(root, 'missing-all');
-      await openStore({ type: 'rclone', path: syncAllRoot, remote: 'synthetic:' }, { run }).syncAll();
+      await openStore(
+        { type: 'rclone', path: syncAllRoot, remote: 'synthetic:' },
+        { run, stateDir: fixtureState },
+      ).syncAll();
       for (const path of [syncAllRoot, join(syncAllRoot, 'data')]) {
         expect((await stat(path)).mode & 0o777).toBe(0o700);
       }
@@ -385,7 +449,7 @@ describe('rclone storage', () => {
         await symlink(join(outside, 'machine-a'), join(root, 'data', 'machine-a'));
       }
       const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
-      const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+      const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run, stateDir: fixtureState });
       await expect(store.sync('machine-a')).rejects.toMatchObject({
         code: 'STORAGE_FAILED',
         message: 'Cannot sync rclone storage',
@@ -407,7 +471,7 @@ describe('rclone storage', () => {
       if (component === 'env') await mkdir(join(root, 'data'));
       await writeFile(path, 'synthetic');
       const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
-      const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run });
+      const store = openStore({ type: 'rclone', path: root, remote: 'synthetic:' }, { run, stateDir: fixtureState });
       await expect(store.sync('machine-a')).rejects.toMatchObject({
         code: 'STORAGE_FAILED',
         message: 'Cannot sync rclone storage',

@@ -1,3 +1,4 @@
+import { stateDir } from '../config/paths.ts';
 import type { Config } from '../config/schema.ts';
 import { openStore, type StorageConfig, type Store } from '../storage/store.ts';
 import type { AppContext } from './context.ts';
@@ -91,6 +92,7 @@ export function openConfiguredStore(config: Config, ctx: AppContext): Store {
   return openStore(storageConfigOf(config), {
     run: ctx.run,
     env: storageCommandEnvironment(ctx.environment.variables),
+    ...(config.storage.type === 'git' ? {} : { stateDir: stateDir(ctx.environment) }),
     encryptedOnly: config.encryption.enabled && !config.encryption.allowPlaintextMigration,
   });
 }

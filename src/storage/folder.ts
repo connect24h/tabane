@@ -1,14 +1,11 @@
-import type { Store } from './store.ts';
+import type { CollectionStore, Store } from './store.ts';
 import { writeWorkFile } from './work-files.ts';
 import { withLocalWriteLock } from './write-lock.ts';
 
 /** Leaves synchronization to the folder's existing sync client. */
-export function createFolderStore(root: string): Store {
-  const store: Store = {
-    root,
-    withWriteLock: (operation) => withLocalWriteLock(root, () => operation(store)),
+export function createFolderStore(root: string, stateDir: string | undefined): Store {
+  const locked: CollectionStore = {
     sync: () => Promise.resolve(),
-    syncAll: () => Promise.resolve(),
     // The folder's sync client handles every write and deletion, including format changes.
     publish: () => Promise.resolve(false),
     publishWork: async (env, _message, ciphertext) => {
@@ -16,5 +13,13 @@ export function createFolderStore(root: string): Store {
       return false;
     },
   };
-  return store;
+  const withWriteLock: Store['withWriteLock'] = (operation) =>
+    withLocalWriteLock(root, stateDir, () => operation(locked));
+  return {
+    ...locked,
+    root,
+    syncAll: () => Promise.resolve(),
+    withWriteLock,
+    publishWork: (...args) => withWriteLock((store) => store.publishWork(...args)),
+  };
 }

@@ -1,6 +1,6 @@
 import type { BigIntStats } from 'node:fs';
 import { lstat, mkdir, open, readFile, stat, unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { z } from 'zod';
@@ -140,20 +140,19 @@ interface WriteLock {
 }
 
 async function withWriteLock<T>({ path, backend, deps }: WriteLock, operation: () => Promise<T>): Promise<T> {
-  const label = backend === 'state' ? 'local state lock' : `${backend} storage lock`;
+  const kind = backend === 'state' ? 'local state lock' : `${backend} storage lock`;
+  const label = `${kind} at ${path}`;
   try {
     await acquire(path, label, deps ?? {});
   } catch (error) {
     if (error instanceof TabaneError) throw error;
-    throw new TabaneError('STORAGE_FAILED', `Cannot acquire ${label}${backend === 'git' ? ' in .git' : ''}`, {
-      cause: error,
-    });
+    throw new TabaneError('STORAGE_FAILED', `Cannot acquire ${label}`, { cause: error });
   }
   try {
     return await operation();
   } finally {
     await unlink(path).catch(() => {
-      throw new TabaneError('STORAGE_FAILED', `Cannot remove ${label}${backend === 'git' ? ' from .git' : ''}`);
+      throw new TabaneError('STORAGE_FAILED', `Cannot remove ${label}`);
     });
   }
 }
@@ -170,30 +169,64 @@ export function withGitLock<T>(
 /** Serializes updates to a local state file using a sibling lock file. */
 export async function withStateWriteLock<T>(path: string, operation: () => Promise<T>): Promise<T> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 }).catch((error: unknown) => {
-    throw new TabaneError('STORAGE_FAILED', 'Cannot prepare local state lock', { cause: error });
+    throw new TabaneError('STORAGE_FAILED', `Cannot prepare local state lock at ${path}.lock`, { cause: error });
   });
   return withWriteLock({ path: `${path}.lock`, backend: 'state' }, operation);
 }
 
-async function localLockPath(root: string): Promise<string> {
-  const uid = process.getuid?.();
-  // Keep PID-based locks outside the synced folder and use one location across POSIX launch environments.
-  const directory = uid === undefined ? join(tmpdir(), 'tabane-locks') : join('/tmp', `tabane-locks-${uid}`);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const info = await lstat(directory);
-  if (!info.isDirectory() || (uid !== undefined && (info.uid !== uid || (info.mode & 0o077) !== 0))) {
-    throw new Error('Expected a private lock directory');
+async function prepareLockDirectory(directory: string, uid: number | undefined): Promise<boolean> {
+  try {
+    const existing = await lstat(directory).catch((error: unknown) => {
+      if (!hasCode(error, 'ENOENT')) throw error;
+    });
+    if (existing === undefined) {
+      await mkdir(directory, { recursive: true, mode: 0o700 }).catch((error: unknown) => {
+        if (!hasCode(error, 'EEXIST')) throw error;
+      });
+    }
+    const info = existing ?? (await lstat(directory));
+    return info.isDirectory() && (uid === undefined || (info.uid === uid && (info.mode & 0o077) === 0));
+  } catch (error) {
+    throw new TabaneError('STORAGE_FAILED', `Cannot prepare local storage lock directory at ${directory}`, {
+      cause: error,
+    });
   }
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  // Aliases of one physical directory must share a lock, including across folder and rclone.
-  const { dev, ino } = await stat(root, { bigint: true });
-  return join(directory, `${dev}-${ino}.lock`);
+}
+
+function defaultStateDir(): string {
+  const { homedir } = userInfo();
+  return process.platform === 'win32'
+    ? join(homedir, 'AppData', 'Local', 'tabane')
+    : join(homedir, '.local', 'state', 'tabane');
+}
+
+async function localLockName(root: string): Promise<string> {
+  try {
+    await mkdir(root, { recursive: true, mode: 0o700 });
+    // Aliases of one physical directory must share a lock, including across folder and rclone.
+    const { dev, ino } = await stat(root, { bigint: true });
+    return `${dev}-${ino}.lock`;
+  } catch (error) {
+    throw new TabaneError('STORAGE_FAILED', `Cannot identify local storage for locking at ${root}`, { cause: error });
+  }
 }
 
 /** Serializes writes to one physical folder or rclone cache on this machine. */
-export async function withLocalWriteLock<T>(root: string, operation: () => Promise<T>): Promise<T> {
-  const path = await localLockPath(root).catch((error: unknown) => {
-    throw new TabaneError('STORAGE_FAILED', 'Cannot prepare local storage lock', { cause: error });
+export async function withLocalWriteLock<T>(
+  root: string,
+  stateDir: string | undefined,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const uid = process.getuid?.();
+  const directory = join(stateDir ?? defaultStateDir(), 'storage-locks');
+  if (!(await prepareLockDirectory(directory, uid))) {
+    throw new TabaneError('STORAGE_FAILED', `Expected a private local storage lock directory at ${directory}`);
+  }
+  const name = await localLockName(root);
+  return withWriteLock({ path: join(directory, name), backend: 'local' }, async () => {
+    // Older versions only take this lock. They also refuse an unsafe directory at this path.
+    const legacy = uid === undefined ? join(tmpdir(), 'tabane-locks') : join('/tmp', `tabane-locks-${uid}`);
+    if (!(await prepareLockDirectory(legacy, uid))) return operation();
+    return withWriteLock({ path: join(legacy, name), backend: 'local' }, operation);
   });
-  return withWriteLock({ path, backend: 'local' }, operation);
 }

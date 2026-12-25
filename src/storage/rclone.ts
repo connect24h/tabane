@@ -81,7 +81,13 @@ class RcloneStore implements Store {
   }
 
   async withWriteLock<T>(operation: (store: CollectionStore) => Promise<T>): Promise<T> {
-    return withLocalWriteLock(this.root, () => operation(this));
+    return withLocalWriteLock(this.root, this.deps.stateDir, () =>
+      operation({
+        sync: (env) => this.sync(env),
+        publish: (env, message, written) => this.publish(env, message, written),
+        publishWork: (env, _message, ciphertext) => this.publishWorkSnapshot(env, ciphertext),
+      }),
+    );
   }
 
   async sync(env: string): Promise<void> {
@@ -96,7 +102,7 @@ class RcloneStore implements Store {
   }
 
   async syncAll(options: StoreSyncOptions = {}): Promise<void> {
-    await withLocalWriteLock(this.root, () => this.syncDashboard(options));
+    await this.withWriteLock(() => this.syncDashboard(options));
   }
 
   private async syncDashboard(options: StoreSyncOptions): Promise<void> {
@@ -141,7 +147,11 @@ class RcloneStore implements Store {
     }
   }
 
-  async publishWork(env: string, _message: string, ciphertext: Uint8Array): Promise<boolean> {
+  async publishWork(...args: Parameters<Store['publishWork']>): Promise<boolean> {
+    return this.withWriteLock((store) => store.publishWork(...args));
+  }
+
+  private async publishWorkSnapshot(env: string, ciphertext: Uint8Array): Promise<boolean> {
     const remote = this.remotePath(`work/${workFileName(env)}`);
     const local = await writeWorkFile(this.root, env, ciphertext);
     try {
