@@ -1,4 +1,5 @@
 import type { Fetch } from '../../core/http.ts';
+import { dayIn } from '../../core/time.ts';
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -127,6 +128,20 @@ describe('credits', () => {
       ['2026-12-03T08:00:00.000Z', 'spend', 0.5],
     ]);
     expect(events[0]?.tokens).toEqual({ input: 0, cachedInput: 0, cacheWrite: 0, output: 0 });
+  });
+
+  it('leaves days after today out until their day comes, in the ledger zone', () => {
+    const state = { version: 1 as const, lastTotalUsd: 9, days: { '2026-12-03': 2, '2026-12-04': 7 } };
+    const timeZone = 'Asia/Tokyo';
+    const since = new Date('2026-12-02T15:00:00Z'); // 2026-12-03 00:00 in Tokyo
+    const today = creditEvents(state, since, new Date('2026-12-03T08:00:00Z'), timeZone);
+    expect(today.map((event) => [dayIn(event.at, timeZone), event.costUsd])).toEqual([['2026-12-03', 2]]);
+    const midnightInTokyo = new Date('2026-12-03T15:00:00Z');
+    const nextDay = creditEvents(state, since, midnightInTokyo, timeZone);
+    expect(nextDay.map((event) => [dayIn(event.at, timeZone), event.costUsd])).toEqual([
+      ['2026-12-03', 2],
+      ['2026-12-04', 7],
+    ]);
   });
 
   it('reports the key limit as a window', () => {

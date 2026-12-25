@@ -45,13 +45,16 @@ export function recordCredits(previous: CreditsState | null, key: KeyInfo, today
 }
 
 /**
- * One "spend" event per recorded day at or after `since`. Each event is placed at noon of its day
- * in the ledger's zone, moved into [since, now] so it is never before the window or in the future.
+ * One "spend" event per recorded day from the day of `since` to the day of `now` in the ledger's
+ * zone. Each event is placed at noon of its day, moved into [since, now] so it is never before the
+ * window or in the future. Days after today (left by a clock that went back) stay in the state and
+ * are reported once their day comes, instead of being folded into today.
  */
 export function creditEvents(state: CreditsState, since: Date, now: Date, timeZone: string): UsageEvent[] {
   const firstDay = dayIn(since, timeZone);
+  const lastDay = dayIn(now, timeZone);
   return Object.entries(state.days)
-    .filter(([day]) => day >= firstDay)
+    .filter(([day]) => day >= firstDay && day <= lastDay)
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([day, usd]) => {
       const noon = startOfDay(day, timeZone).getTime() + HALF_DAY_MS;
