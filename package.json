@@ -30,7 +30,7 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
-    "check": "pnpm typecheck && pnpm lint && pnpm format:check && node --experimental-strip-types scripts/generate-schemas.ts --check && pnpm test",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && node --experimental-strip-types scripts/generate-schemas.ts --check && pnpm coverage",
     "prepack": "pnpm build"
   },
   "keywords": [
