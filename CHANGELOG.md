@@ -21,6 +21,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- An expired window of unknown length, such as `quota` after a quota hit, is hidden once the same named account has a newer live window.
 - Named accounts merge quota within the current reset cycle. Weekly history reflects per-machine corrections and omits superseded zero-usage cycles.
 - Dashboard: task results are grouped by project, with totals and an environment breakdown.
 - Dashboard: refreshed visual design with one token set for light and dark themes, a neutral ink accent,

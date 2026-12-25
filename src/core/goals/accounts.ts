@@ -303,13 +303,36 @@ function suggestAccountAlias(latest: Group, named: ReadonlyMap<Id, Group>, now: 
   return matches.length === 1 ? matches[0]?.[0] : undefined;
 }
 
+/**
+ * Finds expired windows of unknown length, such as the "quota" window recorded after a quota hit, that a newer
+ * live window of known length for the same named account has replaced. Showing both looks like two accounts.
+ */
+function supersededBy(
+  observations: Group,
+  now: Date,
+): (window: Omit<AccountWindow, 'account' | 'accounts'>) => boolean {
+  const newest = new Map<string, number>();
+  for (const obs of observations) {
+    if (obs.account === undefined || windowMinutes(obs.name) === null || !isLive(obs, now)) continue;
+    const key = JSON.stringify([obs.source, obs.account]);
+    newest.set(key, Math.max(newest.get(key) ?? 0, Date.parse(obs.observedAt)));
+  }
+  return ({ level, window, source, accountLabel, observedAt }) =>
+    level === 'reset' &&
+    windowMinutes(window) === null &&
+    accountLabel !== undefined &&
+    (newest.get(JSON.stringify([source, accountLabel])) ?? 0) > Date.parse(observedAt);
+}
+
 /** Evaluates named accounts and infers unlabelled accounts from their reset cycles. */
 export function accountWindows(
   months: readonly LedgerMonth[],
   now: Date,
   warnPercent: number,
 ): readonly AccountWindow[] {
-  const byWindow = byKey(observationsOf(months, now), (obs) => JSON.stringify([obs.source, obs.name]));
+  const all = observationsOf(months, now);
+  const isSuperseded = supersededBy(all, now);
+  const byWindow = byKey(all, (obs) => JSON.stringify([obs.source, obs.name]));
   return [...byWindow.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .flatMap(([, observations]) => {
@@ -336,6 +359,7 @@ export function accountWindows(
             window.accountLabel === undefined ? suggestAccountAlias(latest, named, now) : undefined;
           return accountCandidate === undefined ? window : { ...window, accountCandidate };
         })
+        .filter((window) => !isSuperseded(window))
         .sort(
           (a, b) =>
             Date.parse(b.observedAt) - Date.parse(a.observedAt) ||

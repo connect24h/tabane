@@ -396,6 +396,51 @@ describe('accountWindows', () => {
     ).toMatchObject([{ level: 'reset', usedPercent: 0, observingEnv: 'env-a' }]);
   });
 
+  describe('an expired quota-hit window without a known length', () => {
+    const account = 'account-a';
+    const hit = { account, name: 'quota', usedPercent: 100, resetsAt: '2026-12-03T10:00:00Z' };
+    const expired = { ...hit, observedAt: '2026-12-03T09:00:00Z' };
+    const names = (...months: LedgerMonth[]) => accountWindows(months, now, 90).map((entry) => entry.window);
+
+    it('is hidden once the same account has a newer live timed window', () => {
+      expect(names(month('env-a', [{ account }], 'agy'), month('env-b', [expired], 'agy'))).toEqual(['7d']);
+    });
+
+    it('stays while it is the only information about that account', () => {
+      expect(names(month('env-b', [expired], 'agy'))).toEqual(['quota']);
+      expect(names(month('env-a', [{ account: 'other' }], 'agy'), month('env-b', [expired], 'agy'))).toEqual([
+        '7d',
+        'quota',
+      ]);
+      expect(names(month('env-a', [{ account }], 'claude'), month('env-b', [expired], 'agy'))).toContain('quota');
+      expect(names(month('env-a', [{}], 'agy'), month('env-b', [expired], 'agy'))).toContain('quota');
+    });
+
+    it('stays when the timed window is older or has also expired', () => {
+      const older = { account, observedAt: '2026-12-03T08:00:00Z' };
+      const alsoExpired = { account, resetsAt: '2026-12-04T11:30:00Z' };
+      expect(names(month('env-a', [older], 'agy'), month('env-b', [expired], 'agy'))).toContain('quota');
+      expect(names(month('env-a', [alsoExpired], 'agy'), month('env-b', [expired], 'agy'))).toContain('quota');
+    });
+
+    it('stays while the quota hit is still active', () => {
+      const active = { ...hit, resetsAt: '2026-12-04T13:00:00Z', observedAt: '2026-12-04T10:00:00Z' };
+      expect(names(month('env-a', [{ account }], 'agy'), month('env-b', [active], 'agy'))).toContain('quota');
+    });
+
+    it('does not count toward the number of accounts', () => {
+      const other = { ...expired, account: 'account-b' };
+      const result = accountWindows(
+        [month('env-a', [{ account }], 'agy'), month('env-b', [expired], 'agy'), month('env-c', [other], 'agy')],
+        now,
+        90,
+      );
+      expect(result.filter((entry) => entry.window === 'quota')).toMatchObject([
+        { accountLabel: 'account-b', account: 1, accounts: 1 },
+      ]);
+    });
+  });
+
   it('keeps the newest named reading as-is when its reset is unknown', () => {
     const account = 'account-a';
     expect(
