@@ -2,6 +2,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appConfigPath, loadAppConfig } from '../app/config.ts';
 import type { AppContext } from '../app/context.ts';
@@ -11,6 +12,8 @@ import { encrypt } from '../crypto/age.ts';
 import * as fileIO from '../io/files.ts';
 import type { CliIO } from './io.ts';
 import { main } from './main.ts';
+
+vi.mock('node:timers/promises', { spy: true });
 
 let home: string;
 let ctx: AppContext;
@@ -27,6 +30,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.mocked(sleep).mockReset();
   await rm(home, { recursive: true, force: true });
 });
 
@@ -59,6 +63,51 @@ async function invoke(args: readonly string[], stdin = '', signal?: AbortSignal,
 
 async function init() {
   return invoke(['init', '--env', 'laptop', '--storage', 'folder', '--path', join(home, 'ledger')]);
+}
+
+async function setupLedgerWatch() {
+  const setup = await init();
+  const recipient = /Dashboard public key: (age1\w+)/.exec(setup.stdout)?.[1];
+  if (recipient === undefined) throw new Error('Missing synthetic dashboard recipient');
+  const file = appConfigPath(ctx);
+  const raw = await readFile(file, 'utf-8');
+  await writeFile(
+    file,
+    raw
+      .replace('"type": "folder",', '"type": "rclone", "remote": "synthetic:ledger",')
+      .replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"herdr": true},'),
+  );
+  const command = vi.fn<AppContext['run']>().mockResolvedValue({ stdout: '' });
+  ctx = { ...ctx, run: command };
+  const observations = [
+    { env: 'lab', observedAt: '2026-12-03T11:50:00Z', resetsAt: '2026-12-07T12:01:00Z', usedPercent: 68 },
+    { env: 'desk', observedAt: '2026-12-03T11:59:00Z', resetsAt: '2026-12-07T12:00:00Z', usedPercent: 72 },
+    { env: 'travel', observedAt: '2026-12-03T11:58:00Z', resetsAt: '2026-12-07T12:06:00Z', usedPercent: 95 },
+  ];
+  for (const { env, ...observation } of observations) {
+    const dir = join(home, 'ledger', 'data', env);
+    await mkdir(dir, { recursive: true });
+    const month = {
+      version: 1,
+      env,
+      month: '2026-12',
+      updatedAt: observation.observedAt,
+      days: {},
+      limits: { '2026-12-03': { codex: [{ name: '7d', ...observation }] } },
+    };
+    await writeFile(join(dir, '2026-12.json.age'), await encrypt(JSON.stringify(month), [recipient]));
+  }
+  return command;
+}
+
+async function abortDuringWatchDelay(controller: AbortController, calls: number) {
+  try {
+    await vi.waitFor(() => {
+      expect(sleep).toHaveBeenCalledTimes(calls);
+    });
+  } finally {
+    controller.abort();
+  }
 }
 
 describe('CLI', () => {
@@ -770,39 +819,48 @@ describe('CLI', () => {
     expect(successful.stderr).toBe('');
   });
 
-  it('watch --ledger syncs and decrypts multiple environments, sending once per distinct account', async () => {
-    const setup = await init();
-    const recipient = /Dashboard public key: (age1\w+)/.exec(setup.stdout)?.[1];
-    if (recipient === undefined) throw new Error('Missing synthetic dashboard recipient');
-    const file = appConfigPath(ctx);
-    const raw = await readFile(file, 'utf-8');
-    await writeFile(
-      file,
-      raw
-        .replace('"type": "folder",', '"type": "rclone", "remote": "synthetic:ledger",')
-        .replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"herdr": true},'),
-    );
-    const command = vi.fn<AppContext['run']>().mockResolvedValue({ stdout: '' });
-    ctx = { ...ctx, run: command };
-    const observations = [
-      { env: 'lab', observedAt: '2026-12-03T11:50:00Z', resetsAt: '2026-12-07T12:01:00Z', usedPercent: 68 },
-      { env: 'desk', observedAt: '2026-12-03T11:59:00Z', resetsAt: '2026-12-07T12:00:00Z', usedPercent: 72 },
-      { env: 'travel', observedAt: '2026-12-03T11:58:00Z', resetsAt: '2026-12-07T12:06:00Z', usedPercent: 95 },
-    ];
-    for (const { env, ...observation } of observations) {
-      const dir = join(home, 'ledger', 'data', env);
-      await mkdir(dir, { recursive: true });
-      const month = {
-        version: 1,
-        env,
-        month: '2026-12',
-        updatedAt: observation.observedAt,
-        days: {},
-        limits: { '2026-12-03': { codex: [{ name: '7d', ...observation }] } },
-      };
-      await writeFile(join(dir, '2026-12.json.age'), await encrypt(JSON.stringify(month), [recipient]));
-    }
+  it('warns on a failed ledger sync and sends notifications after the next interval', async () => {
+    const command = await setupLedgerWatch();
+    command.mockRejectedValueOnce(new Error('Temporary failure'));
+    const controller = new AbortController();
+    vi.mocked(sleep).mockImplementationOnce(() => {
+      expect(command).toHaveBeenCalledOnce();
+      return Promise.resolve();
+    });
+    const pending = invoke(['watch', '--ledger', '--interval', '2'], '', controller.signal);
+    await abortDuringWatchDelay(controller, 2);
+    const result = await pending;
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain('Warning: Cannot sync rclone storage');
+    expect(result.stdout).toContain('codex weekly window account 2/2 95% (critical');
+    expect(command.mock.calls.map(([cmd]) => cmd)).toEqual(['rclone', 'rclone', 'herdr', 'herdr']);
+    expect(sleep).toHaveBeenNthCalledWith(1, 120_000, undefined, { signal: controller.signal });
+  });
 
+  it('stops watch --ledger during the retry delay without syncing again', async () => {
+    const command = await setupLedgerWatch();
+    command.mockRejectedValueOnce(new Error('Temporary failure'));
+    const controller = new AbortController();
+    const pending = invoke(['watch', '--ledger'], '', controller.signal);
+    await abortDuringWatchDelay(controller, 1);
+    const result = await pending;
+    expect(result).toMatchObject({ code: 0, stdout: '' });
+    expect(result.stderr).toContain('Warning: Cannot sync rclone storage');
+    expect(command).toHaveBeenCalledOnce();
+  });
+
+  it('exits with an error on a failed watch --ledger --once sync', async () => {
+    const command = await setupLedgerWatch();
+    command.mockRejectedValueOnce(new Error('Temporary failure'));
+    const result = await invoke(['watch', '--ledger', '--once']);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('tabane: Cannot sync rclone storage');
+    expect(command).toHaveBeenCalledOnce();
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('watch --ledger syncs and decrypts multiple environments, sending once per distinct account', async () => {
+    const command = await setupLedgerWatch();
     expect((await invoke(['watch', '--help'])).stdout).toContain('--ledger');
     expect(await invoke(['watch', '--once'])).toEqual({ code: 0, stdout: '', stderr: '' });
     const result = await invoke(['watch', '--once', '--ledger']);

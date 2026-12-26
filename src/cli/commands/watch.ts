@@ -2,6 +2,8 @@ import { setTimeout } from 'node:timers/promises';
 import { z } from 'zod';
 import { loadAppConfig } from '../../app/config.ts';
 import { hasNotificationChannels, watchOnce } from '../../app/watch.ts';
+import { TabaneError } from '../../core/errors.ts';
+import { terminalSafeText } from '../../core/terminal-text.ts';
 import { integerOption, parseInput, parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
 
@@ -26,7 +28,12 @@ export async function watchCommand(args: readonly string[], io: CliIO): Promise<
     io.stderr.write('No notification channels configured (notify.*); watch will not send alerts.\n');
   }
   while (!io.signal?.aborted) {
-    const result = await watchOnce(config, io.context, { ledger: values.ledger === true });
+    const result = await watchOnce(config, io.context, { ledger: values.ledger === true }).catch((error: unknown) => {
+      if (values.once || !values.ledger || !(error instanceof TabaneError) || error.code !== 'STORAGE_FAILED') {
+        throw error;
+      }
+      return { sent: [], errors: [`${terminalSafeText(error.message)}; retrying at the next interval.`] };
+    });
     for (const sent of result.sent) io.stdout.write(`${sent}\n`);
     for (const error of result.errors) io.stderr.write(`Warning: ${error}\n`);
     if (values.once || io.signal?.aborted) break;
