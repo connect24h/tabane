@@ -47,6 +47,7 @@ const timestampSchema = z.iso.datetime({ offset: true });
 const stateSchema = z.object({
   notified: z.array(z.string()),
   resetTimes: z.record(z.string(), z.number().int()).optional(),
+  observed: z.record(z.string(), z.number().int()).optional(),
 });
 const webhookUrlSchema = z.url().refine((url) => /^https:\/\/\S+$/.test(url));
 const slackResponseSchema = z.discriminatedUnion('ok', [
@@ -57,6 +58,8 @@ const slackResponseSchema = z.discriminatedUnion('ok', [
 interface WatchState {
   readonly notified: Set<string>;
   readonly resetTimes: Map<string, number>;
+  /** When the observation that announced a stopped machine was taken, so an older one cannot erase it. */
+  readonly observed: Map<string, number>;
 }
 
 function windowPrefix(window: AccountWindow): string {
@@ -71,6 +74,7 @@ function stoppedTimestamp(instant: number): string {
 function restoreState(saved: z.output<typeof stateSchema>): WatchState {
   const notified = new Set<string>();
   const resetTimes = new Map<string, number>();
+  const observed = new Map<string, number>();
   // Before levels were introduced, the state contained only the notified array.
   for (const key of saved.notified) {
     const current = saved.resetTimes === undefined ? null : notificationKey.exec(key);
@@ -92,6 +96,8 @@ function restoreState(saved: z.output<typeof stateSchema>): WatchState {
       if (!Number.isFinite(instant)) continue;
       if (level === 'stopped') {
         restored = `${prefix}|${stoppedTimestamp(instant)}`;
+        const seen = saved.observed?.[rawTarget];
+        if (seen !== undefined) observed.set(restored, seen);
       } else {
         const suffix = sequence !== undefined && /^\d{1,4}$/.test(sequence) ? `~${sequence}` : '';
         restored = `${prefix}|${new Date(instant).toISOString()}${suffix}`;
@@ -106,7 +112,7 @@ function restoreState(saved: z.output<typeof stateSchema>): WatchState {
       notified.add(`${channel}|critical|${restored}`);
     }
   }
-  return { notified, resetTimes };
+  return { notified, resetTimes, observed };
 }
 
 function compactState(
@@ -119,7 +125,9 @@ function compactState(
   const today = dayIn(now, config.timeZone);
   const retained = [...state.notified].flatMap((key) => {
     const [, , level, target] = notificationKey.exec(key) ?? [];
-    if (target === undefined || retention?.present?.has(target) === false) return [];
+    if (target === undefined) return [];
+    // An observation taken before the one that sent the notification says nothing about recovery.
+    if (retention?.present?.has(target) === false && !((state.observed.get(target) ?? -Infinity) > time)) return [];
     const reset = state.resetTimes.get(target);
     const entry = { key, target, reset };
     if (level === 'stopped') return [entry];
@@ -134,20 +142,24 @@ function compactState(
   });
   const notified = new Set<string>();
   const resetTimes = new Map<string, number>();
+  const observed = new Map<string, number>();
   // Keep the saved JSON within the same byte budget used when reading it back.
-  let bytes = Buffer.byteLength('{"notified":[],"resetTimes":{}}\n');
+  let bytes = Buffer.byteLength('{"notified":[],"resetTimes":{},"observed":{}}\n');
   for (const { key, target, reset } of retained.sort((a, b) => (a.reset ?? time) - (b.reset ?? time))) {
     if (notified.size >= MAX_NOTIFICATIONS) break;
     const newReset = reset !== undefined && !resetTimes.has(target) ? reset : undefined;
+    const seen = observed.has(target) ? undefined : state.observed.get(target);
     bytes += Buffer.byteLength(JSON.stringify(key)) + Number(notified.size > 0);
+    if (seen !== undefined) bytes += Buffer.byteLength(`${JSON.stringify(target)}:${seen}`) + Number(observed.size > 0);
     if (newReset !== undefined) {
       bytes += Buffer.byteLength(`${JSON.stringify(target)}:${newReset}`) + Number(resetTimes.size > 0);
     }
     if (bytes > MAX_STATE_BYTES) break;
     notified.add(key);
     if (newReset !== undefined) resetTimes.set(target, newReset);
+    if (seen !== undefined) observed.set(target, seen);
   }
-  return { notified, resetTimes };
+  return { notified, resetTimes, observed };
 }
 
 function remainingTime(ms: number, ja: boolean): string {
@@ -244,7 +256,7 @@ async function readState(
   } catch {
     // Watch state is optional and will be rebuilt after a successful notification.
   }
-  return { state: { notified: new Set(), resetTimes: new Map() } };
+  return { state: { notified: new Set(), resetTimes: new Map(), observed: new Map() } };
 }
 
 async function webhookUrl(config: Config, ctx: AppContext): Promise<string | null> {
@@ -502,7 +514,7 @@ function windowTargets(
         : key;
     }),
   );
-  return { targets, notified, resetTimes };
+  return { targets, notified, resetTimes, observed: state.observed };
 }
 
 function windowAlerts(
@@ -567,10 +579,20 @@ export async function watchOnce(
         ledger?.problems.length === 0
           ? new Set([...targets.values(), ...stopped.map((alert) => alert.target)])
           : undefined;
-      const compact = compactState({ notified, resetTimes }, settings, present === undefined ? {} : { present });
+      const observed = new Map(state.observed);
+      for (const { target } of stopped) {
+        const announced = channels.some((channel) => notified.has(`${channel.name}|stopped|${target}`));
+        if (announced && !observed.has(target)) observed.set(target, now.getTime());
+      }
+      const compact = compactState(
+        { notified, resetTimes, observed },
+        settings,
+        present === undefined ? {} : { present },
+      );
       const updated = `${JSON.stringify({
         notified: [...compact.notified],
         resetTimes: Object.fromEntries(compact.resetTimes),
+        ...(compact.observed.size > 0 ? { observed: Object.fromEntries(compact.observed) } : {}),
       })}\n`;
       if (updated !== original) await writePrivateFile(statePath, updated);
     }

@@ -28,6 +28,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   a blue-grey usage scale and clearer empty and attention states.
 - Recounts preserve each recorded source and day's totals and workspace breakdown when the corresponding recount is missing or reports fewer tokens.
 
+### Fixed
+
+- `tabane watch --ledger`: a check that started before a machine went stale and finished after the stop was
+  announced no longer erases that notification, so the same stop is not announced again. `watch-state.json`
+  gains an optional `observed` map with the time of the announcing observation.
+
 ### Security
 
 - Config loading rejects pasted GitHub fine-grained personal access tokens and Slack user tokens

@@ -322,6 +322,7 @@ dashboard.example.invalid {
 リセット時刻が不明な枠では、設定した `timeZone` での観測日を周期の識別に使う。
 
 成功した通知は、状態ディレクトリの `watch-state.json` に記録する。
+停止の通知には、通知した観測の時刻も `observed` に残す。それより前に始まって遅れて終わった観測では、通知の記録を消さない。
 既定のディレクトリは Linux と macOS では `~/.local/state/tabane`、Windows では `%LOCALAPPDATA%\tabane` である。
 Linux と macOS で `XDG_STATE_HOME` に絶対パスを指定すると、その配下の `tabane` を使う。
 `TABANE_STATE_DIR` で状態ディレクトリ全体を指定できる。
