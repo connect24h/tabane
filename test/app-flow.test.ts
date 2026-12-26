@@ -314,6 +314,54 @@ describe('app flow', () => {
     expect(state).toContain('webhook|stopped|machine-b|2026-12-05T06:00:00Z');
   });
 
+  it('keeps a stopped notification when an older healthy observation finishes after it', async () => {
+    const calls = newCalls();
+    const newer = context(calls, new Date('2026-12-05T07:00:00Z'));
+    const config = await setUp(newer);
+    const webhookUrlFile = join(home, 'webhook');
+    await writeFile(webhookUrlFile, 'https://hooks.example.invalid/synthetic', { mode: 0o600 });
+    const notified: Config = { ...config, encryption: { enabled: false }, notify: { desktop: false, webhookUrlFile } };
+    const dir = join(config.storage.path, 'data', 'machine-b');
+    await mkdir(dir, { recursive: true });
+    const collectAt = (lastCollectedAt: string) =>
+      writeFile(
+        join(dir, '2026-12.json'),
+        JSON.stringify({
+          version: 1,
+          env: 'machine-b',
+          month: '2026-12',
+          lastCollectedAt,
+          updatedAt: '2026-12-04T00:00:00Z',
+          days: {},
+          limits: {},
+        }),
+      );
+    const statePath = join(home, 'state', 'tabane', 'watch-state.json');
+    const key = 'webhook|stopped|machine-b|2026-12-04T00:00:00Z';
+    await collectAt('2026-12-04T00:00:00Z');
+    expect((await watchOnce(notified, newer, { ledger: true })).sent).toHaveLength(1);
+
+    // An observation that started before the machine went stale completes late: it saw a healthy machine.
+    const older = context(calls, new Date('2026-12-04T01:00:00Z'));
+    expect((await watchOnce(notified, older, { ledger: true })).sent).toEqual([]);
+    expect(await readFile(statePath, 'utf8')).toContain(key);
+    expect(
+      (await watchOnce(notified, context(calls, new Date('2026-12-05T07:15:00Z')), { ledger: true })).sent,
+    ).toEqual([]);
+    expect(calls.fetches).toHaveLength(1);
+
+    // A newer healthy observation clears the episode, so the next stop is announced again.
+    await collectAt('2026-12-05T08:00:00Z');
+    expect(
+      (await watchOnce(notified, context(calls, new Date('2026-12-05T08:30:00Z')), { ledger: true })).sent,
+    ).toEqual([]);
+    expect(await readFile(statePath, 'utf8')).not.toContain(key);
+    expect(
+      (await watchOnce(notified, context(calls, new Date('2026-12-08T09:00:00Z')), { ledger: true })).sent,
+    ).toHaveLength(1);
+    expect(calls.fetches).toHaveLength(2);
+  });
+
   it.each(['file', 'env'])('sends a Slack bot notification using a token from %s', async (credential) => {
     const token = 'synthetic-token';
     const fetch: Fetch = (url, init) => {

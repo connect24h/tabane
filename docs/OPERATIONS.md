@@ -270,7 +270,7 @@ dashboard.example.invalid {
 
 Set `goals.cautionPercent` below `goals.warnPercent`. Each notification channel sends each level at most once per account window per reset cycle. If both thresholds are first reached in the same check, the channel sends only critical. The watcher checks current windows with fresh numeric usage. For a window without a reset timestamp, it uses the observation date in the configured `timeZone` as the cycle key.
 
-The watcher records successful deliveries in `watch-state.json` in tabane's state directory. The defaults are `~/.local/state/tabane` on Linux and macOS and `%LOCALAPPDATA%\tabane` on Windows. On Linux and macOS, an absolute `XDG_STATE_HOME` changes the base directory. `TABANE_STATE_DIR` overrides the entire path. Notification language follows `dashboard.lang` (`"en"` or `"ja"`).
+The watcher records successful deliveries in `watch-state.json` in tabane's state directory. The defaults are `~/.local/state/tabane` on Linux and macOS and `%LOCALAPPDATA%\tabane` on Windows. On Linux and macOS, an absolute `XDG_STATE_HOME` changes the base directory. `TABANE_STATE_DIR` overrides the entire path. Notification language follows `dashboard.lang` (`"en"` or `"ja"`). For a stopped collection the file also keeps, under `observed`, when the announcing check was taken; a check that started earlier and finished later does not clear the notification.
 
 ### Ledger and local checks
 
