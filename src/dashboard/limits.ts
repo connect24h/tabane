@@ -13,7 +13,9 @@ interface AccountCard {
 }
 
 function matchingWeek(short: AccountWindow, weekly: readonly AccountWindow[]): AccountWindow | undefined {
-  const candidates = weekly.filter((week) => week.source === short.source);
+  const candidates = weekly.filter(
+    (week) => week.source === short.source && week.window === short.window.replace(/5h$/, '7d'),
+  );
   if (short.accountLabel !== undefined) return candidates.find((week) => week.accountLabel === short.accountLabel);
   if (candidates.length === 1 && candidates[0]?.accountLabel === undefined) return candidates[0];
   const owners = short.envs.map((env) => candidates.filter((week) => week.envs.includes(env)));
@@ -26,10 +28,10 @@ function matchingWeek(short: AccountWindow, weekly: readonly AccountWindow[]): A
 }
 
 function pairWindows(windows: readonly AccountWindow[]): AccountCard[] {
-  const weekly = windows.filter(({ window }) => window === '7d');
+  const weekly = windows.filter(({ window }) => window === '7d' || window === '3p-7d');
   const byWeek = new Map<AccountWindow, AccountWindow[]>();
   const paired = new Set<AccountWindow>();
-  for (const short of windows.filter(({ window }) => window === '5h')) {
+  for (const short of windows.filter(({ window }) => window === '5h' || window === '3p-5h')) {
     const week = matchingWeek(short, weekly);
     if (week === undefined) continue;
     byWeek.set(week, [...(byWeek.get(week) ?? []), short]);

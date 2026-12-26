@@ -164,7 +164,7 @@ function combineLimits(entries: readonly AgyStatusEntry[]): LimitSnapshot {
       windows.set(slot, {
         ...window,
         ...(account === undefined ? {} : { account }),
-        observedAt,
+        observedAt: window.observedAt ?? observedAt,
       });
     }
   }

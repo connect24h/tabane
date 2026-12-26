@@ -1,9 +1,8 @@
 // Reading usage from a declarative source definition. Files are found by the definition's path
 // pattern; JSON Lines files are streamed, JSON and CSV files are read whole (with a size limit).
 
-import { createReadStream } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { createInterface } from 'node:readline';
+import { readBoundedFile } from '../../io/files.ts';
+import { readLines } from '../files.ts';
 import type { UsageEvent } from '../../core/usage.ts';
 import { withDroppedEvents, type Source, type SourceContext, type SourceReading } from '../source.ts';
 import type { DeclarativeSourceDefinition } from './definition.ts';
@@ -83,24 +82,26 @@ async function scan(
     filesRead++;
     try {
       if (definition.format === 'jsonl') {
-        const lines = createInterface({
-          input: createReadStream(file.path, { encoding: 'utf-8' }),
-          crlfDelay: Infinity,
-        });
+        const lines = readLines(file.path, signal, undefined, MAX_STREAMED_BYTES);
         for await (const line of lines) {
           signal.throwIfAborted();
           if (line.trim() === '') continue;
           const parsed = parseJson(line);
           if (parsed.ok) add(parsed.value);
         }
-      } else if (definition.format === 'json') {
-        const parsed = parseJson(await readFile(file.path, 'utf-8'));
+      } else {
+        const text = (await readBoundedFile(file.path, process.platform, limit, { noFollow: true, signal })).toString(
+          'utf8',
+        );
+        if (definition.format === 'csv') {
+          csvRecords(text).forEach(add);
+          continue;
+        }
+        const parsed = parseJson(text);
         if (!parsed.ok) continue;
         const list = definition.records === undefined ? parsed.value : pick(parsed.value, definition.records);
         if (Array.isArray(list)) list.forEach(add);
         else unparseable++;
-      } else {
-        csvRecords(await readFile(file.path, 'utf-8')).forEach(add);
       }
     } catch (error) {
       if (signal.aborted) throw error;

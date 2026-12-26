@@ -179,7 +179,7 @@ describe('rich status lines', () => {
       artifact_count: 4,
     };
     expect(await rich('agy', status)).toBe(
-      'Test Model 80.0k/200.0k [####--------] 40% [OK]Good | In:120.0k Out:2.0k | Rem:120.0k ETA:-- | 5h:90% 7d:50%\n' +
+      'Test Model 80.0k/200.0k [####--------] 40% [OK]Good | In:120.0k Out:2.0k | Rem:120.0k ETA:-- | 3p-5h:90% 3p-7d:50%\n' +
         'T:0m | Burn:--/min | Cost:$0.00 | State:tool (review) | sub:2 task:3 art:4\n',
     );
     now += 120_000;
@@ -189,8 +189,8 @@ describe('rich status lines', () => {
     expect(JSON.parse(await readFile(source, 'utf-8'))).toEqual({
       observedAt: '2026-12-03T12:02:00.000Z',
       quota: {
-        'gemini-5h': { remaining_fraction: 0.1, reset_time: '2026-12-03T15:00:00.000Z' },
-        'gemini-weekly': { remaining_fraction: 0.5, reset_time: null },
+        '3p-5h': { remaining_fraction: 0.1, reset_time: '2026-12-03T15:00:00.000Z' },
+        '3p-weekly': { remaining_fraction: 0.5, reset_time: null },
       },
     });
     const local = await stat(join(stateHome, 'tabane', 'statusline-agy.json'));

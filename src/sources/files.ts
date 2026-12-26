@@ -49,16 +49,36 @@ export async function* readLines(
   path: string,
   signal?: AbortSignal,
   maxBytes = MAX_LOG_LINE_BYTES,
+  fileLimit?: number,
 ): AsyncGenerator<string> {
   signal?.throwIfAborted();
-  const input = createReadStream(path, { signal });
+  const handle =
+    fileLimit === undefined
+      ? undefined
+      : await open(
+          path,
+          process.platform === 'win32' ? 'r' : constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,
+        );
+  let input: ReturnType<typeof createReadStream> | undefined;
+  let total = 0;
   let parts: Buffer[] = [];
   let size = 0;
   let previousCr = false;
   try {
+    if (handle && fileLimit !== undefined) {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > fileLimit) throw new Error('Invalid log size or type');
+    }
+    signal?.throwIfAborted();
+    input =
+      handle && fileLimit !== undefined
+        ? handle.createReadStream({ signal, end: fileLimit })
+        : createReadStream(path, { signal });
     // With no encoding set, the stream emits Buffers.
     for await (const chunk of input as AsyncIterable<Buffer>) {
       signal?.throwIfAborted();
+      total += chunk.length;
+      if (fileLimit !== undefined && total > fileLimit) throw new Error('Log grew beyond file limit');
       for (const { bytes, endsLine } of lineParts(chunk, previousCr)) {
         if (size <= maxBytes) {
           size += bytes.length;
@@ -81,7 +101,8 @@ export async function* readLines(
     // Optional logs may disappear while their owning CLI rotates them.
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
   } finally {
-    input.destroy();
+    input?.destroy();
+    await handle?.close();
   }
   signal?.throwIfAborted();
 }

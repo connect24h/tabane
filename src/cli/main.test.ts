@@ -174,23 +174,32 @@ describe('CLI', () => {
     );
     await invoke(
       ['hook', 'agy-statusline'],
-      JSON.stringify({ quota: { 'gemini-5h': { remaining_fraction: 0.9, reset_time: '2026-12-03T15:00:00Z' } } }),
+      JSON.stringify({
+        quota: {
+          'gemini-5h': { remaining_fraction: 0.9, reset_time: '2026-12-03T15:00:00Z' },
+          '3p-5h': { remaining_fraction: 0.02, reset_time: '2026-12-03T15:00:00Z' },
+        },
+      }),
     );
     const status = await invoke(['status']);
     expect(status.stdout).toContain('claude 5h [primary]');
     expect(status.stdout).toContain('agy 5h [gemini-primary]');
+    expect(status.stdout).toContain('agy 3p-5h [gemini-primary]  98%');
     expect((await invoke(['collect', '--no-publish'])).code).toBe(0);
     expect(await stat(join(ledgerPath, 'data', 'laptop', '2026-12.json.age'))).toBeDefined();
     const input = await loadDashboardInput(await loadAppConfig(ctx), ctx);
     expect(input.months[0]?.limits['2026-12-03']).toMatchObject({
       claude: [{ account: 'primary' }],
-      agy: [{ account: 'gemini-primary' }],
     });
+    expect(input.months[0]?.limits['2026-12-03']?.agy).toContainEqual(
+      expect.objectContaining({ name: '3p-5h', usedPercent: 98, account: 'gemini-primary' }),
+    );
     const report = join(home, 'report.html');
     expect((await invoke(['build', '-o', report])).code).toBe(0);
     const html = await readFile(report, 'utf-8');
     expect(html).toContain('<span class="limit-account">primary</span>');
     expect(html).toContain('<span class="limit-account">gemini-primary</span>');
+    expect(html).toContain('3p-5h');
   });
 
   it.each([['sk', 'a'.repeat(16)].join('-'), 'synthetictoken'])(
@@ -578,6 +587,7 @@ describe('CLI', () => {
     const merged = await invoke(['status', '--ledger', '--json']);
     expect(merged).toMatchObject({ code: 2, stderr: '' });
     expect(JSON.parse(merged.stdout)).toMatchObject({
+      ledgerState: 'ok',
       windows: [
         {
           source: 'claude',
@@ -597,6 +607,7 @@ describe('CLI', () => {
     const degraded = await invoke(['status', '--ledger', '--json']);
     expect(degraded).toMatchObject({ code: 1, stderr: '' });
     expect(JSON.parse(degraded.stdout)).toMatchObject({
+      ledgerState: 'partial',
       windows: [{ usedPercent: 20 }],
       failures: ['Cannot read ledger month'],
       warning: false,
@@ -605,6 +616,7 @@ describe('CLI', () => {
     const unavailable = await invoke(['status', '--ledger', '--json']);
     expect(unavailable).toMatchObject({ code: 1, stderr: '' });
     expect(JSON.parse(unavailable.stdout)).toMatchObject({
+      ledgerState: 'unavailable',
       windows: [{ usedPercent: 20 }],
       failures: ['Cannot open local ledger folder'],
     });

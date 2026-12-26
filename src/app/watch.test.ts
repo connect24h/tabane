@@ -19,6 +19,7 @@ const NOW = '2026-12-05T07:00:00Z';
 const savedState = z.object({ notified: z.array(z.string()), resetTimes: z.record(z.string(), z.number()) });
 
 interface Reading {
+  readonly source?: string;
   readonly env: string;
   readonly resetsAt: string | null;
   readonly observedAt?: string;
@@ -80,15 +81,16 @@ async function watchFixture(
       return typeof body === 'string' ? JSON.parse(body) : undefined;
     },
     check(readings: readonly Reading[], now = NOW, collection: ReturnType<typeof dashboardInput>['collection'] = []) {
-      const months = readings.map(({ env, resetsAt, observedAt = now, name = '5h', usedPercent = 93, account }) =>
-        ledger({
-          env,
-          limits: {
-            '2026-12-05': {
-              claude: [{ name, usedPercent, resetsAt, observedAt, ...(account === undefined ? {} : { account }) }],
+      const months = readings.map(
+        ({ source = 'claude', env, resetsAt, observedAt = now, name = '5h', usedPercent = 93, account }) =>
+          ledger({
+            env,
+            limits: {
+              '2026-12-05': {
+                [source]: [{ name, usedPercent, resetsAt, observedAt, ...(account === undefined ? {} : { account }) }],
+              },
             },
-          },
-        }),
+          }),
       );
       const windows = accountWindows(months, new Date(now), config.goals.warnPercent);
       vi.mocked(loadDashboardInput).mockResolvedValue(
@@ -151,6 +153,16 @@ it.each([true, false])('serializes overlapping checks when the first Slack respo
 
 const agmsg = { team: 'team-a', from: 'tabane', to: 'worker_1' };
 
+it('alerts on the agy third-party quota independently of Gemini', async () => {
+  const watch = await watchFixture({ notify: { agmsg } });
+  const reading = { source: 'agy', env: 'machine-a', resetsAt: '2026-12-05T10:00:00Z' };
+  const result = await watch.check([
+    { ...reading, usedPercent: 10 },
+    { ...reading, name: '3p-5h', usedPercent: 98 },
+  ]);
+  expect(result.sent).toEqual([expect.stringContaining('agy 3p-5h window 98%')]);
+});
+
 it('sends the quota alert to agmsg in argument order and deduplicates it on disk', async () => {
   const watch = await watchFixture({ notify: { agmsg } });
   const reading = { env: 'machine-a', resetsAt: '2026-12-05T10:00:00Z' };
@@ -159,7 +171,7 @@ it('sends the quota alert to agmsg in argument order and deduplicates it on disk
   expect(watch.run).toHaveBeenCalledWith(
     'bash',
     [join(watch.root, '.agents', 'skills', 'agmsg', 'scripts', 'send.sh'), 'team-a', 'tabane', 'worker_1', message],
-    {},
+    { timeoutMs: 10_000 },
   );
   expect((await watch.check([reading])).sent).toEqual([]);
   expect(watch.run).toHaveBeenCalledTimes(1);
@@ -195,7 +207,7 @@ it('sends the quota alert to herdr in argument order and deduplicates it on disk
   expect(watch.run).toHaveBeenCalledExactlyOnceWith(
     'herdr',
     ['notification', 'show', 'tabane', '--body=tabane: claude 5h window 93% (critical)', '--sound=request'],
-    {},
+    { timeoutMs: 10_000 },
   );
   expect((await watch.check([reading], NOW, [stopped])).sent).toEqual([]);
   expect(watch.run).toHaveBeenCalledTimes(1);
@@ -207,7 +219,7 @@ it('passes a dash-prefixed herdr body as one option value', async () => {
   expect(run).toHaveBeenCalledExactlyOnceWith(
     'herdr',
     ['notification', 'show', 'tabane', '--body=-synthetic alert', '--sound=request'],
-    {},
+    { timeoutMs: 10_000 },
   );
 });
 
@@ -306,14 +318,14 @@ it.each(['window', 'environment'] as const)(
           ]);
     expect.soft(result.sent).toEqual([message]);
     if (process.platform === 'linux') {
-      expect.soft(watch.run).toHaveBeenCalledWith('notify-send', ['--', 'tabane', message], {});
+      expect.soft(watch.run).toHaveBeenCalledWith('notify-send', ['--', 'tabane', message], { timeoutMs: 10_000 });
     } else if (process.platform === 'darwin') {
       expect
         .soft(watch.run)
         .toHaveBeenCalledWith(
           'osascript',
           ['-e', `display notification ${JSON.stringify(message)} with title "tabane"`],
-          {},
+          { timeoutMs: 10_000 },
         );
     } else {
       expect.soft(watch.run).not.toHaveBeenCalled();

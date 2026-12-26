@@ -26,6 +26,16 @@ describe('readWorkFiles read limits', () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  it('counts only valid filenames against the environment limit', async () => {
+    for (let i = 0; i < MAX_WORK_FILES; i++) {
+      await writeFile(join(root, 'work', `!${i}.json.age`), document);
+    }
+    await writeEnvs(1);
+    const result = await readWorkFiles(root, process.platform, decrypt);
+    expect(result.snapshots).toHaveLength(1);
+    expect(result.problems).toHaveLength(1);
+  });
+
   async function writeEnvs(count: number): Promise<void> {
     for (let i = 0; i < count; i += 1) {
       await writeFile(join(root, 'work', `env${String(i).padStart(3, '0')}.json.age`), document);

@@ -5,6 +5,7 @@
 import { join } from 'node:path';
 import { stateDir } from '../config/paths.ts';
 import {
+  AGY_KEYS,
   agyAccountNameSchema,
   agyStatusEntries,
   agyStatusFileSchema,
@@ -26,7 +27,6 @@ import { readBoundedTextFile, writePrivateFile } from '../io/files.ts';
 import { lockSnapshot } from '../io/snapshot-lock.ts';
 
 const CLAUDE_KEYS: Readonly<Record<string, string>> = { '5h': 'five_hour', '7d': 'seven_day' };
-const AGY_KEYS: Readonly<Record<string, string>> = { '5h': 'gemini-5h', '7d': 'gemini-weekly' };
 
 function parseStatus(stdin: string, parser: (json: unknown) => LimitSnapshot): LimitSnapshot | null {
   try {
@@ -206,9 +206,12 @@ function isPlaceholderAgyReset(
   const existingResetMs = Date.parse(existing.resetsAt ?? '');
   if (!(existingResetMs > nowMs) || (existing.usedPercent ?? 0) <= 0) return false;
   const incomingResetMs = Date.parse(incoming.resetsAt ?? '');
-  const fiveHourMissingReset = known.some((w) => w.name === '5h' && w.usedPercent === 0 && w.resetsAt === null);
-  if (incoming.name === '5h' && incoming.resetsAt === null) return true;
-  if (incoming.name === '7d') {
+  const prefix = incoming.name.startsWith('3p-') ? '3p-' : '';
+  const fiveHourMissingReset = known.some(
+    (w) => w.name === prefix + '5h' && w.usedPercent === 0 && w.resetsAt === null,
+  );
+  if (incoming.name === prefix + '5h' && incoming.resetsAt === null) return true;
+  if (incoming.name === prefix + '7d') {
     const looksLikeNowPlusWeek =
       Number.isFinite(incomingResetMs) && Math.abs(incomingResetMs - (nowMs + AGY_WEEK_MS)) <= RESET_TOLERANCE_MS;
     if (looksLikeNowPlusWeek || fiveHourMissingReset) return true;
@@ -225,7 +228,7 @@ function regressesAgyCycle(
   if (isPlaceholderAgyReset(existing, incoming, nowMs, known)) return true;
   const existingResetMs = Date.parse(existing.resetsAt ?? '');
   const incomingResetMs = Date.parse(incoming.resetsAt ?? '');
-  if (incomingResetMs <= nowMs && existingResetMs > nowMs) return true;
+  if (existingResetMs > nowMs && (!Number.isFinite(incomingResetMs) || incomingResetMs <= nowMs)) return true;
   // A live reading with actual usage recovers from a previously saved 0% placeholder reset.
   if (existing.usedPercent === 0 && (incoming.usedPercent ?? 0) > 0 && incomingResetMs > nowMs) return false;
   return existingResetMs > incomingResetMs + RESET_TOLERANCE_MS;
@@ -240,12 +243,16 @@ function parseAgyStatusFile(text: string) {
 }
 
 function persistedAgyStatus(entry: AgyStatusEntry) {
-  const quota: Record<string, { remaining_fraction: number; reset_time: string | null }> = {};
+  const quota: Record<string, { remaining_fraction: number; reset_time: string | null; observedAt?: string }> = {};
   for (const window of entry.windows) {
     const key = AGY_KEYS[window.name];
     if (key === undefined || window.usedPercent === null) continue;
     const remainingFraction = Math.round((1 - window.usedPercent / 100) * 10_000) / 10_000;
-    quota[key] = { remaining_fraction: remainingFraction, reset_time: window.resetsAt };
+    quota[key] = {
+      remaining_fraction: remainingFraction,
+      reset_time: window.resetsAt,
+      ...(window.observedAt ? { observedAt: window.observedAt } : {}),
+    };
   }
   return {
     observedAt: entry.observedAt,
@@ -304,12 +311,19 @@ export async function saveAgyStatus(
       if (key === undefined) continue;
       const existing = previous?.windows.find((w) => w.name === incoming.name);
       const retained = existing !== undefined && regressesAgyCycle(existing, incoming, now.getTime(), known);
-      const bucket = retained ? existing : incoming;
+      const originalTime = existing?.observedAt ?? previous?.observedAt;
+      const bucket = retained && originalTime ? { ...existing, observedAt: originalTime } : incoming;
       if (bucket.usedPercent === null) continue;
       updated ||= !retained;
       mergedWindows.push(bucket);
     }
     if (!updated) return false;
+    for (const window of previous?.windows ?? []) {
+      if (!window.resetsAt || Date.parse(window.resetsAt) <= now.getTime()) continue;
+      if (mergedWindows.some((item) => item.name === window.name)) continue;
+      const at = window.observedAt ?? previous?.observedAt;
+      if (at) mergedWindows.push({ ...window, observedAt: at });
+    }
 
     const nextEntry: AgyStatusEntry = {
       ...(account === undefined ? {} : { account }),

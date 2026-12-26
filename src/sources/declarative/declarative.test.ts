@@ -335,6 +335,9 @@ describe('reading files', () => {
       JSON.stringify({ id: 'x-tool', path: '/l/*.jsonl', format: 'jsonl', fields: { time: 't', input: 'i' } }),
     );
     expect((await loadDeclarativeSource(file)).id).toBe('x-tool');
+    const link = join(dir, 'linked.json');
+    await symlink(file, link);
+    await expect(loadDeclarativeSource(link)).rejects.toMatchObject({ code: 'SOURCE_INVALID' });
     await writeFile(file, '{"id": ');
     await expect(loadDeclarativeSource(file)).rejects.toMatchObject({ code: 'SOURCE_INVALID' });
     await writeFile(file, ' '.repeat(70 * 1024));

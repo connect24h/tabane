@@ -128,7 +128,7 @@ A 53-week heatmap (`Days used (1 year)`) ending on local today in the configured
 
 ## Task results by project
 
-Each project card shows totals across environments, the six counts per environment, generation times, staleness and each snapshot’s day span. The 20 most recent tasks are ordered newest first and labelled by environment. Projects with no counts or tasks are listed together on one line.
+Each project card shows totals across environments grouped by reporting period, the six counts per environment, generation times, staleness and each snapshot’s day span. The 20 most recent tasks are ordered newest first and labelled by environment. Projects with no counts or tasks are listed together on one line.
 
 ## Problems
 

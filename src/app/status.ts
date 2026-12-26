@@ -15,6 +15,7 @@ import { buildSources } from './sources.ts';
 
 /** Rate-limit windows and failures from status. */
 export interface LocalStatus {
+  readonly ledgerState?: 'ok' | 'empty' | 'partial' | 'unavailable';
   readonly windows: readonly AccountWindow[];
   /** Source and ledger read failures */
   readonly failures: readonly string[];
@@ -67,6 +68,7 @@ export async function localStatus(
     }
     if (invalidTimestamp) failures.push(`${outcome.id}: invalid limit snapshot observedAt`);
   }
+  let ledgerState: LocalStatus['ledgerState'];
   if (options.ledger === true) {
     const current = monthOf(dayIn(now, config.timeZone));
     try {
@@ -75,9 +77,11 @@ export async function localStatus(
       const ledger = await readLedgerMonths(config, ctx, {
         months: new Set([current, monthOf(addDays(`${current}-01`, -1))]),
       });
+      ledgerState = ledger.problems.length ? 'partial' : ledger.namedMonths.length ? 'ok' : 'empty';
       failures.push(...ledger.problems);
       months.push(...ledger.namedMonths);
     } catch (error) {
+      ledgerState = 'unavailable';
       failures.push(errorMessage(error));
     }
   }
@@ -88,5 +92,10 @@ export async function localStatus(
       (options.ledger !== true ||
         (Date.parse(window.observedAt) >= since.getTime() && !(window.stale && window.level === 'reset'))),
   );
-  return { windows, failures, warning: windows.some((w) => w.level === 'warning') };
+  return {
+    ...(ledgerState && { ledgerState }),
+    windows,
+    failures,
+    warning: windows.some((w) => w.level === 'warning'),
+  };
 }

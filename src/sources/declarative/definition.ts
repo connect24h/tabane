@@ -19,7 +19,7 @@
 //   }
 // }
 
-import { readFile, stat } from 'node:fs/promises';
+import { readBoundedFile } from '../../io/files.ts';
 import { z } from 'zod';
 import { TabaneError } from '../../core/errors.ts';
 import { describeIssues } from '../../core/issues.ts';
@@ -93,16 +93,14 @@ const MAX_DEFINITION_BYTES = 64 * 1024;
  * Reads and parses a definition file listed in config.customSources.
  * @throws TabaneError SOURCE_INVALID
  */
-export async function loadDeclarativeSource(file: string): Promise<DeclarativeSourceDefinition> {
+export async function loadDeclarativeSource(file: string, signal?: AbortSignal): Promise<DeclarativeSourceDefinition> {
   let text: string;
   try {
-    const info = await stat(file);
-    if (!info.isFile() || info.size > MAX_DEFINITION_BYTES) {
-      throw new TabaneError('SOURCE_INVALID', `${file} is not a source definition (not a file, or larger than 64 KiB)`);
-    }
-    text = await readFile(file, 'utf-8');
-  } catch (error) {
-    if (error instanceof TabaneError) throw error;
+    text = (
+      await readBoundedFile(file, process.platform, MAX_DEFINITION_BYTES, { noFollow: true, ...(signal && { signal }) })
+    ).toString('utf8');
+  } catch {
+    signal?.throwIfAborted();
     throw new TabaneError('SOURCE_INVALID', `Cannot read source definition ${file}`);
   }
   let raw: unknown;

@@ -13,7 +13,7 @@ export function normalizeWindowName(name: string): string {
 
 /** Length of a window in minutes, from names such as "5h" and "7d"; null when unknown. */
 export function windowMinutes(name: string): number | null {
-  const match = /^(\d+)([hd])$/.exec(normalizeWindowName(name));
+  const match = /^(?:3p-)?(\d+)([hd])$/.exec(normalizeWindowName(name));
   if (!match) return null;
   const amount = Number(match[1]);
   return match[2] === 'h' ? amount * 60 : amount * 24 * 60;
