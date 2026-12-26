@@ -8,8 +8,13 @@ export async function readBoundedFile(
   path: string,
   platform: string,
   maxBytes: number,
-  options: { readonly checkMode?: (mode: number) => void; readonly noFollow?: boolean } = {},
+  options: {
+    readonly checkMode?: (mode: number) => void;
+    readonly noFollow?: boolean;
+    readonly signal?: AbortSignal;
+  } = {},
 ): Promise<Buffer> {
+  options.signal?.throwIfAborted();
   const flags = constants.O_RDONLY | constants.O_NONBLOCK | (options.noFollow === true ? constants.O_NOFOLLOW : 0);
   const handle = await open(path, platform === 'win32' ? 'r' : flags);
   try {
@@ -20,7 +25,9 @@ export async function readBoundedFile(
     const buffer = Buffer.alloc(maxBytes + 1);
     let size = 0;
     while (size <= maxBytes) {
-      const { bytesRead } = await handle.read(buffer, size, buffer.length - size, null);
+      options.signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(buffer, size, Math.min(buffer.length - size, 256 * 1024), null);
+      options.signal?.throwIfAborted();
       if (bytesRead === 0) return buffer.subarray(0, size);
       size += bytesRead;
     }

@@ -1,4 +1,4 @@
-import { lstat, mkdir, readdir } from 'node:fs/promises';
+import { lstat, mkdir, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { TabaneError } from '../core/errors.ts';
 import { idSchema } from '../core/usage.ts';
@@ -51,10 +51,24 @@ export async function readWorkFiles(
   const directory = join(root, 'work');
   try {
     if (!(await lstat(directory)).isDirectory()) throw new Error('Expected a real work directory');
-    const entries = await readdir(directory, { withFileTypes: true });
+    const entries = [];
+    let scanned = 0;
+    let invalid = false;
+    for await (const entry of await opendir(directory)) {
+      if (++scanned > 4096) {
+        problems.push('Stopped scanning work/ after 4096 entries');
+        break;
+      }
+      if (!entry.name.endsWith(SUFFIX)) continue;
+      if (!idSchema.safeParse(entry.name.slice(0, -SUFFIX.length)).success) {
+        invalid = true;
+        continue;
+      }
+      entries.push(entry);
+    }
+    if (invalid) problems.push('Ignored a work results file with an invalid environment name in work/');
     let considered = 0;
     for (const entry of entries.toSorted((a, b) => a.name.localeCompare(b.name))) {
-      if (!entry.name.endsWith(SUFFIX)) continue;
       if (considered === MAX_WORK_FILES) {
         problems.push(
           `Skipped work results beyond the limit of ${MAX_WORK_FILES} environments, starting with work/${entry.name}`,
@@ -63,10 +77,6 @@ export async function readWorkFiles(
       }
       considered += 1;
       const env = entry.name.slice(0, -SUFFIX.length);
-      if (!idSchema.safeParse(env).success) {
-        problems.push('Ignored a work results file with an invalid environment name in work/');
-        continue;
-      }
       try {
         if (!entry.isFile()) throw new Error('Expected a regular file');
         const path = join(directory, entry.name);

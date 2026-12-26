@@ -26,6 +26,16 @@ it('finds matching recent files within the depth limit without following symlink
   expect(await findFiles(join(root, 'missing'), () => true, new Date(0))).toEqual([]);
 });
 
+it('bounds declarative streams on the opened file and refuses symbolic links', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-files-'));
+  roots.push(root);
+  const path = join(root, 'usage.jsonl');
+  await writeFile(path, '12345');
+  await symlink(path, join(root, 'alias'));
+  await expect(readLines(path, undefined, 8, 4).next()).rejects.toThrow();
+  await expect(readLines(join(root, 'alias'), undefined, 8, 8).next()).rejects.toThrow();
+});
+
 it('streams JSON lines and skips malformed or mismatched input', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tabane-files-'));
   roots.push(root);

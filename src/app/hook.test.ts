@@ -101,9 +101,28 @@ it('saves an early Antigravity reset and rejects the old weekly cycle without re
   expect(await fixture.read()).toBe(saved);
 });
 
+it('preserves an omitted live bucket with its original observation time', async () => {
+  const fixture = await snapshotFixture(agySnapshotPath);
+  const active = agyBucket(0.9, '2026-12-03T12:03:00Z');
+  const observedAt = fixture.ctx.now().toISOString();
+  await saveAgyStatus(JSON.stringify({ quota: { 'gemini-5h': active } }), fixture.ctx);
+  fixture.advance();
+  const weekly = agyBucket(0.9, '2026-12-12T00:00:00Z');
+  await saveAgyStatus(JSON.stringify({ quota: { 'gemini-weekly': weekly } }), fixture.ctx);
+  expect(JSON.parse(await fixture.read())).toMatchObject({ quota: { 'gemini-5h': { ...active, observedAt } } });
+  fixture.advance();
+  fixture.advance();
+  await saveAgyStatus(JSON.stringify({ quota: { 'gemini-weekly': weekly } }), fixture.ctx);
+  expect(JSON.parse(await fixture.read())).toEqual({
+    observedAt: fixture.ctx.now().toISOString(),
+    quota: { 'gemini-weekly': weekly },
+  });
+});
+
 it('keeps the active Antigravity 5h bucket when an expired 5h reading arrives with new weekly usage', async () => {
   const fixture = await snapshotFixture(agySnapshotPath);
   const active = agyBucket(0.9, '2026-12-03T12:03:00Z');
+  const originalTime = fixture.ctx.now().toISOString();
   const weekly = agyBucket(0.943, '2026-12-12T00:00:00Z');
   await saveAgyStatus(JSON.stringify({ quota: { 'gemini-5h': active, 'gemini-weekly': weekly } }), fixture.ctx);
 
@@ -115,7 +134,7 @@ it('keeps the active Antigravity 5h bucket when an expired 5h reading arrives wi
   const saved = await fixture.read();
   expect(JSON.parse(saved)).toEqual({
     observedAt: fixture.ctx.now().toISOString(),
-    quota: { 'gemini-5h': active, 'gemini-weekly': updatedWeekly },
+    quota: { 'gemini-5h': { ...active, observedAt: originalTime }, 'gemini-weekly': updatedWeekly },
   });
 
   expect(await saveAgyStatus(JSON.stringify({ quota: { 'gemini-5h': expired } }), fixture.ctx)).toBe(false);

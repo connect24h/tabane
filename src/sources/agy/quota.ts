@@ -26,6 +26,7 @@ interface QuotaHit {
 }
 
 const bucketEntrySchema = z.object({
+  observedAt: z.string().optional(),
   remaining_fraction: z.number().optional(),
   reset_time: z.string().nullish(),
 });
@@ -58,10 +59,12 @@ const statusInputSchema = z.object({
     .optional(),
 });
 
-const WINDOW_BUCKETS = [
-  { name: '5h', ids: ['gemini-5h', '3p-5h'] },
-  { name: '7d', ids: ['gemini-weekly', '3p-weekly'] },
-] as const;
+export const AGY_KEYS: Readonly<Record<string, string>> = {
+  '5h': 'gemini-5h',
+  '7d': 'gemini-weekly',
+  '3p-5h': '3p-5h',
+  '3p-7d': '3p-weekly',
+};
 
 function parseIsoTimestamp(value: string | null | undefined, allowEpochZero: boolean): string | null {
   if (typeof value !== 'string' || value.trim() === '') return null;
@@ -99,12 +102,20 @@ function parseEntry(json: unknown): AgyStatusEntry {
   const parsed = statusInputSchema.safeParse(json);
   if (!parsed.success) return { windows: [], observedAt: null, notes: ['Invalid Antigravity status snapshot'] };
   const buckets = collectBuckets(parsed.data);
-  const windows = WINDOW_BUCKETS.flatMap(({ name, ids }) => {
-    const match = ids.map((id) => buckets.get(id)).find((entry) => entry?.remaining_fraction !== undefined);
+  const windows = Object.entries(AGY_KEYS).flatMap(([name, id]) => {
+    const match = buckets.get(id);
     if (match?.remaining_fraction === undefined) return [];
     const clampedRemaining = Math.min(1, Math.max(0, match.remaining_fraction));
     const usedPercent = Math.round((1 - clampedRemaining) * 1000) / 10;
-    return [{ name, usedPercent, resetsAt: parseIsoTimestamp(match.reset_time, false) }];
+    const observedAt = parseIsoTimestamp(match.observedAt, true);
+    return [
+      {
+        name,
+        usedPercent,
+        resetsAt: parseIsoTimestamp(match.reset_time, false),
+        ...(observedAt ? { observedAt } : {}),
+      },
+    ];
   });
   const account = agyAccountNameSchema.safeParse(parsed.data.account).data;
   return {

@@ -100,6 +100,8 @@ describe('redesigned dashboard', () => {
     );
     const section = /<section id="work-results"[\s\S]*?<\/section>/.exec(html)?.[0] ?? '';
     expect(section.match(/<article /g)).toHaveLength(1);
+    expect(section).toContain('Total (Last 7 days)');
+    expect(section).toContain('Total (Last 30 days)');
     expect(section).toContain('No activity: project-b, project-c');
     expect(section).toMatch(/>env-a<[^]*?Last 7 days[^]*?>env-b<[^]*?Last 30 days/);
     const recent = /<ul class="work-recent">[\s\S]*?<\/ul>/.exec(section)?.[0] ?? '';

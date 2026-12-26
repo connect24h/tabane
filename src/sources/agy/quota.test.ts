@@ -102,16 +102,17 @@ it('parses agy usage --json payloads and treats epoch-zero resets as null', () =
   expect(result.windows).toEqual([
     { name: '5h', usedPercent: 0, resetsAt: null },
     { name: '7d', usedPercent: 15.6, resetsAt: '2026-12-08T05:58:47.000Z' },
+    { name: '3p-7d', usedPercent: 50, resetsAt: '2026-12-09T00:00:00.000Z' },
   ]);
 });
 
-it('falls back to 3p buckets when gemini buckets are absent and ignores invalid inputs', () => {
+it('retains 3p bucket names when gemini buckets are absent and ignores invalid inputs', () => {
   const fallback = parseAgyStatusInput({
     quota: {
       '3p-5h': { remaining_fraction: 0.25, reset_time: '2026-12-05T05:00:00Z' },
     },
   });
-  expect(fallback.windows).toEqual([{ name: '5h', usedPercent: 75, resetsAt: '2026-12-05T05:00:00.000Z' }]);
+  expect(fallback.windows).toEqual([{ name: '3p-5h', usedPercent: 75, resetsAt: '2026-12-05T05:00:00.000Z' }]);
   expect(parseAgyStatusInput(null).windows).toEqual([]);
   expect(parseAgyStatusInput({}).windows).toEqual([]);
 });

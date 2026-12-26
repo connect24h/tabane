@@ -72,9 +72,9 @@ function countCells(counts: readonly number[]): ViewNode[] {
   return counts.map((count) => h('td', { class: 'n num' }, String(count)));
 }
 
-function totalsTable(counts: readonly number[], t: Messages): ViewNode {
+function totalsTable(counts: readonly number[], t: Messages, days: number): ViewNode {
   return h('table', {}, [
-    h('caption', {}, t.total),
+    h('caption', {}, `${t.total} (${label(t.workDays, { n: days })})`),
     h('colgroup', { span: 3 }),
     h('colgroup', { span: 3 }),
     h('thead', {}, [
@@ -125,7 +125,7 @@ function envTable(envs: readonly ProjectEnv[], input: DashboardInput, t: Message
 function workCard(
   id: string,
   group: ProjectResults,
-  totals: readonly number[],
+  totals: ReadonlyMap<number, readonly number[]>,
   input: DashboardInput,
   t: Messages,
 ): ViewNode {
@@ -143,7 +143,7 @@ function workCard(
   return h('article', { class: 'card work-project' }, [
     h('h3', { id: titleId }, id),
     h('div', { class: 'scroll-x', tabindex: 0, role: 'region', 'aria-labelledby': titleId }, [
-      totalsTable(totals, t),
+      ...Array.from(totals, ([days, counts]) => totalsTable(counts, t, days)),
       envTable([...group.envs.values()], input, t),
     ]),
     ...(recent.length === 0 ? [] : [h('ul', { class: 'work-recent' }, recent)]),
@@ -157,11 +157,12 @@ export function renderWorkResults(input: DashboardInput): ViewNode[] {
   const cards: ViewNode[] = [];
   const empty: string[] = [];
   for (const [id, group] of [...byProject(input.workResults)].sort(([a], [b]) => a.localeCompare(b))) {
-    const totals = [...group.envs.values()].reduce<readonly number[]>(
-      (sum, row) => sumCounts(sum, row.counts),
-      [0, 0, 0, 0, 0, 0],
-    );
-    if (group.recent.length === 0 && totals.every((count) => count === 0)) empty.push(id);
+    const totals = new Map<number, readonly number[]>();
+    for (const { days, counts } of group.envs.values()) {
+      totals.set(days, sumCounts(totals.get(days) ?? [0, 0, 0, 0, 0, 0], counts));
+    }
+    if (group.recent.length === 0 && [...totals.values()].every((row) => row.every((count) => count === 0)))
+      empty.push(id);
     else cards.push(workCard(id, group, totals, input, t));
   }
   return [

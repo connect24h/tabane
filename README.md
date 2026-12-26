@@ -28,13 +28,13 @@ Dropbox, Syncthing, a NAS) or an rclone remote, and renders one dashboard from a
 Supported sources: Claude Code, Codex CLI, Antigravity CLI (agy), Grok Build CLI, OpenRouter, and anything
 you describe with a [declarative source definition](#add-your-own-sources) or a local plugin.
 
-| CLI                   | Token counts                                   | Cost                                              | Quota used (%)                                                                    |
-| --------------------- | ---------------------------------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Claude Code           | Input, output, cache reads and writes          | Estimate at API prices for known models           | 5-hour and weekly windows from the status line                                    |
-| Codex CLI             | Input, output, cache reads and writes          | Unavailable                                       | Windows reported in session logs (e.g. 5-hour and weekly)                         |
-| Antigravity CLI (agy) | Estimated input, output and cache reads        | Unavailable                                       | 5-hour and weekly windows from snapshots, or 100% for an active quota hit in logs |
-| Grok Build CLI        | Input, output, cache reads and writes          | Unavailable                                       | Unavailable                                                                       |
-| OpenRouter            | Input, output and cache reads in activity mode | Actual spend reported by OpenRouter in both modes | API key spending limit in credits mode, if set                                    |
+| CLI                   | Token counts                                   | Cost                                              | Quota used (%)                                                                       |
+| --------------------- | ---------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Claude Code           | Input, output, cache reads and writes          | Estimate at API prices for known models           | 5-hour and weekly windows from the status line                                       |
+| Codex CLI             | Input, output, cache reads and writes          | Unavailable                                       | Windows reported in session logs (e.g. 5-hour and weekly)                            |
+| Antigravity CLI (agy) | Estimated input, output and cache reads        | Unavailable                                       | Separate Gemini and Claude/GPT (3p) windows, or 100% for an active quota hit in logs |
+| Grok Build CLI        | Input, output, cache reads and writes          | Unavailable                                       | Unavailable                                                                          |
+| OpenRouter            | Input, output and cache reads in activity mode | Actual spend reported by OpenRouter in both modes | API key spending limit in credits mode, if set                                       |
 
 The CLI sources are on by default and read each CLI's standard log folder (Claude Code and Codex honour `CLAUDE_CONFIG_DIR` and `CODEX_HOME`).
 Set `sources.<cli>` to `false` to turn one off, or `sources.<cli>.dir` to read another folder. See [file locations](docs/OPERATIONS.md#file-locations).

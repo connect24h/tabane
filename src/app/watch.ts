@@ -272,9 +272,11 @@ async function webhookUrl(config: Config, ctx: AppContext): Promise<string | nul
 async function notifyDesktop(message: string, ctx: AppContext): Promise<readonly string[]> {
   try {
     if (ctx.environment.platform === 'darwin') {
-      await ctx.run('osascript', ['-e', `display notification ${JSON.stringify(message)} with title "tabane"`], {});
+      await ctx.run('osascript', ['-e', `display notification ${JSON.stringify(message)} with title "tabane"`], {
+        timeoutMs: 10_000,
+      });
     } else {
-      await ctx.run('notify-send', ['--', 'tabane', message], {});
+      await ctx.run('notify-send', ['--', 'tabane', message], { timeoutMs: 10_000 });
     }
     return [];
   } catch (error) {
@@ -339,7 +341,7 @@ async function notifyAgmsg(
   ctx: AppContext,
 ): Promise<readonly string[]> {
   try {
-    await ctx.run('bash', [sendScript, team, from, to, message], {});
+    await ctx.run('bash', [sendScript, team, from, to, message], { timeoutMs: 10_000 });
     return [];
   } catch {
     return ['agmsg: command failed'];
@@ -350,7 +352,7 @@ async function notifyAgmsg(
 export async function notifyHerdr(message: string, bin: string, run: AppContext['run']): Promise<readonly string[]> {
   try {
     // herdr 0.9 takes the first argument after `show` as TITLE even when it starts with `--`, so the title goes first.
-    await run(bin, ['notification', 'show', 'tabane', `--body=${message}`, '--sound=request'], {});
+    await run(bin, ['notification', 'show', 'tabane', `--body=${message}`, '--sound=request'], { timeoutMs: 10_000 });
     return [];
   } catch {
     return ['herdr: command failed'];

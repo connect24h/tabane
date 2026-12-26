@@ -147,7 +147,7 @@ function limitText(windows: readonly LimitWindow[], provider: StatuslineProvider
   const round = provider === 'claude' ? Math.floor : Math.round;
   return windows
     .flatMap(({ name, usedPercent }) => {
-      if ((name !== '5h' && name !== '7d') || usedPercent === null) return [];
+      if (!/^(?:3p-)?(?:5h|7d)$/.test(name) || usedPercent === null) return [];
       const value = round(usedPercent);
       const color = value >= 80 ? 31 : value >= 60 ? 33 : 32;
       return [`${name}:${paint(color, `${value}%`)}`];
