@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { accountColor, compareSources, modelColors, seriesColor } from './colors.ts';
+import { accountColor, compareAccounts, compareSources, compareWindows, modelColors, seriesColor } from './colors.ts';
+import { syntheticDashboardInput } from './test-fixtures.ts';
 
 it('keeps the base color and a distinct lighter and darker shade for the next two accounts', () => {
   const sources = ['claude', 'codex', 'custom'];
@@ -18,6 +19,24 @@ it('keeps the CLI palette and fixed CLI order with alphabetical unknown sources'
   expect(seriesColor('codex', sources, true)).toBe('#10a37f');
   expect(seriesColor('alpha', sources, true)).toBe(seriesColor('alpha', ['alpha', 'zeta'], true));
   expect(seriesColor('zeta', sources, true)).not.toBe(seriesColor('alpha', sources, true));
+});
+
+it('orders the windows of one account the same way whatever the input order', () => {
+  const base = syntheticDashboardInput().windows[0]!;
+  const account = { ...base, source: 'agy', accountLabel: 'gemini-primary', account: 1, accounts: 1 };
+  const windows = ['3p-5h', 'quota', '7d', '3p-7d', 'daily', '5h'].map((window) => ({ ...account, window }));
+  const expected = ['7d', '5h', '3p-7d', '3p-5h', 'daily', 'quota'];
+  const sorted = windows.toSorted(compareAccounts);
+  const reversed = windows.toReversed().toSorted(compareAccounts);
+  expect(sorted.map(({ window }) => window)).toEqual(expected);
+  expect(reversed.map(({ window }) => window)).toEqual(expected);
+  expect(expected.toReversed().sort(compareWindows)).toEqual(expected);
+  // The window only settles ties: account name and number still come first.
+  const other = { ...account, accountLabel: 'gemini-secondary', window: '7d' };
+  const second = { ...account, account: 2, window: '7d' };
+  const mixed = [other, second, ...windows].toSorted(compareAccounts);
+  expect(mixed.slice(0, expected.length)).toEqual(sorted);
+  expect(mixed.slice(expected.length)).toEqual([second, other]);
 });
 
 it('keeps model shades when input order changes and chooses the first CLI for a shared model name', () => {

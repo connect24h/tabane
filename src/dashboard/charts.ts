@@ -1,7 +1,7 @@
 import type { AccountWindow } from '../core/goals/accounts.ts';
-import { accountColor, compareSources } from './colors.ts';
+import { accountColor, compareSources, compareWindows } from './colors.ts';
 import { formatNumber } from './format.ts';
-import { accountLabel, dateLabel, messages, sourceLabel } from './i18n.ts';
+import { accountLabel, dateLabel, messages, sourceLabel, windowLabel } from './i18n.ts';
 import type { Lang } from './i18n.ts';
 import { h } from './nodes.ts';
 import type { ViewNode } from './nodes.ts';
@@ -108,16 +108,22 @@ export function barChart(
   );
 }
 
+const DEFAULT_HISTORY_WINDOW = '7d';
+
 function historySeries(accounts: readonly AccountWindow[], lang: Lang) {
   const sources = accounts.map(({ source }) => source);
   const indices = new Map<string, number>();
   return accounts
     .filter(({ history }) => history.length > 0)
-    .toSorted((a, b) => compareSources(a.source, b.source) || a.account - b.account)
+    .toSorted(
+      (a, b) => compareSources(a.source, b.source) || a.account - b.account || compareWindows(a.window, b.window),
+    )
     .map((account) => {
       const index = indices.get(account.source) ?? 0;
       indices.set(account.source, index + 1);
-      const name = `${sourceLabel(account.source, lang)} · ${accountLabel(account, lang)}`;
+      // Only the standard weekly window goes unnamed, so a second weekly window of one account stays distinct.
+      const suffix = account.window === DEFAULT_HISTORY_WINDOW ? '' : ` · ${windowLabel(account.window, lang)}`;
+      const name = `${sourceLabel(account.source, lang)} · ${accountLabel(account, lang)}${suffix}`;
       return { account, name, color: accountColor(account.source, index, sources) };
     });
 }

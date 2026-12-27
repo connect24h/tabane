@@ -34,11 +34,24 @@ export function compareSources(a: string, b: string): number {
   return rank(a) - rank(b) || a.localeCompare(b);
 }
 
+const WINDOW_ORDER = ['7d', '5h', '3p-7d', '3p-5h'];
+
+/** Orders the standard windows before third-party ones, weekly first, followed by other names alphabetically. */
+export function compareWindows(a: string, b: string): number {
+  const rank = (window: string) => {
+    const index = WINDOW_ORDER.indexOf(window);
+    return index < 0 ? WINDOW_ORDER.length : index;
+  };
+  return rank(a) - rank(b) || a.localeCompare(b);
+}
+
+/** Orders cards by CLI, account name and account number; the window settles accounts that report several. */
 export function compareAccounts(a: AccountWindow, b: AccountWindow): number {
   return (
     compareSources(a.source, b.source) ||
     (a.accountLabel ?? '').localeCompare(b.accountLabel ?? '') ||
-    a.account - b.account
+    a.account - b.account ||
+    compareWindows(a.window, b.window)
   );
 }
 

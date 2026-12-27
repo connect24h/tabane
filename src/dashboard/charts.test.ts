@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { barChart, calendarChart, historyChart } from './charts.ts';
+import { barChart, calendarChart, historyChart, historyLegend } from './charts.ts';
 import { renderNode } from './nodes.ts';
 import { renderDashboard } from './render.ts';
 import { sourceLabel } from './i18n.ts';
@@ -49,6 +49,31 @@ it('shares distinguishable account colors and labels across weekly bars and the 
   const legend = renderDashboard(input).split('id="cycles"')[0]?.split('id="cycles-title"')[1];
   expect(legend).toContain('Claude · secondary');
   for (const bar of bars) expect(legend).toContain(`background:${String(bar.children[1]?.attrs.fill)}`);
+});
+
+it('names the third-party weekly window apart from the standard one and keeps the two in a fixed order', () => {
+  const input = syntheticDashboardInput();
+  const base = input.windows.find((account) => account.history.length > 0 && account.window === '7d')!;
+  const standard = { ...base, source: 'agy', accountLabel: 'gemini-primary', account: 1, accounts: 1 };
+  const thirdParty = { ...standard, window: '3p-7d' };
+  const unchanged = `${sourceLabel('agy', 'en')} · gemini-primary`;
+  const expected = [unchanged, `${unchanged} · 3p-7d`];
+  for (const windows of [
+    [standard, thirdParty],
+    [thirdParty, standard],
+  ]) {
+    const chart = historyChart(windows, 'en', input.timeZone);
+    const bars = chart.children.filter(({ tag }) => tag === 'g');
+    const names = bars.map((bar) => bar.children[0]?.text?.split('\n')[0]);
+    expect([...new Set(names)]).toEqual(expected);
+    const fills = [...new Set(bars.map((bar) => String(bar.children[1]?.attrs.fill)))];
+    expect(fills).toHaveLength(2);
+    const legend = historyLegend(windows, 'en');
+    const swatches = legend.children.map((item) => item.children[0]?.attrs.style);
+    expect(legend.children.map((item) => item.children[1]?.text)).toEqual(expected);
+    expect(swatches).toEqual(fills.map((fill) => `background:${fill}`));
+  }
+  expect(renderNode(historyLegend([thirdParty, standard], 'ja'))).toContain('gemini-primary · 3p-7d');
 });
 
 it('exposes focusable items and native titles in token, history and calendar charts', () => {
