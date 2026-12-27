@@ -29,7 +29,8 @@ export async function watchCommand(args: readonly string[], io: CliIO): Promise<
   }
   while (!io.signal?.aborted) {
     const result = await watchOnce(config, io.context, { ledger: values.ledger === true }).catch((error: unknown) => {
-      if (values.once || !values.ledger || !(error instanceof TabaneError) || error.code !== 'STORAGE_FAILED') {
+      // Sync failures and lock timeouts are usually temporary; anything else still ends the command.
+      if (values.once || !(error instanceof TabaneError) || error.code !== 'STORAGE_FAILED') {
         throw error;
       }
       return { sent: [], errors: [`${terminalSafeText(error.message)}; retrying at the next interval.`] };

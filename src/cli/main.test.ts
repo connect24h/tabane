@@ -8,6 +8,7 @@ import { appConfigPath, loadAppConfig } from '../app/config.ts';
 import type { AppContext } from '../app/context.ts';
 import { loadDashboardInput } from '../app/dashboard-data.ts';
 import { configDir, stateDir } from '../config/paths.ts';
+import { TabaneError } from '../core/errors.ts';
 import { encrypt } from '../crypto/age.ts';
 import * as fileIO from '../io/files.ts';
 import type { CliIO } from './io.ts';
@@ -98,6 +99,26 @@ async function setupLedgerWatch() {
     await writeFile(join(dir, '2026-12.json.age'), await encrypt(JSON.stringify(month), [recipient]));
   }
   return command;
+}
+
+/** A local critical window whose first watch state save fails with the given error. */
+async function setupFailingWatchState(error: Error) {
+  await init();
+  await invoke(['hook', 'claude-statusline'], '{"rate_limits":{"five_hour":{"used_percentage":93}}}');
+  const configFile = appConfigPath(ctx);
+  const raw = await readFile(configFile, 'utf-8');
+  await writeFile(configFile, raw.replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"herdr": true},'));
+  ctx = { ...ctx, run: () => Promise.resolve({ stdout: '' }) };
+  const statePath = join(stateDir(ctx.environment), 'watch-state.json');
+  const original = fileIO.writePrivateFile;
+  let failed = false;
+  return vi.spyOn(fileIO, 'writePrivateFile').mockImplementation(async (path, content) => {
+    if (path === statePath && !failed) {
+      failed = true;
+      throw error;
+    }
+    await original(path, content);
+  });
 }
 
 async function abortDuringWatchDelay(controller: AbortController, calls: number) {
@@ -868,6 +889,55 @@ describe('CLI', () => {
     expect(result.code).toBe(1);
     expect(result.stderr).toContain('tabane: Cannot sync rclone storage');
     expect(command).toHaveBeenCalledOnce();
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('warns on a failed local watch check and sends notifications after the next interval', async () => {
+    const failure = new TabaneError('STORAGE_FAILED', 'Cannot save \u001b[31mwatch state');
+    const write = await setupFailingWatchState(failure);
+    const controller = new AbortController();
+    vi.mocked(sleep).mockImplementationOnce(() => Promise.resolve());
+    try {
+      const pending = invoke(['watch', '--interval', '2'], '', controller.signal);
+      await abortDuringWatchDelay(controller, 2);
+      const result = await pending;
+      expect(result.code).toBe(0);
+      expect(result.stderr).toBe('Warning: Cannot save [31mwatch state; retrying at the next interval.\n');
+      expect(result.stdout).toContain('claude 5h window 93% (critical)');
+      expect(sleep).toHaveBeenNthCalledWith(1, 120_000, undefined, { signal: controller.signal });
+    } finally {
+      controller.abort();
+      write.mockRestore();
+    }
+  });
+
+  it.each([
+    {
+      args: ['watch', '--once'],
+      error: new TabaneError('STORAGE_FAILED', 'Cannot save watch state'),
+      expected: 'tabane: Cannot save watch state',
+    },
+    {
+      args: ['watch'],
+      error: new Error('Synthetic failure'),
+      expected: 'tabane: unexpected error: Synthetic failure',
+    },
+  ])('exits with an error on a failed watch check: $expected', async ({ args, error, expected }) => {
+    const write = await setupFailingWatchState(error);
+    try {
+      const result = await invoke(args);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain(expected);
+      expect(sleep).not.toHaveBeenCalled();
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it('ends watch on a config loading error', async () => {
+    const result = await invoke(['watch']);
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('Hint: Run tabane init');
     expect(sleep).not.toHaveBeenCalled();
   });
 
