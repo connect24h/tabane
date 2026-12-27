@@ -362,6 +362,59 @@ describe('app flow', () => {
     expect(calls.fetches).toHaveLength(2);
   });
 
+  it.each([
+    {
+      kind: 'timed',
+      // The earlier cycle resets at 06:55Z, between the two checks.
+      before: { resetsAt: '2026-12-05T06:55:00Z', observedAt: '2026-12-05T06:40:00Z' },
+      after: { resetsAt: '2026-12-05T12:00:00Z', observedAt: '2026-12-05T06:58:00Z' },
+      key: 'webhook|critical|claude|5h|2026-12-05T12:00:00.000Z',
+    },
+    {
+      kind: 'untimed',
+      // Midnight in Asia/Tokyo is 15:00Z, between the two checks.
+      before: { resetsAt: null, observedAt: '2026-12-05T14:40:00Z' },
+      after: { resetsAt: null, observedAt: '2026-12-05T15:02:00Z' },
+      key: 'webhook|critical|claude|5h|2026-12-06@machine-b',
+    },
+  ])('keeps a $kind window notification when an older ledger check finishes after it', async (cycle) => {
+    const { before, after, key } = cycle;
+    const at = (observedAt: string, minutes: number) => new Date(Date.parse(observedAt) + minutes * 60_000);
+    const calls = newCalls();
+    const newer = context(calls, at(after.observedAt, 3));
+    const config = await setUp(newer);
+    const webhookUrlFile = join(home, 'webhook');
+    await writeFile(webhookUrlFile, 'https://hooks.example.invalid/synthetic', { mode: 0o600 });
+    const notified: Config = { ...config, encryption: { enabled: false }, notify: { desktop: false, webhookUrlFile } };
+    const dir = join(config.storage.path, 'data', 'machine-b');
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, '2026-12.json'),
+      JSON.stringify({
+        version: 1,
+        env: 'machine-b',
+        month: '2026-12',
+        lastCollectedAt: after.observedAt,
+        updatedAt: after.observedAt,
+        days: {},
+        limits: {
+          '2026-12-05': { claude: [{ name: '5h', usedPercent: 10, ...before }] },
+          '2026-12-06': { claude: [{ name: '5h', usedPercent: 93, ...after }] },
+        },
+      }),
+    );
+    const statePath = join(home, 'state', 'tabane', 'watch-state.json');
+    expect((await watchOnce(notified, newer, { ledger: true })).sent).toHaveLength(1);
+    expect(await readFile(statePath, 'utf8')).toContain(key);
+
+    // A check that started before the alerting reading existed completes late: it saw only the quiet window.
+    const older = context(calls, at(before.observedAt, 5));
+    expect((await watchOnce(notified, older, { ledger: true })).sent).toEqual([]);
+    expect(await readFile(statePath, 'utf8')).toContain(key);
+    expect((await watchOnce(notified, context(calls, at(after.observedAt, 18)), { ledger: true })).sent).toEqual([]);
+    expect(calls.fetches).toHaveLength(1);
+  });
+
   it.each(['file', 'env'])('sends a Slack bot notification using a token from %s', async (credential) => {
     const token = 'synthetic-token';
     const fetch: Fetch = (url, init) => {

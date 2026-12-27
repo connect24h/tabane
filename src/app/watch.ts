@@ -58,7 +58,7 @@ const slackResponseSchema = z.discriminatedUnion('ok', [
 interface WatchState {
   readonly notified: Set<string>;
   readonly resetTimes: Map<string, number>;
-  /** When the observation that announced a stopped machine was taken, so an older one cannot erase it. */
+  /** When the observation that announced a target was taken, so an older one cannot erase it. */
   readonly observed: Map<string, number>;
 }
 
@@ -96,14 +96,14 @@ function restoreState(saved: z.output<typeof stateSchema>): WatchState {
       if (!Number.isFinite(instant)) continue;
       if (level === 'stopped') {
         restored = `${prefix}|${stoppedTimestamp(instant)}`;
-        const seen = saved.observed?.[rawTarget];
-        if (seen !== undefined) observed.set(restored, seen);
       } else {
         const suffix = sequence !== undefined && /^\d{1,4}$/.test(sequence) ? `~${sequence}` : '';
         restored = `${prefix}|${new Date(instant).toISOString()}${suffix}`;
         resetTimes.set(restored, saved.resetTimes?.[rawTarget] ?? instant);
       }
     }
+    const seen = saved.observed?.[rawTarget];
+    if (seen !== undefined) observed.set(restored, seen);
 
     if (level !== undefined) {
       notified.add(`${channel}|${level}|${restored}`);
@@ -126,10 +126,12 @@ function compactState(
   const retained = [...state.notified].flatMap((key) => {
     const [, , level, target] = notificationKey.exec(key) ?? [];
     if (target === undefined) return [];
-    // An observation taken before the one that sent the notification says nothing about recovery.
-    if (retention?.present?.has(target) === false && !((state.observed.get(target) ?? -Infinity) > time)) return [];
     const reset = state.resetTimes.get(target);
     const entry = { key, target, reset };
+    // An observation taken before the one that sent the notification says nothing about recovery,
+    // a later reset cycle or the next day.
+    if ((state.observed.get(target) ?? -Infinity) > time) return [entry];
+    if (retention?.present?.has(target) === false) return [];
     if (level === 'stopped') return [entry];
     // Allow a late reset correction to match before expiring the old cycle on disk.
     if (reset !== undefined) {
@@ -475,14 +477,16 @@ function matchResetCycles(
 
 function windowTargets(
   windows: readonly AccountWindow[],
-  config: Config,
+  { now, config }: AlertSettings,
   state: WatchState,
 ): WatchState & { targets: ReadonlyMap<AccountWindow, string> } {
+  const time = now.getTime();
   const timed = windows.flatMap((window) =>
     window.resetsAt !== null && window.level !== 'reset' ? [{ window, reset: Date.parse(window.resetsAt) }] : [],
   );
   const targets = matchResetCycles(timed, state.resetTimes);
   const resetTimes = new Map(state.resetTimes);
+  const observed = new Map(state.observed);
   for (const { window, reset } of timed) {
     let target = targets.get(window);
     if (target === undefined) {
@@ -491,6 +495,12 @@ function windowTargets(
       // A matched cycle can still own its original timestamp key after its reset has drifted.
       for (let suffix = 1; resetTimes.has(target); suffix++) target = `${base}~${suffix}`;
       targets.set(window, target);
+    } else if ((observed.get(target) ?? -Infinity) > time) {
+      // A newer check announced or corrected this cycle, so its reset time is more recent than the one seen here.
+      continue;
+    } else if (resetTimes.get(target) !== reset) {
+      // A correction counts as an observation too, so a check that started before it cannot undo it.
+      observed.set(target, time);
     }
     resetTimes.set(target, reset);
   }
@@ -516,7 +526,7 @@ function windowTargets(
         : key;
     }),
   );
-  return { targets, notified, resetTimes, observed: state.observed };
+  return { targets, notified, resetTimes, observed };
 }
 
 function windowAlerts(
@@ -569,22 +579,22 @@ export async function watchOnce(
 
   return withStateWriteLock(statePath, async () => {
     const { state, original } = await readState(statePath, ctx.environment.platform, settings);
-    const { targets, notified, resetTimes } = windowTargets(status.windows, config, state);
+    const { targets, notified, resetTimes, observed } = windowTargets(status.windows, settings, state);
     const alerts = [...windowAlerts(warnings, targets, settings), ...stopped];
-    const { sent, errors } = await deliverNotifications(
-      pendingNotifications(alerts, channels, notified),
-      notified,
-      config.dashboard.lang,
-    );
+    const pending = pendingNotifications(alerts, channels, notified);
+    const { sent, errors } = await deliverNotifications(pending, notified, config.dashboard.lang);
     if (original !== undefined || sent.length > 0) {
       const present =
         ledger?.problems.length === 0
           ? new Set([...targets.values(), ...stopped.map((alert) => alert.target)])
           : undefined;
-      const observed = new Map(state.observed);
-      for (const { target } of stopped) {
-        const announced = channels.some((channel) => notified.has(`${channel.name}|stopped|${target}`));
-        if (announced && !observed.has(target)) observed.set(target, now.getTime());
+      const delivered = new Set(pending.filter(({ key }) => notified.has(key)).map(({ alert }) => alert.target));
+      for (const { target, level } of alerts) {
+        const seen = observed.get(target);
+        const announced = channels.some((channel) => notified.has(`${channel.name}|${level}|${target}`));
+        // A delivery in this check moves the time forward, so a check between two levels cannot erase the later one.
+        const advanced = delivered.has(target) && (seen ?? -Infinity) < now.getTime();
+        if (advanced || (announced && seen === undefined)) observed.set(target, now.getTime());
       }
       const compact = compactState(
         { notified, resetTimes, observed },

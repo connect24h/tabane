@@ -432,6 +432,92 @@ it('drops expired and missing cycles and stopped-machine episodes from the saved
   expect(state).toEqual({ notified: [], resetTimes: {} });
 });
 
+it.each([
+  {
+    kind: 'timed',
+    // The older check still saw the cycle that reset at 06:55; the newer one saw the next cycle.
+    newer: { now: '2026-12-05T07:00:00Z', resetsAt: '2026-12-05T12:00:00Z' },
+    older: { now: '2026-12-05T06:45:00Z', resetsAt: '2026-12-05T06:55:00Z' },
+    target: 'claude|5h|2026-12-05T12:00:00.000Z',
+  },
+  {
+    kind: 'untimed',
+    // The older check started before midnight, so the newer day is in its future.
+    newer: { now: '2026-12-05T00:05:00Z', resetsAt: null },
+    older: { now: '2026-12-04T23:50:00Z', resetsAt: null },
+    target: 'claude|5h|2026-12-05@machine-a',
+  },
+])('keeps a newer $kind window alert when an older check finishes after it', async ({ newer, older, target }) => {
+  const watch = await watchFixture();
+  const alerting = { env: 'machine-a', resetsAt: newer.resetsAt };
+  expect((await watch.check([alerting], newer.now)).sent).toHaveLength(1);
+  const saved = z.object({ observed: z.record(z.string(), z.number()) }).parse(JSON.parse(await watch.readState()));
+  expect(saved.observed).toEqual({ [target]: Date.parse(newer.now) });
+
+  const quiet = { env: 'machine-a', resetsAt: older.resetsAt, usedPercent: 10 };
+  expect((await watch.check([quiet], older.now)).sent).toEqual([]);
+  expect(await watch.readState()).toContain(`slack|critical|${target}`);
+  const later = new Date(Date.parse(newer.now) + 15 * 60_000).toISOString();
+  expect((await watch.check([alerting], later)).sent).toEqual([]);
+  expect(watch.fetch).toHaveBeenCalledTimes(1);
+
+  // A newer check that no longer sees the window still clears it.
+  const afterwards = new Date(Date.parse(newer.now) + 30 * 60_000).toISOString();
+  await watch.check([], afterwards);
+  expect(await watch.readState()).not.toContain(target);
+});
+
+it('keeps a newer reset time when an older check finishes late with a reset inside the tolerance', async () => {
+  const watch = await watchFixture();
+  const announced = '2026-12-05T10:02:20Z';
+  expect((await watch.check([{ env: 'machine-a', resetsAt: announced }])).sent).toHaveLength(1);
+
+  // The older check still saw the reset four minutes earlier, which matches the announced cycle.
+  const earlier = { env: 'machine-a', resetsAt: '2026-12-05T09:58:20Z' };
+  expect((await watch.check([earlier], '2026-12-05T06:45:00Z')).sent).toEqual([]);
+  expect(Object.values(savedState.parse(JSON.parse(await watch.readState())).resetTimes)).toEqual([
+    Date.parse(announced),
+  ]);
+
+  // Four minutes from the announced reset, but eight from the one the older check saw.
+  const corrected = '2026-12-05T10:06:20Z';
+  expect((await watch.check([{ env: 'machine-a', resetsAt: corrected }], '2026-12-05T07:15:00Z')).sent).toEqual([]);
+  expect(watch.fetch).toHaveBeenCalledTimes(1);
+  expect(Object.values(savedState.parse(JSON.parse(await watch.readState())).resetTimes)).toEqual([
+    Date.parse(corrected),
+  ]);
+});
+
+it('keeps a corrected reset time when a check started before the correction finishes after it', async () => {
+  const watch = await watchFixture();
+  const announced = '2026-12-05T10:02:20Z';
+  const target = 'claude|5h|2026-12-05T10:02:20.000Z';
+  const instants = z.record(z.string(), z.number());
+  const cycleState = z.object({ resetTimes: instants, observed: instants });
+  const savedCycle = async () => cycleState.parse(JSON.parse(await watch.readState()));
+  expect((await watch.check([{ env: 'machine-a', resetsAt: announced }])).sent).toHaveLength(1);
+
+  // The correction sends nothing, but still marks when the cycle was last observed.
+  const corrected = '2026-12-05T10:06:20Z';
+  const correctedAt = '2026-12-05T07:15:00Z';
+  expect((await watch.check([{ env: 'machine-a', resetsAt: corrected }], correctedAt)).sent).toEqual([]);
+  const afterCorrection = {
+    resetTimes: { [target]: Date.parse(corrected) },
+    observed: { [target]: Date.parse(correctedAt) },
+  };
+  expect(await savedCycle()).toEqual(afterCorrection);
+
+  // A check that started between the alert and the correction still saw the announced reset.
+  expect((await watch.check([{ env: 'machine-a', resetsAt: announced }], '2026-12-05T07:10:00Z')).sent).toEqual([]);
+  expect(await savedCycle()).toEqual(afterCorrection);
+
+  // Two minutes from the corrected reset, but six from the one the older check saw.
+  const drifted = '2026-12-05T10:08:20Z';
+  expect((await watch.check([{ env: 'machine-a', resetsAt: drifted }], '2026-12-05T07:30:00Z')).sent).toEqual([]);
+  expect(watch.fetch).toHaveBeenCalledTimes(1);
+  expect((await savedCycle()).resetTimes).toEqual({ [target]: Date.parse(drifted) });
+});
+
 it('strips controls, caps the environment name and escapes Slack text in stopped alerts', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tabane-watch-'));
   try {
