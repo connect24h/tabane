@@ -97,6 +97,16 @@ describe('parseConfig', () => {
       );
     }
   });
+  it('accepts collection heartbeat intervals from 0 hours through 90 days', () => {
+    for (const hours of [0, 0.5, 24 * 90]) {
+      expect(parseConfig({ ...minimal, collect: { heartbeatHours: hours } }, deps).collect.heartbeatHours).toBe(hours);
+    }
+    for (const hours of [-0.01, 24 * 90 + 1, '12']) {
+      expect(codeOf(() => parseConfig({ ...minimal, collect: { heartbeatHours: hours } }, deps))).toBe(
+        'CONFIG_INVALID',
+      );
+    }
+  });
   it('fills defaults and expands paths', () => {
     const config = parseConfig(minimal, deps);
     expect(config.timeZone).toBe('Europe/Berlin');
@@ -114,6 +124,7 @@ describe('parseConfig', () => {
     expect(config.plugins).toEqual([]);
     expect(config.goals).toEqual({ cautionPercent: 70, warnPercent: 90, monthlyBudgetUsd: {} });
     expect(config.notify).toEqual({ desktop: false });
+    expect(config.collect).toEqual({ heartbeatHours: 12 });
     expect(config.dashboard).toEqual({ lang: 'en', defaultTheme: 'system', links: [], staleCollectHours: 26 });
   });
 

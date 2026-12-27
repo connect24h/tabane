@@ -197,7 +197,13 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const allowIdleHeartbeat = write && (events.size > 0 || (outcomes.length === 0 && built.problems.length === 0));
   const plan = withCollectionHeartbeat(
     { months: merged.months, changed: rewrites },
-    { env: config.env, now, timeZone, collectorVersion: write ? ctx.collectorVersion : undefined },
+    {
+      env: config.env,
+      now,
+      timeZone,
+      collectorVersion: write ? ctx.collectorVersion : undefined,
+      heartbeatHours: config.collect.heartbeatHours,
+    },
     allowIdleHeartbeat,
   );
   const { months } = plan;

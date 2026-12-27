@@ -105,6 +105,8 @@ The first run reads everything your CLIs still keep. After usage history exists,
 `tabane preview` skips storage sync and ledger writes. If OpenRouter `credits` mode is enabled,
 reading that source still updates its local credits state.
 
+On idle machines, `collect.heartbeatHours` (default `12`, range 0–2,160 hours) sets how long a successful collect waits before refreshing its collection timestamp. See [choosing the heartbeat interval and the stopped threshold](docs/OPERATIONS.md#choosing-the-heartbeat-interval-and-the-stopped-threshold).
+
 ### 4. Look
 
 ```sh

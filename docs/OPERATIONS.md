@@ -32,9 +32,34 @@ For an existing `env`, `collect` keeps using the time zone from its latest month
 
 ### Heartbeat on idle machines
 
-`tabane collect` records `lastCollectedAt` whenever it writes the current month. On idle runs, it writes a heartbeat if that month has no file yet or its last collection timestamp is more than 12 hours old. For older files without `lastCollectedAt`, the collector uses `updatedAt` to decide when a heartbeat is due.
+`tabane collect` records `lastCollectedAt` whenever it writes the current month. On idle runs, it writes a heartbeat if that month has no file yet or its last collection timestamp is more than `collect.heartbeatHours` old. The default is 12 hours and the accepted range is 0–2,160 hours; `0` writes a heartbeat on every successful run. For older files without `lastCollectedAt`, the collector uses `updatedAt` to decide when a heartbeat is due.
+
+A run counts as successful when at least one source is read, so a heartbeat can be written even if other sources fail. A run with no enabled sources also writes one, provided every configured source loaded. When no source is read at all (every enabled source fails, or a configured source cannot be loaded and no readable source remains), the run skips the idle heartbeat. That applies only when the run has no other write planned for the current month: a run that rewrites it anyway, such as `--reencrypt` or the migration of a plaintext file to encryption, updates `lastCollectedAt` even though every source failed.
 
 A machine is marked stopped when more than `dashboard.staleCollectHours` have elapsed since its latest heartbeat. The default is 26 hours and the accepted range is 1–2,160 hours. If none of a machine's files has a heartbeat, the dashboard uses the latest `updatedAt`. See [the dashboard guide](DASHBOARD.md#problems) for the exact display.
+
+#### Choosing the heartbeat interval and the stopped threshold
+
+`collect.heartbeatHours` is read on each collecting machine and `dashboard.staleCollectHours` on the dashboard machine. On an idle but healthy machine, the timestamp the dashboard sees can be as old as the sum of:
+
+1. **Heartbeat interval**: `collect.heartbeatHours` on the collecting machine.
+2. **Collection schedule**: one `tabane collect` interval, because the first run after the heartbeat interval has elapsed writes the heartbeat.
+3. **Sync delay**: storage propagation plus one `tabane build` or `tabane watch --once --ledger` interval on the dashboard machine.
+
+Set `dashboard.staleCollectHours` above that sum, and add at least one more collection interval so a single late or missed run does not raise an alert:
+
+```text
+dashboard.staleCollectHours > collect.heartbeatHours + collection interval + sync delay + margin
+```
+
+Examples with a 15-minute sync delay and a margin of one collection interval:
+
+- `collect.heartbeatHours: 12` (default), hourly collection: 12 + 1 + 0.25 + 1 = 14.25, so use 15 hours or more. The default of 26 also tolerates longer gaps.
+- `collect.heartbeatHours: 1`, hourly collection: 1 + 1 + 0.25 + 1 = 3.25, so use 4 hours or more.
+- `collect.heartbeatHours: 0`, hourly collection: 0 + 1 + 0.25 + 1 = 2.25, so use 3 hours or more.
+- `collect.heartbeatHours: 0`, collection every 15 minutes: 0 + 0.25 + 0.25 + 0.25 = 0.75, so the minimum of 1 hour works.
+
+With the default 12-hour heartbeat, a threshold below about 14 hours marks idle machines stopped even though they collect successfully. To use a shorter threshold, lower `collect.heartbeatHours` on every collecting machine first. Each heartbeat rewrites the current month file, and with git storage it adds a commit and a push, so a shorter interval increases storage writes on idle machines.
 
 ### Overlapping runs with git storage
 
@@ -473,7 +498,7 @@ Start with the affected machine's scheduler.
    - Windows: check Task Scheduler's Last Run Result for the `tabane-collect` task.
 2. **Power or network state**: if the machine was shut down or offline, run `tabane collect` and rebuild the dashboard after the new collection timestamp reaches shared storage.
 3. **Manual run**: run `tabane collect` interactively to see storage push errors, SSH key issues, or missing `PATH` entries (common when Node.js is installed via a version manager that systemd or cron does not load).
-4. **Threshold tuning**: if a machine is intentionally powered on less often, raise `dashboard.staleCollectHours` in the dashboard machine's `config.json`.
+4. **Threshold tuning**: if a machine is intentionally powered on less often, raise `dashboard.staleCollectHours` in the dashboard machine's `config.json`. If an idle machine that collects successfully is marked stopped, the threshold is too short for its `collect.heartbeatHours`; see [choosing the heartbeat interval and the stopped threshold](#choosing-the-heartbeat-interval-and-the-stopped-threshold).
 
 ### Nothing appears after a push
 

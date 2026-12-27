@@ -280,6 +280,46 @@ describe('collect heartbeat', () => {
     expect(await readCurrentMonth()).toBe(before);
   });
 
+  describe('with collect.heartbeatHours below the 3-hour collection age', () => {
+    const month = { ...existing, lastCollectedAt: '2026-12-03T09:00:00.000Z' };
+
+    it.each([2, 0])('refreshes the timestamp after a successful idle collect (%d h)', async (heartbeatHours) => {
+      await storeMonth(month);
+
+      const result = await runCollect({ collect: { heartbeatHours } });
+
+      expect(result.failures).toEqual([]);
+      expect(result.changed).toEqual(['2026-12']);
+      expect(result.written).toHaveLength(1);
+      expect(JSON.parse(await readCurrentMonth())).toEqual({ ...month, lastCollectedAt: now.toISOString() });
+    });
+
+    it('keeps the stored timestamp while the interval has not elapsed', async () => {
+      await storeMonth(month);
+      const before = await readCurrentMonth();
+
+      const result = await runCollect({ collect: { heartbeatHours: 3 } });
+
+      expect(result.written).toEqual([]);
+      expect(await readCurrentMonth()).toBe(before);
+    });
+
+    it('keeps the stored timestamp when every enabled source fails', async () => {
+      await storeMonth(month);
+      const before = await readCurrentMonth();
+
+      const result = await runCollect({
+        collect: { heartbeatHours: 0 },
+        sources: { ...disabledSources, openrouter: { enabled: true, keyEnv: 'SYNTHETIC_KEY' } },
+      });
+
+      expect(result.failures).toEqual([expect.objectContaining({ id: 'openrouter' })]);
+      expect(result.changed).toEqual([]);
+      expect(result.written).toEqual([]);
+      expect(await readCurrentMonth()).toBe(before);
+    });
+  });
+
   it('creates an empty current month for an idle machine with no ledger', async () => {
     const result = await runCollect();
 

@@ -18,6 +18,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tabane watch` notes on stderr when no notification channel is configured.
 - `tabane status --ledger` combines local quota with the two most recent calendar months already on disk.
 - Dashboard: show collector build versions, partial daily totals and configured profiles without quota readings.
+- `collect.heartbeatHours` sets how long an idle `tabane collect` waits before refreshing its collection
+  timestamp (default 12 hours), so a `dashboard.staleCollectHours` below 12 hours no longer marks idle
+  machines that collect successfully as stopped.
 
 ### Changed
 

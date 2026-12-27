@@ -297,6 +297,12 @@
       },
       "additionalProperties": false
     },
+    "collect": {
+      "default": {},
+      "type": "object",
+      "properties": { "heartbeatHours": { "default": 12, "type": "number", "minimum": 0, "maximum": 2160 } },
+      "additionalProperties": false
+    },
     "dashboard": {
       "default": {},
       "type": "object",

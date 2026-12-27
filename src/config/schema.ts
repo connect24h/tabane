@@ -6,6 +6,7 @@
 // zone. scripts/generate-schemas.ts builds it with placeholder values to describe the input shape.
 
 import { z } from 'zod';
+import { COLLECTION_HEARTBEAT_HOURS } from '../core/ledger/merge.ts';
 import { isValidTimeZone } from '../core/time.ts';
 import { idSchema } from '../core/usage.ts';
 import { ageRecipientSchema, gitBranchSchema, isSafeDashboardHref, rcloneRemoteSchema } from '../core/rules.ts';
@@ -314,6 +315,17 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
             ])
             .readonly()
             .optional(),
+        })
+        .prefault({})
+        .readonly(),
+      collect: z
+        .strictObject({
+          /** Hours an idle collect waits before refreshing its collection timestamp; 0 refreshes on every run. */
+          heartbeatHours: z
+            .number()
+            .min(0)
+            .max(24 * 90)
+            .default(COLLECTION_HEARTBEAT_HOURS),
         })
         .prefault({})
         .readonly(),

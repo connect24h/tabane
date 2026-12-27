@@ -104,7 +104,7 @@ sources, so one broken CLI never stops the daily run or erases its own history.
    run, everything the logs still hold). With `sources.herdr.enabled`, also refresh the local
    session-to-workspace cache from the herdr 0.9 snapshot. The status-line hooks refresh the same
    cache. An atomic file replace and a local snapshot lock protect concurrent updates.
-5. In `core`, aggregate events into days, merge them into existing months and add a collection timestamp and the injected build version to current-month writes. A writing run also plans an idle heartbeat if the current-month file is missing or its last collection is more than 12 hours old.
+5. In `core`, aggregate events into days, merge them into existing months and add a collection timestamp and the injected build version to current-month writes. A writing run also plans an idle heartbeat if the current-month file is missing or its last collection is more than `collect.heartbeatHours` (12 by default) old.
 6. Write the changed months atomically. With encryption enabled, encrypt to the configured recipients and the machine's own key.
 7. When publication is enabled, call `store.publish(env)` to commit and push with git or upload with rclone.
 

@@ -28,8 +28,10 @@ import { mergeWorkspaceDay } from './workspaces.ts';
 /** Number of days recounted on every run; well below the 30 days after which Claude Code deletes old logs. */
 export const RECOUNT_DAYS = 14;
 
-/** Minimum age of a stored collection timestamp before an idle run writes a heartbeat. */
-export const COLLECTION_HEARTBEAT_MS = 12 * 60 * 60 * 1000;
+/** Default minimum age, in hours, of a stored collection timestamp before an idle run writes a heartbeat. */
+export const COLLECTION_HEARTBEAT_HOURS = 12;
+
+const HOUR_MS = 60 * 60 * 1000;
 
 /** First day of the recount window: today and the RECOUNT_DAYS - 1 days before it. */
 export function recountStart(now: Date, timeZone: string): Day {
@@ -198,19 +200,22 @@ export function mergeLedger(input: MergeInput): MergeResult {
   return { months, changed: changed.sort() };
 }
 
+/** What a heartbeat needs from one collect run. */
+export interface HeartbeatInput extends Pick<MergeInput, 'env' | 'now' | 'timeZone'> {
+  readonly collectorVersion?: LedgerMonth['collectorVersion'];
+  /** Hours an idle run waits after the stored collection timestamp; defaults to COLLECTION_HEARTBEAT_HOURS. */
+  readonly heartbeatHours?: number;
+}
+
 /** Stamps the current month on planned writes and when an idle collect is due for a heartbeat. */
-export function withCollectionHeartbeat(
-  plan: MergeResult,
-  input: Pick<MergeInput, 'env' | 'now' | 'timeZone'> & Pick<LedgerMonth, 'collectorVersion'>,
-  write: boolean,
-): MergeResult {
+export function withCollectionHeartbeat(plan: MergeResult, input: HeartbeatInput, write: boolean): MergeResult {
   const { now, timeZone } = input;
   const month = monthOf(dayIn(now, timeZone));
   const current = plan.months[month];
   const writingCurrent = plan.changed.includes(month);
+  const intervalMs = (input.heartbeatHours ?? COLLECTION_HEARTBEAT_HOURS) * HOUR_MS;
   const due =
-    current === undefined ||
-    now.getTime() - Date.parse(current.lastCollectedAt ?? current.updatedAt) > COLLECTION_HEARTBEAT_MS;
+    current === undefined || now.getTime() - Date.parse(current.lastCollectedAt ?? current.updatedAt) > intervalMs;
   // Preview shows the heartbeat on planned usage writes without generating idle writes of its own.
   if (!writingCurrent && !(write && due)) return plan;
 
