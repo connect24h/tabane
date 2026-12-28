@@ -39,6 +39,8 @@ const MAX_STATE_BYTES = 1024 * 1024;
 const MAX_NOTIFICATIONS = 5000;
 const STATE_HORIZON_MS = 45 * 24 * 60 * 60 * 1000;
 const MAX_DELIVERIES_PER_CHECK = 20;
+// Delivery holds the state write lock, so one hung channel must give up long before the lock's waiters do.
+const NOTIFICATION_TIMEOUT_MS = 20_000;
 const MAX_WINDOW_PREFIX_LENGTH = 32 + 1 + 50 + 1 + 32; // Source id, ledger window name and optional account label.
 const notificationKey = /^(desktop|webhook|slack|agmsg|herdr)\|(caution|critical|stopped)\|([\s\S]+)$/;
 const legacyKey = /^(desktop|webhook|slack)\|([\s\S]+)$/;
@@ -275,10 +277,10 @@ async function notifyDesktop(message: string, ctx: AppContext): Promise<readonly
   try {
     if (ctx.environment.platform === 'darwin') {
       await ctx.run('osascript', ['-e', `display notification ${JSON.stringify(message)} with title "tabane"`], {
-        timeoutMs: 10_000,
+        timeoutMs: NOTIFICATION_TIMEOUT_MS,
       });
     } else {
-      await ctx.run('notify-send', ['--', 'tabane', message], { timeoutMs: 10_000 });
+      await ctx.run('notify-send', ['--', 'tabane', message], { timeoutMs: NOTIFICATION_TIMEOUT_MS });
     }
     return [];
   } catch (error) {
@@ -297,7 +299,7 @@ async function notifyWebhook(message: string, config: Config, ctx: AppContext): 
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ text, content: text, allowed_mentions: { parse: [] } }),
         redirect: 'error',
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(NOTIFICATION_TIMEOUT_MS),
       });
       if (!response.ok) return [`webhook returned HTTP ${response.status}`];
     }
@@ -324,7 +326,7 @@ async function notifySlack(message: string, slack: SlackConfig, ctx: AppContext)
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({ channel: slack.channel, text }),
       redirect: 'error',
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(NOTIFICATION_TIMEOUT_MS),
     });
     const parsed = slackResponseSchema.safeParse(await response.json().catch(() => null));
     if (parsed.success && !parsed.data.ok && !parsed.data.error.includes(token)) return [`slack: ${parsed.data.error}`];
@@ -343,7 +345,7 @@ async function notifyAgmsg(
   ctx: AppContext,
 ): Promise<readonly string[]> {
   try {
-    await ctx.run('bash', [sendScript, team, from, to, message], { timeoutMs: 10_000 });
+    await ctx.run('bash', [sendScript, team, from, to, message], { timeoutMs: NOTIFICATION_TIMEOUT_MS });
     return [];
   } catch {
     return ['agmsg: command failed'];
@@ -354,7 +356,9 @@ async function notifyAgmsg(
 export async function notifyHerdr(message: string, bin: string, run: AppContext['run']): Promise<readonly string[]> {
   try {
     // herdr 0.9 takes the first argument after `show` as TITLE even when it starts with `--`, so the title goes first.
-    await run(bin, ['notification', 'show', 'tabane', `--body=${message}`, '--sound=request'], { timeoutMs: 10_000 });
+    await run(bin, ['notification', 'show', 'tabane', `--body=${message}`, '--sound=request'], {
+      timeoutMs: NOTIFICATION_TIMEOUT_MS,
+    });
     return [];
   } catch {
     return ['herdr: command failed'];

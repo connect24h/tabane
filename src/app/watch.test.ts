@@ -171,7 +171,7 @@ it('sends the quota alert to agmsg in argument order and deduplicates it on disk
   expect(watch.run).toHaveBeenCalledWith(
     'bash',
     [join(watch.root, '.agents', 'skills', 'agmsg', 'scripts', 'send.sh'), 'team-a', 'tabane', 'worker_1', message],
-    { timeoutMs: 10_000 },
+    { timeoutMs: 20_000 },
   );
   expect((await watch.check([reading])).sent).toEqual([]);
   expect(watch.run).toHaveBeenCalledTimes(1);
@@ -207,7 +207,7 @@ it('sends the quota alert to herdr in argument order and deduplicates it on disk
   expect(watch.run).toHaveBeenCalledExactlyOnceWith(
     'herdr',
     ['notification', 'show', 'tabane', '--body=tabane: claude 5h window 93% (critical)', '--sound=request'],
-    { timeoutMs: 10_000 },
+    { timeoutMs: 20_000 },
   );
   expect((await watch.check([reading], NOW, [stopped])).sent).toEqual([]);
   expect(watch.run).toHaveBeenCalledTimes(1);
@@ -219,7 +219,7 @@ it('passes a dash-prefixed herdr body as one option value', async () => {
   expect(run).toHaveBeenCalledExactlyOnceWith(
     'herdr',
     ['notification', 'show', 'tabane', '--body=-synthetic alert', '--sound=request'],
-    { timeoutMs: 10_000 },
+    { timeoutMs: 20_000 },
   );
 });
 
@@ -236,6 +236,29 @@ it('returns a fixed herdr notification failure for a configured binary', async (
   const result = await watch.check([{ env: 'machine-a', resetsAt: null }]);
   expect(result.errors).toEqual(['herdr: command failed']);
   expect(watch.run.mock.calls[0]?.[0]).toBe(bin);
+});
+
+it('retries a timed-out agmsg command on the next check and still delivers to herdr', async () => {
+  const watch = await watchFixture({ notify: { agmsg, herdr: true } });
+  const reading = { env: 'machine-a', resetsAt: null };
+  const message = 'tabane: claude 5h window 93% (critical)';
+  const commands = () => watch.run.mock.calls.map(([command]) => command);
+  watch.run.mockRejectedValueOnce(Object.assign(new Error('synthetic timeout'), { killed: true, signal: 'SIGKILL' }));
+
+  const first = await watch.check([reading]);
+  expect(first.errors).toEqual(['agmsg: command failed']);
+  expect(first.sent).toEqual([message]);
+  expect(commands()).toEqual(['bash', 'herdr']);
+
+  const retry = await watch.check([reading]);
+  expect(retry.errors).toEqual([]);
+  expect(retry.sent).toEqual([message]);
+  expect(commands()).toEqual(['bash', 'herdr', 'bash']);
+  const options = { timeoutMs: 20_000 };
+  expect(watch.run.mock.calls.map((call) => call[2])).toEqual([options, options, options]);
+
+  expect((await watch.check([reading])).sent).toEqual([]);
+  expect(watch.run).toHaveBeenCalledTimes(3);
 });
 
 it('deduplicates overlapping reset clusters one-to-one across runs', async () => {
@@ -318,14 +341,14 @@ it.each(['window', 'environment'] as const)(
           ]);
     expect.soft(result.sent).toEqual([message]);
     if (process.platform === 'linux') {
-      expect.soft(watch.run).toHaveBeenCalledWith('notify-send', ['--', 'tabane', message], { timeoutMs: 10_000 });
+      expect.soft(watch.run).toHaveBeenCalledWith('notify-send', ['--', 'tabane', message], { timeoutMs: 20_000 });
     } else if (process.platform === 'darwin') {
       expect
         .soft(watch.run)
         .toHaveBeenCalledWith(
           'osascript',
           ['-e', `display notification ${JSON.stringify(message)} with title "tabane"`],
-          { timeoutMs: 10_000 },
+          { timeoutMs: 20_000 },
         );
     } else {
       expect.soft(watch.run).not.toHaveBeenCalled();
