@@ -1,7 +1,7 @@
 // Claude Code session usage is recorded on assistant lines in <projects>/**/*.jsonl.
 // Status-line hooks receive rate_limits on stdin and may persist that object as a snapshot.
 // Origin: Claude Code sessions and status-line input observed in local logs, checked 2026-12-03.
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { idSchema, modelNameSchema, sessionIdSchema } from '../../core/usage.ts';
 import type { Id, LimitSnapshot, LimitWindow, UsageEvent } from '../../core/usage.ts';
@@ -118,16 +118,34 @@ function newestEntry(entries: readonly ClaudeStatusEntry[]): ClaudeStatusEntry |
 }
 
 function profileEntries(
-  entries: readonly ClaudeStatusEntry[],
+  file: ReadonlyMap<string | null, ClaudeStatusEntry>,
   name: Id | undefined,
   shared: boolean,
 ): readonly ClaudeStatusEntry[] {
+  const entries = [...file.values()];
   if (name === undefined) return entries;
   const matching = entries.filter((entry) => entry.account === name);
   if (shared || matching.length > 0) return matching;
-  const legacy =
-    entries.length === 1 ? entries[0] : newestEntry(entries.filter((entry) => entry.account === undefined));
+  // A dedicated top-level snapshot belongs to its profile whatever label it carries. In an
+  // `accounts` file, an entry naming another account stays with that account.
+  const legacy = file.get(null) ?? newestEntry(entries.filter((entry) => entry.account === undefined));
   return legacy === undefined ? [] : [{ ...legacy, account: name }];
+}
+
+function sharedSnapshotPaths(
+  profiles: readonly ClaudeAccountProfile[],
+  sharedPaths: readonly string[],
+): ReadonlySet<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { snapshotPaths } of profiles) {
+    const paths = snapshotPaths.length === 0 ? sharedPaths : snapshotPaths;
+    for (const path of new Set(paths.map((path) => resolve(path)))) {
+      if (seen.has(path)) repeated.add(path);
+      seen.add(path);
+    }
+  }
+  return repeated;
 }
 
 function combineLimits(entries: readonly ClaudeStatusEntry[]): LimitSnapshot {
@@ -183,20 +201,22 @@ async function readLimits(
       ),
     );
   }
+  // A reading without a matching account can identify a profile only when that profile owns the file.
+  const sharedSnapshots = sharedSnapshotPaths(profiles, sharedPaths);
   const entries = profiles.flatMap(({ name, snapshotPaths }) => {
     const multi: ClaudeStatusEntry[] = [];
     const legacy: ClaudeStatusEntry[] = [];
     for (const path of snapshotPaths) {
       const file = files.get(path);
       if (file === undefined) continue;
-      const matching = profileEntries([...file.values()], name, false);
+      const matching = profileEntries(file, name, sharedSnapshots.has(resolve(path)));
       (file.has(null) ? legacy : multi).push(...matching);
     }
     const fallback = newestEntry(legacy);
     if (snapshotPaths.length === 0) {
       for (const path of sharedPaths) {
         const file = files.get(path);
-        if (file !== undefined) multi.push(...profileEntries([...file.values()], name, true));
+        if (file !== undefined) multi.push(...profileEntries(file, name, true));
       }
     }
     return fallback === undefined ? multi : [...multi, fallback];

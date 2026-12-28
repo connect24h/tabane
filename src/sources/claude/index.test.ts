@@ -270,3 +270,69 @@ it('labels dedicated legacy profiles, filters the shared file, and deduplicates 
   const single = await createClaudeSource({ snapshotPaths: [dedicated], account: 'default-profile' }).read(ctx);
   expect(single.limits?.windows[0]).toMatchObject({ account: 'default-profile', usedPercent: 33 });
 });
+
+const snapshot = (used_percentage: number, account?: string) => ({
+  account,
+  observedAt: ctx.now.toISOString(),
+  rate_limits: { five_hour: { used_percentage } },
+});
+
+const fiveHourReadings = (reading: Awaited<ReturnType<ReturnType<typeof createClaudeSource>['read']>>) =>
+  (reading.limits?.windows ?? [])
+    .filter(({ name }) => name === '5h')
+    .map(({ account, usedPercent }) => ({ account, usedPercent }));
+
+it.each(['explicit', 'fallback'])('matches shared snapshots by account with %s paths', async (mode) => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const unlabelled = join(root, 'unlabelled.json');
+  const labelled = join(root, 'labelled.json');
+  await Promise.all([
+    writeFile(unlabelled, JSON.stringify(snapshot(40))),
+    writeFile(labelled, JSON.stringify(snapshot(55, 'beta'))),
+  ]);
+  const aliases = [`${root}/./unlabelled.json`, `${root}/./labelled.json`];
+  const result = await createClaudeSource({
+    snapshotPaths: mode === 'fallback' ? aliases : [],
+    profiles: [
+      { name: 'alpha', projectsDirs: [], snapshotPaths: [unlabelled, labelled] },
+      { name: 'beta', projectsDirs: [], snapshotPaths: mode === 'explicit' ? aliases : [] },
+    ],
+  }).read(ctx);
+  expect(fiveHourReadings(result)).toEqual([{ account: 'beta', usedPercent: 55 }]);
+});
+
+it('treats aliases of a snapshot within one profile as dedicated', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const unlabelled = join(root, 'unlabelled.json');
+  await writeFile(unlabelled, JSON.stringify(snapshot(40)));
+  const dedicated = await createClaudeSource({
+    profiles: [{ name: 'alpha', projectsDirs: [], snapshotPaths: [unlabelled, `${root}/./unlabelled.json`] }],
+  }).read(ctx);
+  expect(fiveHourReadings(dedicated)).toEqual([{ account: 'alpha', usedPercent: 40 }]);
+});
+
+it('keeps another account named in a dedicated accounts file out of the profile', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const other = join(root, 'other.json');
+  const unlabelled = join(root, 'unlabelled.json');
+  const legacy = join(root, 'legacy.json');
+  await Promise.all([
+    writeFile(other, JSON.stringify({ accounts: { 'acct:other': snapshot(80, 'other') } })),
+    writeFile(unlabelled, JSON.stringify({ accounts: { 'cycle:one': snapshot(20) } })),
+    writeFile(legacy, JSON.stringify(snapshot(33, 'legacy-label'))),
+  ]);
+  const result = await createClaudeSource({
+    profiles: [
+      { name: 'alpha', projectsDirs: [], snapshotPaths: [other] },
+      { name: 'beta', projectsDirs: [], snapshotPaths: [unlabelled] },
+      { name: 'gamma', projectsDirs: [], snapshotPaths: [legacy] },
+    ],
+  }).read(ctx);
+  expect(fiveHourReadings(result)).toEqual([
+    { account: 'beta', usedPercent: 20 },
+    { account: 'gamma', usedPercent: 33 },
+  ]);
+});
