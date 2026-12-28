@@ -1,6 +1,6 @@
 import type { BigIntStats } from 'node:fs';
 import { lstat, mkdir, open, readFile, stat, unlink } from 'node:fs/promises';
-import { tmpdir, userInfo } from 'node:os';
+import { tmpdir, uptime, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { z } from 'zod';
@@ -8,12 +8,14 @@ import { TabaneError } from '../core/errors.ts';
 
 const WAIT_MS = 10 * 60_000;
 const STALE_MS = 30 * 60_000;
+const BOOT_MARGIN_MS = 60_000;
 const MAX_BACKOFF_MS = 5_000;
 const ownerSchema = z.object({ pid: z.int().min(1).max(2_147_483_647), startedAt: z.int() });
 
 /** Clock, delay and process information for a storage advisory lock. */
 export interface WriteLockDeps {
   readonly now: () => number;
+  readonly bootTime: () => number;
   readonly sleep: (ms: number) => Promise<void>;
   readonly isPidAlive: (pid: number) => boolean;
   readonly platform: NodeJS.Platform;
@@ -76,7 +78,10 @@ async function staleLock(path: string, deps: WriteLockDeps): Promise<BigIntStats
       // The owner may still be writing the record, or it died between create and write; only age tells.
       return deps.now() - Number(info.mtimeMs) > STALE_MS ? info : undefined;
     }
-    if (deps.now() - owner.startedAt > STALE_MS && !deps.isPidAlive(owner.pid)) return info;
+    if (deps.now() - owner.startedAt <= STALE_MS) return undefined;
+    if (!deps.isPidAlive(owner.pid)) return info;
+    // A reboot can recycle the PID. Allow for clock adjustments near the estimated boot time.
+    if (owner.startedAt < deps.bootTime() - BOOT_MARGIN_MS) return info;
   } catch (error) {
     // The owner may already have released it.
     if (!hasCode(error, 'ENOENT')) throw error;
@@ -109,7 +114,9 @@ async function reapStaleLock(path: string, deps: WriteLockDeps): Promise<boolean
 }
 
 async function acquire(path: string, label: string, overrides: Partial<WriteLockDeps>): Promise<void> {
-  const deps = { now: Date.now, sleep: setTimeout, isPidAlive, platform: process.platform, ...overrides };
+  const now = overrides.now ?? Date.now;
+  const bootTime = () => now() - uptime() * 1000;
+  const deps = { now, bootTime, sleep: setTimeout, isPidAlive, platform: process.platform, ...overrides };
   const elapsedNow = overrides.now ?? (() => performance.now());
   const deadline = elapsedNow() + WAIT_MS;
   let delay = 100;

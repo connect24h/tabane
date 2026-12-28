@@ -182,6 +182,16 @@ describe('git storage lock', () => {
     await expect(readFile(lock)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('takes over a stale lock when the host rebooted and reused the PID', async () => {
+    await writeFile(lock, JSON.stringify({ pid: owner, startedAt: start - 31 * minute }));
+    const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+    const gitLock = { now: () => now, bootTime: () => start - 10 * minute, sleep, isPidAlive: () => true };
+    await openStore({ type: 'git', path: root }, { run, gitLock }).sync('machine-a');
+    expect(now).toBe(start);
+    expect(run).toHaveBeenCalledOnce();
+    expect(await readdir(join(root, '.git'))).toEqual([]);
+  });
+
   it('keeps a replacement lock when several syncs try to take over the same stale lock', async () => {
     await writeFile(lock, JSON.stringify({ pid: owner, startedAt: start - 31 * minute }));
     const runStarted = deferred();
@@ -226,7 +236,7 @@ describe('git storage lock', () => {
     expect(await readdir(join(root, '.git'))).toEqual([]);
   });
 
-  it('waits for an old lock whose owner is alive', async () => {
+  it('waits for an old lock whose owner is alive and started after boot', async () => {
     await writeFile(lock, JSON.stringify({ pid: owner, startedAt: start - 31 * minute }));
     const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
     const isPidAlive = vi.fn(() => true);
@@ -234,7 +244,8 @@ describe('git storage lock', () => {
       expect(run).not.toHaveBeenCalled();
       await unlink(lock);
     });
-    const store = openStore({ type: 'git', path: root }, { run, gitLock: { now: () => now, sleep: wait, isPidAlive } });
+    const gitLock = { now: () => now, bootTime: () => start - 60 * minute, sleep: wait, isPidAlive };
+    const store = openStore({ type: 'git', path: root }, { run, gitLock });
     await store.sync('machine-a');
     expect(isPidAlive).toHaveBeenCalledWith(owner);
     expect(wait).toHaveBeenCalledOnce();
@@ -247,7 +258,7 @@ describe('git storage lock', () => {
     const run = vi.fn<StoreDeps['run']>();
     const store = openStore(
       { type: 'git', path: root },
-      { run, gitLock: { now: () => now, sleep, isPidAlive: () => true } },
+      { run, gitLock: { now: () => now, bootTime: () => start - 60 * minute, sleep, isPidAlive: () => true } },
     );
     await expect(store.publish('machine-a', 'synthetic', [])).rejects.toMatchObject({
       code: 'STORAGE_FAILED',

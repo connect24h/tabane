@@ -63,7 +63,9 @@ With the default 12-hour heartbeat, a threshold below about 14 hours marks idle 
 
 ### Overlapping runs with git storage
 
-Git storage operations acquire a lock file in the clone's `.git` directory. Overlapping runs using the same clone wait for the lock for up to 10 minutes. A run can take over an existing lock when its process has exited and the lock is more than 30 minutes old.
+Git storage operations lock `.git/tabane.lock` in the clone. `tabane watch` locks `watch-state.json.lock` in the local state directory while updating notification state. Each run waits up to 10 minutes for a lock.
+
+Once a lock is more than 30 minutes old, a run can take it over if the recorded PID is gone or if the lock started more than one minute before the host's estimated boot time. The one-minute margin allows for clock adjustments. This recovers locks after a reboot even if another process has reused the PID. A container restart alone can still leave a lock blocked by a reused PID.
 
 ### How fast changes appear
 

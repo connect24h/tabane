@@ -66,6 +66,24 @@ it('retains the original Windows permission error when contention times out', as
   );
 });
 
+it.each([
+  ['exactly thirty minutes old', 30, 10],
+  ['within the clock adjustment margin', 61, 60],
+] as const)('waits for a live PID when a pre-boot lock is %s', async (_label, ageMinutes, uptimeMinutes) => {
+  const root = await lockRoot();
+  const lock = join(root, '.git', 'tabane.lock');
+  const now = Date.parse('2026-12-05T00:00:00Z');
+  const contents = JSON.stringify({ pid: 12345, startedAt: now - ageMinutes * 60_000 });
+  await writeFile(lock, contents);
+  const wait = vi.fn(async () => {
+    expect(await readFile(lock, 'utf8')).toBe(contents);
+    await unlink(lock);
+  });
+  const deps = { now: () => now, bootTime: () => now - uptimeMinutes * 60_000, isPidAlive: () => true, sleep: wait };
+  await withGitLock(root, deps, () => Promise.resolve());
+  expect(wait).toHaveBeenCalledOnce();
+});
+
 async function localLockFixture() {
   const root = await mkdtemp(join(tmpdir(), 'tabane-local-lock-'));
   const storage = join(root, 'storage');

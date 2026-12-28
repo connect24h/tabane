@@ -115,8 +115,13 @@ in `storage-locks` under Tabane's local state directory. Use the same state dire
 and scheduled runs and across containers that share the ledger. During the upgrade, the backends also
 take the legacy temporary-directory lock when its directory is usable by the old version. This coordinates
 with older collections and rclone dashboard downloads that share that temporary directory. Work snapshot
-publication and rclone dashboard downloads hold the storage lock too. Each acquisition waits up to
-10 minutes and can take over a lock more than 30 minutes old when its process has exited.
+publication and rclone dashboard downloads hold the storage lock too.
+
+Storage locks and the `watch-state.json.lock` file protecting notification updates share a 10-minute
+wait limit. A lock older than 30 minutes is eligible for takeover if its PID is gone or its `startedAt`
+precedes the host's estimated boot time (wall clock minus OS uptime) by more than one minute. This
+margin allows for clock adjustments. The boot check handles PID reuse across host reboots and can
+miss PID reuse after a container-only restart.
 
 ## Ledger format
 
