@@ -1,14 +1,20 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import type * as fsPromises from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TabaneError } from '../../core/errors.ts';
 import { parseDeclarativeSource, loadDeclarativeSource, type DeclarativeSourceDefinition } from './definition.ts';
 import { compilePathPattern, findMatchingFiles } from './path-pattern.ts';
 import { createDeclarativeSource, testDeclarativeSource } from './reader.ts';
 import { csvRecords, parseCsv, pick, recordToEvent } from './records.ts';
+
+vi.mock(import('node:fs/promises'), async (importOriginal) => {
+  const fs = await importOriginal();
+  return { ...fs, open: vi.fn(fs.open) };
+});
 
 const SINCE = new Date('2026-12-01T00:00:00Z');
 const NOW = new Date('2026-12-03T12:00:00Z');
@@ -199,6 +205,7 @@ describe('reading files', () => {
     dir = await mkdtemp(join(tmpdir(), 'tabane-declarative-'));
   });
   afterEach(async () => {
+    vi.mocked(open).mockReset();
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -233,6 +240,90 @@ describe('reading files', () => {
       skipped: { 'no-time': 0, 'before-since': 1, 'no-usage': 0 },
     });
     expect(result.sample).toHaveLength(1);
+  });
+
+  it('skips a valid JSONL row over the byte limit and resumes on the next line', async () => {
+    const path = join(dir, 'usage.jsonl');
+    const ts = '2026-12-02T01:00:00Z';
+    const oversized = line(ts, 2, '界'.repeat(12 * 1024 * 1024));
+    await writeFile(path, [line(ts, 1), oversized, line(ts, 3)].join('\n'));
+    const { stats, sample } = await testDeclarativeSource(definition({ path }), time, { homeDir: dir });
+    expect(sample.map((event) => event.tokens.input)).toEqual([1, 3]);
+    expect(stats).toMatchObject({ records: 2, unparseable: 0 });
+  });
+
+  it('destroys the JSONL stream and closes its handle on mid-read abort', async () => {
+    const path = join(dir, 'usage.jsonl');
+    await writeFile(path, (line('2026-12-02T01:00:00Z', 1) + '\n').repeat(4096));
+    const controller = new AbortController();
+    const handle = await open(path, 'r');
+    vi.mocked(open).mockResolvedValueOnce(handle);
+    const createStream = handle.createReadStream.bind(handle);
+    const stream = vi.spyOn(handle, 'createReadStream').mockImplementationOnce((options) => {
+      const input = createStream(options);
+      input.once('data', () => {
+        controller.abort();
+      });
+      return input;
+    });
+    const source = createDeclarativeSource(definition({ path }), { homeDir: dir });
+    await expect(source.read({ ...time, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(stream.mock.results[0]?.value).toMatchObject({ destroyed: true });
+    expect(handle.fd).toBe(-1);
+  });
+
+  it.each(['json', 'csv'])('rejects a %s file swapped for a symlink after discovery', async (format) => {
+    const path = join(dir, 'usage.' + format);
+    const target = join(dir, 'target');
+    await writeFile(path, '');
+    await writeFile(target, format === 'json' ? '[]' : 'ts,usage.in\n');
+    const fs = await vi.importActual<typeof fsPromises>('node:fs/promises');
+    vi.mocked(open).mockImplementationOnce(async (file, flags) => {
+      await rm(path);
+      await symlink(target, path);
+      return fs.open(file, flags);
+    });
+    const { stats } = await testDeclarativeSource(definition({ format, path }), time, { homeDir: dir });
+    expect((await lstat(path)).isSymbolicLink()).toBe(true);
+    expect(stats).toMatchObject({ filesRead: 1, unparseable: 1, records: 0 });
+  });
+
+  it.each(['json', 'csv'])('rejects %s growth beyond the cap after the handle stat', async (format) => {
+    const path = join(dir, 'usage.' + format);
+    await writeFile(path, format === 'json' ? '[]' : 'ts,usage.in\n');
+    const handle = await open(path, 'r');
+    vi.mocked(open).mockResolvedValueOnce(handle);
+    const stat = handle.stat.bind(handle);
+    const reads = vi.spyOn(handle, 'read');
+    vi.spyOn(handle, 'stat').mockImplementationOnce(async () => {
+      const info = await stat();
+      await truncate(path, 64 * 1024 * 1024 + 1);
+      return info;
+    });
+    const { stats } = await testDeclarativeSource(definition({ format, path }), time, { homeDir: dir });
+    expect(stats).toMatchObject({ filesRead: 1, unparseable: 1, records: 0 });
+    // The reader must stop at the extra byte, before an EOF read or a parse failure.
+    expect(reads.mock.settledResults.at(-1)).toMatchObject({ type: 'fulfilled', value: { bytesRead: 1 } });
+    expect(handle.fd).toBe(-1);
+  });
+
+  it.each(['json', 'csv', 'definition'])('propagates cancellation during %s handle cleanup', async (format) => {
+    const path = join(dir, 'usage.' + format);
+    await writeFile(path, JSON.stringify(definition()));
+    const controller = new AbortController();
+    const handle = await open(path, 'r');
+    vi.mocked(open).mockResolvedValueOnce(handle);
+    const close = handle.close.bind(handle);
+    vi.spyOn(handle, 'close').mockImplementationOnce(async () => {
+      await close();
+      controller.abort();
+    });
+    const reading =
+      format === 'definition'
+        ? loadDeclarativeSource(path, controller.signal)
+        : testDeclarativeSource(definition({ format, path }), time, { homeDir: dir, signal: controller.signal });
+    await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
+    expect(handle.fd).toBe(-1);
   });
 
   it('skips files last modified before since', async () => {

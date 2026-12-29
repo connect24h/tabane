@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { link, mkdir, mkdtemp, open, rename, rm, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, mkdtemp, open, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 /** Reads a regular file through one handle, enforcing the cap even if it grows. */
@@ -14,27 +14,41 @@ export async function readBoundedFile(
     readonly signal?: AbortSignal;
   } = {},
 ): Promise<Buffer> {
-  options.signal?.throwIfAborted();
+  const { signal } = options;
+  signal?.throwIfAborted();
   const flags = constants.O_RDONLY | constants.O_NONBLOCK | (options.noFollow === true ? constants.O_NOFOLLOW : 0);
   const handle = await open(path, platform === 'win32' ? 'r' : flags);
+  const chunks: Buffer[] = [];
+  let size = 0;
   try {
     const info = await handle.stat();
+    signal?.throwIfAborted();
     if (!info.isFile() || info.size > maxBytes) throw new Error('Invalid file size or type');
+    if (platform === 'win32' && options.noFollow) {
+      // Windows lacks O_NOFOLLOW. Verify the directory entry against the open file.
+      const entry = await lstat(path);
+      if (!entry.isFile() || entry.dev !== info.dev || entry.ino !== info.ino) throw new Error('Invalid file');
+    }
     options.checkMode?.(info.mode);
 
-    const buffer = Buffer.alloc(maxBytes + 1);
-    let size = 0;
-    while (size <= maxBytes) {
-      options.signal?.throwIfAborted();
-      const { bytesRead } = await handle.read(buffer, size, Math.min(buffer.length - size, 256 * 1024), null);
-      options.signal?.throwIfAborted();
-      if (bytesRead === 0) return buffer.subarray(0, size);
+    // Probe one extra byte for growth without reserving the entire cap for small files.
+    const chunkSize = Math.min(256 * 1024, Math.max(4096, info.size + 1));
+    for (;;) {
+      signal?.throwIfAborted();
+      const length = Math.min(chunkSize, maxBytes - size + 1);
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, null);
+      signal?.throwIfAborted();
+      if (bytesRead === 0) break;
       size += bytesRead;
+      if (size > maxBytes) throw new Error('Invalid file size');
+      chunks.push(buffer.subarray(0, bytesRead));
     }
-    throw new Error('Invalid file size');
   } finally {
     await handle.close();
   }
+  signal?.throwIfAborted();
+  return chunks.length === 1 && chunks[0] ? chunks[0] : Buffer.concat(chunks, size);
 }
 
 /** Reads a regular UTF-8 file within the specified size limit. */

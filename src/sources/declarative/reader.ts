@@ -103,12 +103,13 @@ async function scan(
         if (Array.isArray(list)) list.forEach(add);
         else unparseable++;
       }
-    } catch (error) {
-      if (signal.aborted) throw error;
+    } catch {
+      signal.throwIfAborted();
       unparseable++; // the file vanished or became unreadable while we read it
     }
   }
 
+  signal.throwIfAborted();
   return { filesMatched: files.length, filesRead, filesTooLarge, records, unparseable, events, skipped };
 }
 

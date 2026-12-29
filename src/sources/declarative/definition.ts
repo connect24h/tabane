@@ -103,6 +103,7 @@ export async function loadDeclarativeSource(file: string, signal?: AbortSignal):
     signal?.throwIfAborted();
     throw new TabaneError('SOURCE_INVALID', `Cannot read source definition ${file}`);
   }
+  signal?.throwIfAborted();
   let raw: unknown;
   try {
     raw = JSON.parse(text);
