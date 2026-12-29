@@ -8,6 +8,7 @@ import { findFiles, readJsonFile } from '../files.ts';
 import {
   isValidEventTimestamp,
   withDroppedEvents,
+  withUnreadableDatabases,
   type Source,
   type SourceContext,
   type SourceReading,
@@ -27,13 +28,19 @@ const rowSchema = z.object({
   metadata: z.instanceof(Uint8Array).nullable(),
 });
 
+/** How long SQLite waits for a lock. The wait blocks the event loop, so it stays short. */
+const BUSY_TIMEOUT_MS = 250;
+
 async function readDatabase(path: string, ctx: SourceContext): Promise<SourceReading> {
   const { DatabaseSync } = await import('node:sqlite');
   let database: InstanceType<typeof DatabaseSync> | null = null;
   const events: UsageEvent[] = [];
   let droppedEvents = 0;
+  let unreadable = false;
   try {
     database = new DatabaseSync(path, { readOnly: true });
+    // The DatabaseSync `timeout` option may be missing in Node 22.13, the oldest supported release.
+    database.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     const hasSteps = database.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'steps'").get();
     const rows = database.prepare(
       hasSteps
@@ -43,7 +50,12 @@ async function readDatabase(path: string, ctx: SourceContext): Promise<SourceRea
     for (const row of rows.iterate()) {
       ctx.signal.throwIfAborted();
       const parsed = rowSchema.safeParse(row);
-      if (!parsed.success || !parsed.data.data) continue;
+      if (!parsed.success) {
+        // The columns exist but no longer hold blobs, so this row's usage cannot be decoded.
+        unreadable = true;
+        continue;
+      }
+      if (!parsed.data.data) continue;
       const tokens = decodeAgyUsage(parsed.data.data);
       if (tokens === null) continue;
       const at = parsed.data.metadata === null ? null : decodeAgyStepTime(parsed.data.metadata);
@@ -51,12 +63,14 @@ async function readDatabase(path: string, ctx: SourceContext): Promise<SourceRea
       else if (at >= ctx.since) events.push({ at, model: 'agy', tokens, costUsd: null });
     }
   } catch {
-    // A live CLI database can be locked, incomplete, or use a newer schema.
+    // A live CLI database can be locked, incomplete, or use a newer schema. Report only the fact:
+    // SQLite messages and file names can identify conversations.
     ctx.signal.throwIfAborted();
+    unreadable = true;
   } finally {
     database?.close();
   }
-  return withDroppedEvents({ events }, droppedEvents);
+  return withUnreadableDatabases(withDroppedEvents({ events }, droppedEvents), unreadable ? 1 : 0);
 }
 
 export interface AgyAccountProfile {
@@ -92,6 +106,7 @@ const TOKEN_NOTE = 'Token counts are estimates read from the record structure';
 
 async function readEvents(baseDirs: readonly string[], ctx: SourceContext): Promise<SourceReading> {
   let droppedEvents = 0;
+  let unreadableDatabases = 0;
   const events: UsageEvent[] = [];
   for (const baseDir of new Set(baseDirs)) {
     const files = await findFiles(
@@ -107,9 +122,10 @@ async function readEvents(baseDirs: readonly string[], ctx: SourceContext): Prom
       const reading = await readDatabase(file, ctx);
       events.push(...reading.events);
       droppedEvents += reading.droppedEvents ?? 0;
+      unreadableDatabases += reading.unreadableDatabases ?? 0;
     }
   }
-  return withDroppedEvents({ events }, droppedEvents);
+  return withUnreadableDatabases(withDroppedEvents({ events }, droppedEvents), unreadableDatabases);
 }
 
 function newestEntry(entries: readonly AgyStatusEntry[]): AgyStatusEntry | undefined {

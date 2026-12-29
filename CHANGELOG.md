@@ -35,6 +35,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- agy: conversation databases that cannot be read (locked, damaged or an unknown schema) are counted, and
+  `collect`, `preview` and `doctor` warn that usage may be missing instead of skipping them silently. Reads
+  wait briefly for a lock, and `collect --json` and `status --json` gain `unreadableDatabases`.
 - `tabane watch --ledger`: a check that started before a machine went stale and finished after the stop was
   announced no longer erases that notification, so the same stop is not announced again. `watch-state.json`
   gains an optional `observed` map with the time of the announcing observation.

@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -1126,6 +1126,33 @@ describe('CLI', () => {
       claude: { 'synthetic-claude': { input: 17, events: 1 } },
       codex: { codex: { input: 23, events: 1 } },
     });
+  });
+
+  it('warns about unreadable agy databases in collect and doctor without identifying them', async () => {
+    await init();
+    expect((await invoke(['doctor'])).stdout).toContain('ok  sources: all enabled sources read without error');
+    const conversations = join(home, '.gemini', 'antigravity-cli', 'conversations');
+    await mkdir(conversations, { recursive: true });
+    for (const name of ['synthetic-one.db', 'synthetic-two.db']) {
+      await writeFile(join(conversations, name), 'invalid database');
+      await utimes(join(conversations, name), ctx.now(), ctx.now());
+    }
+    const warning = 'agy: 2 databases could not be read; some usage may be missing\n';
+
+    const collected = await invoke(['collect', '--no-publish']);
+    expect(collected.code, collected.stderr).toBe(0);
+    expect(collected.stderr).toContain(`Warning: ${warning}`);
+    const json = await invoke(['collect', '--no-publish', '--json']);
+    expect(JSON.parse(json.stdout)).toMatchObject({ failures: [], droppedEvents: {}, unreadableDatabases: { agy: 2 } });
+    const doctor = await invoke(['doctor']);
+    expect(doctor.code).toBe(0);
+    expect(doctor.stdout).toContain(`warn  source ${warning}`);
+    expect(doctor.stdout).not.toContain('ok  sources');
+    for (const { stdout, stderr } of [collected, json, doctor]) {
+      expect(stdout + stderr).not.toMatch(/synthetic-|conversations|not a database/);
+    }
+    // Quota windows do not come from these databases, so status keeps its exit code.
+    expect((await invoke(['status'])).code).toBe(0);
   });
 
   it('prints source read failures as warnings while collection succeeds', async () => {

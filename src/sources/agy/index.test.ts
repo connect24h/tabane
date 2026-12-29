@@ -56,6 +56,15 @@ function database(path: string, at: Date | null = ctx.now): void {
   }
 }
 
+function execute(path: string, sql: string): void {
+  const db = new DatabaseSync(path);
+  try {
+    db.exec(sql);
+  } finally {
+    db.close();
+  }
+}
+
 it('uses the matching SQLite step timestamp instead of conversation history', async () => {
   const root = await setup();
   database(join(root, 'conversations/recent.db'), since);
@@ -78,7 +87,61 @@ it('uses the matching SQLite step timestamp instead of conversation history', as
   expect(result.events).toEqual([
     { at: since, model: 'agy', tokens: { input: 12, cachedInput: 5, cacheWrite: 0, output: 9 }, costUsd: null },
   ]);
+  expect(result.unreadableDatabases).toBe(1);
   expect(result.limits?.notes).toContain('Token counts are estimates read from the record structure');
+});
+
+const validEvent = {
+  at: ctx.now,
+  model: 'agy',
+  tokens: { input: 12, cachedInput: 5, cacheWrite: 0, output: 9 },
+  costUsd: null,
+};
+
+it.each([
+  { name: 'a missing table', sql: 'ALTER TABLE gen_metadata RENAME TO generations' },
+  { name: 'a renamed column', sql: 'ALTER TABLE gen_metadata RENAME COLUMN data TO payload' },
+  { name: 'usage no longer stored as a blob', sql: "UPDATE gen_metadata SET data = '{}'" },
+])('counts a database with $name as unreadable and keeps reading the others', async ({ sql }) => {
+  const root = await setup();
+  const path = join(root, 'conversations/changed.db');
+  database(path);
+  execute(path, sql);
+  database(join(root, 'conversations/valid.db'));
+  const result = await createAgySource({ baseDir: root }).read(ctx);
+  expect(result.events).toEqual([validEvent]);
+  expect(result.unreadableDatabases).toBe(1);
+  expect(result.droppedEvents).toBeUndefined();
+});
+
+it('counts an exclusively locked database as unreadable until the lock is released', async () => {
+  const root = await setup();
+  const path = join(root, 'conversations/locked.db');
+  database(path);
+  database(join(root, 'conversations/valid.db'));
+  const source = createAgySource({ baseDir: root });
+  const writer = new DatabaseSync(path);
+  try {
+    writer.exec('BEGIN EXCLUSIVE');
+    const locked = await source.read(ctx);
+    expect(locked.events).toEqual([validEvent]);
+    expect(locked.unreadableDatabases).toBe(1);
+    writer.exec('ROLLBACK');
+  } finally {
+    writer.close();
+  }
+  const released = await source.read(ctx);
+  expect(released.events).toEqual([validEvent, validEvent]);
+  expect(released.unreadableDatabases).toBeUndefined();
+});
+
+it('rejects with the abort reason instead of counting an unreadable database', async () => {
+  const root = await setup();
+  await writeFile(join(root, 'conversations/broken.db'), 'invalid database');
+  const controller = new AbortController();
+  const reading = createAgySource({ baseDir: root }).read({ ...ctx, signal: controller.signal });
+  controller.abort(new Error('synthetic abort'));
+  await expect(reading).rejects.toThrow('synthetic abort');
 });
 
 it('skips usage without a step timestamp rather than moving it with the database mtime', async () => {

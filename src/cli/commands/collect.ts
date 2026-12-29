@@ -4,11 +4,22 @@ import { loadAppConfig } from '../../app/config.ts';
 import { parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
 
+/** Describes databases that sources could not read, by count only: no file names, paths or SQLite messages. */
+export function unreadableDatabaseWarnings(counts: CollectResult['unreadableDatabases']): readonly string[] {
+  return Object.entries(counts).map(
+    ([id, count]) =>
+      `${id}: ${count} ${count === 1 ? 'database' : 'databases'} could not be read; some usage may be missing`,
+  );
+}
+
 /** Reports individual source failures as warnings without failing the collection. */
 export function printCollectionWarnings(result: CollectResult, io: CliIO): void {
   for (const failure of result.failures) io.stderr.write(`Warning: ${failure.id}: ${failure.error}\n`);
   for (const [id, count] of Object.entries(result.droppedEvents)) {
     io.stderr.write(`Warning: ${id}: dropped ${count} events with invalid timestamps\n`);
+  }
+  for (const warning of unreadableDatabaseWarnings(result.unreadableDatabases)) {
+    io.stderr.write(`Warning: ${warning}\n`);
   }
   for (const problem of result.problems) io.stderr.write(`Warning: ${problem}\n`);
 }
@@ -33,8 +44,10 @@ export async function collectCommand(args: readonly string[], io: CliIO): Promis
     reencrypt: values.reencrypt === true,
   });
   if (values.json) {
-    const { changed, written, published, failures, problems, droppedEvents } = result;
-    io.stdout.write(JSON.stringify({ changed, written, published, failures, problems, droppedEvents }) + '\n');
+    const { changed, written, published, failures, problems, droppedEvents, unreadableDatabases } = result;
+    io.stdout.write(
+      JSON.stringify({ changed, written, published, failures, problems, droppedEvents, unreadableDatabases }) + '\n',
+    );
     return 0;
   }
   io.stdout.write(

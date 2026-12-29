@@ -86,6 +86,8 @@ interface SourceContext {
 interface SourceReading {
   readonly events: readonly UsageEvent[];
   readonly limits?: LimitSnapshot;
+  readonly droppedEvents?: number; // records discarded for an invalid timestamp
+  readonly unreadableDatabases?: number; // databases whose usage may be missing from events
 }
 ```
 
@@ -93,7 +95,9 @@ Adding a built-in source means adding a folder under `sources/` with the reader,
 and tests, a switch in the config schema, and one entry in `app/sources.ts`, which builds the
 enabled sources. `read()` may throw; the collector
 turns each result into a `SourceOutcome` value, reports failures and continues with the other
-sources, so one broken CLI never stops the daily run or erases its own history.
+sources, so one broken CLI never stops the daily run or erases its own history. When only some of a
+source's databases fail, the reading keeps the usable events and counts the failed databases in
+`unreadableDatabases`. `collect` and `doctor` show that count without file names, paths or SQLite messages.
 
 ## Data flow of `tabane collect`
 

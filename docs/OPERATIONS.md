@@ -492,7 +492,7 @@ tabane doctor
 2. **Keys**: checks that `encryption.identityFile` and `dashboard.identityFile` (when set) are regular files readable only by your user (`chmod 600` or `400` on POSIX).
 3. **Notification secrets**: when `notify.webhookUrlFile` or `notify.slack.botTokenFile` is set, warns if the file is missing or accessible by group or others. These files only affect `tabane watch`, so the result is a warning.
 4. **Storage**: verifies `storage.path` exists, is a directory, and is writable.
-5. **Sources**: runs a local status read across enabled sources other than OpenRouter and reports per-source failures as warnings.
+5. **Sources**: runs a local status read across enabled sources other than OpenRouter and reports per-source failures as warnings. For agy it also warns how many of the conversation databases changed in the last 24 hours could not be read (locked, damaged or an unknown schema). `tabane collect` prints the same warning for the period it recounts.
 
 Exit code is `0` when config, keys, and storage pass (even if a notification secret or an optional source warns), and `1` on any `fail`.
 

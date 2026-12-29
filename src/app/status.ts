@@ -8,6 +8,7 @@ import { observationDate } from '../core/limit-cycles.ts';
 import { labelLimitSnapshot } from '../core/ledger/account-aliases.ts';
 import { LEDGER_VERSION, type LedgerMonth } from '../core/ledger/schema.ts';
 import { addDays, dayIn, monthOf } from '../core/time.ts';
+import type { Id } from '../core/usage.ts';
 import type { AppContext } from './context.ts';
 import { readLedgerMonths } from './ledger-data.ts';
 import { readSources } from './read-sources.ts';
@@ -19,6 +20,8 @@ export interface LocalStatus {
   readonly windows: readonly AccountWindow[];
   /** Source and ledger read failures */
   readonly failures: readonly string[];
+  /** Databases per source that could not be read completely; quota windows do not depend on them */
+  readonly unreadableDatabases: Readonly<Record<Id, number>>;
   /** true when any window is at or above the warning threshold */
   readonly warning: boolean;
 }
@@ -39,11 +42,15 @@ export async function localStatus(
 
   const months: LedgerMonth[] = [];
   const failures: string[] = [...built.problems];
+  const unreadableDatabases: Record<Id, number> = {};
   const aliases = config.accountAliases[config.env];
   for (const outcome of outcomes) {
     if (!outcome.ok) {
       failures.push(`${outcome.id}: ${outcome.error}`);
       continue;
+    }
+    if (outcome.reading.unreadableDatabases !== undefined) {
+      unreadableDatabases[outcome.id] = outcome.reading.unreadableDatabases;
     }
     if (outcome.reading.limits === undefined) continue;
     const snapshot = labelLimitSnapshot(outcome.reading.limits, aliases?.[outcome.id]);
@@ -96,6 +103,7 @@ export async function localStatus(
     ...(ledgerState && { ledgerState }),
     windows,
     failures,
+    unreadableDatabases,
     warning: windows.some((w) => w.level === 'warning'),
   };
 }

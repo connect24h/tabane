@@ -6,6 +6,7 @@ import { errorMessage } from '../../core/errors.ts';
 import { parseOptions } from '../args.ts';
 import { printError } from '../errors.ts';
 import type { CliIO } from '../io.ts';
+import { unreadableDatabaseWarnings } from './collect.ts';
 
 /** Applies the rule used when reading keys and secrets: no access for group or others (600 and 400 both pass). */
 async function checkPrivateFile(path: string, label: string, problem: 'fail' | 'warn', io: CliIO): Promise<boolean> {
@@ -67,8 +68,9 @@ export async function doctorCommand(args: readonly string[], io: CliIO): Promise
   }
   try {
     const status = await localStatus(config, io.context);
-    for (const failure of status.failures) io.stdout.write(`warn  source ${failure}\n`);
-    if (status.failures.length === 0) io.stdout.write('ok  sources: all enabled sources read without error\n');
+    const warnings = [...status.failures, ...unreadableDatabaseWarnings(status.unreadableDatabases)];
+    for (const warning of warnings) io.stdout.write(`warn  source ${warning}\n`);
+    if (warnings.length === 0) io.stdout.write('ok  sources: all enabled sources read without error\n');
   } catch (error) {
     io.stdout.write(`fail  sources: ${errorMessage(error)}\n`);
     failed = true;
