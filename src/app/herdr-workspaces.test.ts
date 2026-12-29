@@ -122,6 +122,19 @@ describe('captureHerdrWorkspaces', () => {
     expect(JSON.parse(await readFile(cachePath, 'utf8'))).toEqual([newerSaved, mapping(1, 'Build'), atCutoff]);
   });
 
+  it('keeps valid cached mappings alongside invalid entries during fallback and refresh', async () => {
+    const { cachePath, capture, run, seedCache } = await workspaceFixture();
+    const saved = mapping(1, 'Saved', cutoff);
+    await seedCache([{ ...mapping(2, 'Invalid'), source: 'unknown' }, saved]);
+
+    expect(await capture()).toEqual(new Map([[`codex:${sessionId(1)}`, 'Saved']]));
+
+    run.mockResolvedValueOnce(snapshot([agent('codex', 3)]));
+    await capture();
+
+    expect(JSON.parse(await readFile(cachePath, 'utf8'))).toEqual([mapping(3, 'Build'), saved]);
+  });
+
   it('keeps only the 5000 newest mappings after merging', async () => {
     const { capture, run, seedCache } = await workspaceFixture();
     const saved = Array.from({ length: 5000 }, (_, index) => mapping(index, 'Saved', cutoff + index));

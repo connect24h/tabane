@@ -40,7 +40,7 @@ const mappingSchema = z.object({
   label: workspaceLabelSchema,
   seenAt: z.number().int().nonnegative(),
 });
-const stateSchema = z.array(mappingSchema).max(MAX_MAPPINGS);
+const stateSchema = z.array(z.unknown()).max(MAX_MAPPINGS);
 type Mapping = z.infer<typeof mappingSchema>;
 
 function workspaceLabel(raw: string): string | undefined {
@@ -69,7 +69,13 @@ function mappingsOf(snapshot: Snapshot, seenAt: number): Map<string, Mapping> {
 async function readMappings(path: string, platform: string): Promise<readonly Mapping[]> {
   try {
     const text = await readSecretFile(path, platform, MAX_STATE_BYTES);
-    return stateSchema.safeParse(JSON.parse(text)).data ?? [];
+    const entries = stateSchema.safeParse(JSON.parse(text)).data ?? [];
+    const mappings: Mapping[] = [];
+    for (const entry of entries) {
+      const parsed = mappingSchema.safeParse(entry);
+      if (parsed.success) mappings.push(parsed.data);
+    }
+    return mappings;
   } catch {
     return [];
   }
