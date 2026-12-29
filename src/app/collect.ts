@@ -130,11 +130,9 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const timeZone = recordedZone ?? config.timeZone;
   const agyHistory = agyStepHistory(existing);
   const agySince = startOfDay(agyHistory.start, timeZone);
-  // A heartbeat-only ledger still needs an initial backfill when logs become available.
-  const firstRun = Object.values(existing).every(
-    (month) => Object.keys(month.days).length === 0 && Object.keys(month.limits).length === 0,
-  );
-  const since = firstRun || run.backfill === true ? new Date(0) : startOfDay(recountStart(now, timeZone), timeZone);
+  // Heartbeats and limits can arrive before the first usage logs.
+  const hasUsage = Object.values(existing).some((month) => Object.keys(month.days).length > 0);
+  const since = !hasUsage || run.backfill === true ? new Date(0) : startOfDay(recountStart(now, timeZone), timeZone);
 
   const [built, workspaceLabels] = await Promise.all([
     buildSources(config, ctx, { writeState: write, timeZone }),

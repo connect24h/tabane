@@ -346,6 +346,28 @@ describe('collect heartbeat', () => {
     expect(result.changed).toEqual(['2026-11']);
     expect(result.months['2026-11']?.days['2026-11-01']?.claude?.['synthetic-model']?.input).toBe(1);
   });
+
+  it('backfills after a limits-only collect and resumes the 14-day recount once usage is stored', async () => {
+    const snapshot = join(root, 'claude-status.json');
+    await writeFile(
+      snapshot,
+      JSON.stringify({
+        observedAt: now.toISOString(),
+        rate_limits: { seven_day: { used_percentage: 23, resets_at: '2026-12-08T00:00:00Z' } },
+      }),
+    );
+    const first = await runCollect({ sources: { ...disabledSources, claude: { snapshot } } });
+    expect(first.months['2026-12']?.days).toEqual({});
+    expect(first.months['2026-12']?.limits['2026-12-03']?.claude).toMatchObject([{ usedPercent: 23 }]);
+
+    await writeClaudeLog(['2026-11-03T12:00:00Z']);
+    const second = await runCollect();
+    expect(second.months['2026-11']?.days['2026-11-03']?.claude?.['synthetic-model']?.input).toBe(1);
+    expect(second.months['2026-12']?.limits).toEqual(first.months['2026-12']?.limits);
+
+    await runCollect();
+    expect(vi.mocked(readSources).mock.lastCall?.[1].since).toEqual(new Date('2026-11-20T00:00:00Z'));
+  });
 });
 
 it.each([
