@@ -153,6 +153,38 @@ it.each(['primary', 'secondary'] as const)(
   },
 );
 
+it('keeps the last known model, daily deltas and rate limits when the model field is invalid', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  const beforeMidnight = '2026-01-02T23:59:00.000Z';
+  await writeFile(
+    join(root, 'rollout-invalid-model.jsonl'),
+    [
+      JSON.stringify({ type: 'turn_context', payload: { model: 'synthetic-model' } }),
+      JSON.stringify({
+        timestamp: beforeMidnight,
+        payload: {
+          type: 'token_count',
+          model: 123,
+          info: { total_token_usage: { input_tokens: 30 } },
+          rate_limits: { primary: { used_percent: 40, window_minutes: 300 } },
+        },
+      }),
+      JSON.stringify({
+        timestamp: ctx.now.toISOString(),
+        payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 50 } } },
+      }),
+    ].join('\n'),
+  );
+
+  const result = await createCodexSource({ sessionsDir: root }).read(ctx);
+  expect(result.events.map(({ at, model, tokens }) => [at.toISOString(), model, tokens.input])).toEqual([
+    [beforeMidnight, 'synthetic-model', 30],
+    [ctx.now.toISOString(), 'synthetic-model', 20],
+  ]);
+  expect(result.limits?.windows).toEqual([{ name: '5h', usedPercent: 40, resetsAt: null, observedAt: beforeMidnight }]);
+});
+
 it('keeps valid rate limits when cumulative token usage is invalid', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
   roots.push(root);

@@ -48,7 +48,7 @@ const lineSchema = z.object({
   payload: z
     .object({
       type: z.string().nullish(),
-      model: modelNameSchema.nullish(),
+      model: modelNameSchema.nullish().catch(undefined),
       // A malformed token total or rate limit should not discard the other reading.
       info: z.object({ total_token_usage: totalsSchema.nullish() }).nullish().catch(undefined),
       rate_limits: limitsSchema.nullish().catch(undefined),
