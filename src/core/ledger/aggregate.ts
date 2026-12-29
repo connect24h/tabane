@@ -1,4 +1,4 @@
-import { TabaneError } from '../errors.ts';
+import { errorMessage, TabaneError } from '../errors.ts';
 import { describeIssues } from '../issues.ts';
 import { dayIn } from '../time.ts';
 import { storableModelName } from '../rules.ts';
@@ -60,4 +60,42 @@ export function aggregateDays(eventsBySource: ReadonlyMap<Id, readonly UsageEven
     throw new TabaneError('SOURCE_INVALID', `Invalid daily totals: ${describeIssues(parsed.error.issues).join(', ')}`);
   }
   return parsed.data;
+}
+
+/** Daily totals of the sources that fit the ledger, and why each other source was left out. */
+export interface SourceAggregation {
+  readonly days: LedgerDays;
+  /** Source id → reason; none of that source's days are counted, so its recorded history stays. */
+  readonly rejected: ReadonlyMap<Id, string>;
+}
+
+/**
+ * Sums each source separately, so one whose totals the ledger cannot hold (too many models in a
+ * day, a token overflow) is left out whole while the others are still counted.
+ */
+export function aggregateSources(
+  eventsBySource: ReadonlyMap<Id, readonly UsageEvent[]>,
+  timeZone: string,
+): SourceAggregation {
+  const sourcesByDay = new Map<string, [Id, ModelDays][]>();
+  const rejected = new Map<Id, string>();
+  for (const [source, events] of eventsBySource) {
+    let counted: LedgerDays;
+    try {
+      counted = aggregateDays(new Map([[source, events]]), timeZone);
+    } catch (error) {
+      if (!(error instanceof TabaneError) || error.code !== 'SOURCE_INVALID') throw error;
+      rejected.set(source, errorMessage(error));
+      continue;
+    }
+    for (const [day, sources] of Object.entries(counted)) {
+      const models = sources[source];
+      if (models === undefined) continue;
+      const entries = sourcesByDay.get(day) ?? [];
+      entries.push([source, models]);
+      sourcesByDay.set(day, entries);
+    }
+  }
+  const days = Object.fromEntries([...sourcesByDay].map(([day, sources]) => [day, Object.fromEntries(sources)]));
+  return { days, rejected };
 }

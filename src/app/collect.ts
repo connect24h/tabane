@@ -4,7 +4,7 @@
 import { basename } from 'node:path';
 import type { Config } from '../config/schema.ts';
 import { labelLimitSnapshot } from '../core/ledger/account-aliases.ts';
-import { aggregateDays } from '../core/ledger/aggregate.ts';
+import { aggregateSources } from '../core/ledger/aggregate.ts';
 import { mergeLedger, recountStart, withCollectionHeartbeat } from '../core/ledger/merge.ts';
 import type { LedgerMonth } from '../core/ledger/schema.ts';
 import { aggregateWorkspaces } from '../core/ledger/workspaces.ts';
@@ -32,7 +32,7 @@ export interface CollectOptions {
   readonly reencrypt?: boolean;
 }
 
-/** A source read failure whose recorded history remains intact. */
+/** A source that could not be read or counted; its recorded history remains intact. */
 export interface SourceFailure {
   readonly id: Id;
   readonly error: string;
@@ -167,17 +167,27 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
     );
     if (outcome.reading.droppedEvents !== undefined) droppedEvents[outcome.id] = outcome.reading.droppedEvents;
     if (outcome.reading.limits === undefined) continue;
-    const snapshot = labelLimitSnapshot(outcome.reading.limits, aliases?.[outcome.id]);
+    limits.set(outcome.id, labelLimitSnapshot(outcome.reading.limits, aliases?.[outcome.id]));
+  }
+
+  // Totals the ledger cannot hold fail that source alone, like a failed read: the other sources are
+  // still written, and nothing from the rejected one (usage, workspaces, quotas) is merged.
+  const { days: counted, rejected } = aggregateSources(events, timeZone);
+  for (const [id, error] of rejected) {
+    failures.push({ id, error });
+    events.delete(id);
+    limits.delete(id);
+  }
+  for (const [id, snapshot] of limits) {
     if (snapshot.windows.some((window) => window.account === undefined && window.usedPercent !== null)) {
-      problems.push(`${outcome.id}: quota account label is missing; set accountAliases or name the source profiles`);
+      problems.push(`${id}: quota account label is missing; set accountAliases or name the source profiles`);
     }
-    limits.set(outcome.id, snapshot);
   }
 
   const merged = mergeLedger({
     existing,
     env: config.env,
-    counted: aggregateDays(events, timeZone),
+    counted,
     ...(recipients !== null && workspaceLabels !== undefined
       ? { workspaces: aggregateWorkspaces(events, workspaceLabels, timeZone) }
       : {}),

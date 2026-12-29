@@ -445,6 +445,44 @@ it.each([
   );
 });
 
+it('saves other sources and keeps recorded history when one plugin exceeds the daily model limit', async () => {
+  const day = '2026-12-03';
+  const at = `${day}T10:00:00Z`;
+  // Plugins inside the storage folder are refused, so they live beside it.
+  const pluginDir = await mkdtemp(join(tmpdir(), 'tabane-collect-plugin-'));
+  const writePlugin = async (name: string, models: number, limits = '') => {
+    const file = join(pluginDir, name);
+    const code = `export default { id: 'many-models', read: () => ({
+      events: Array.from({ length: ${models} }, (_, i) => ({ at: '${at}', model: 'm-' + i, tokens: { input: 7 } })),
+      ${limits}
+    }) };`;
+    await writeFile(file, code, { mode: 0o600 });
+    return file;
+  };
+  try {
+    await writeClaudeLog([at]);
+    await runCollect({ plugins: [await writePlugin('within-limit.mjs', 1)] });
+    const before = ledgerMonthSchema.parse(JSON.parse(await readCurrentMonth()));
+    expect(before.days[day]?.claude?.['synthetic-model']?.input).toBe(1);
+    expect(before.days[day]?.['many-models']?.['m-0']?.input).toBe(7);
+
+    await writeClaudeLog([at, at, at]);
+    const limits = `limits: { observedAt: '${at}', windows: [{ name: 'daily', usedPercent: 40 }] },`;
+    const result = await runCollect({ plugins: [await writePlugin('over-limit.mjs', 501, limits)] });
+
+    expect(result.failures.map(({ id }) => id)).toEqual(['many-models']);
+    expect(result.failures[0]?.error).toContain('too many models');
+    expect(result.written).toHaveLength(1);
+    const after = ledgerMonthSchema.parse(JSON.parse(await readCurrentMonth()));
+    expect(after.days[day]?.claude?.['synthetic-model']?.input).toBe(3);
+    expect(after.days[day]?.['many-models']).toEqual(before.days[day]?.['many-models']);
+    expect(after.limits[day]?.['many-models']).toBeUndefined();
+    expect(result.problems).toEqual([]);
+  } finally {
+    await rm(pluginDir, { recursive: true, force: true });
+  }
+});
+
 it.each(['EIO', 'ENOENT'])('preserves Claude usage and recounts Codex when a Claude log reports %s', async (code) => {
   const timestamp = '2026-12-03T10:00:00Z';
   await writeClaudeLog([timestamp, timestamp]);

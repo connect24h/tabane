@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LimitSnapshot, LimitWindow, UsageEvent } from '../usage.ts';
-import { aggregateDays } from './aggregate.ts';
+import { aggregateDays, aggregateSources } from './aggregate.ts';
 import { mergeLedger, recountStart, type MergeInput } from './merge.ts';
 import { MAX_LIMIT_WINDOWS, ledgerMonthSchema, type LedgerDays, type LedgerMonth, type ModelDay } from './schema.ts';
 import { serializeMonth } from './serialize.ts';
@@ -105,6 +105,24 @@ describe('aggregateDays', () => {
     expect(() => aggregateDays(new Map([['codex', events]]), TZ)).toThrow(
       expect.objectContaining({ code: 'SOURCE_INVALID' }),
     );
+  });
+
+  it('counts the other sources when one source exceeds the model limit', () => {
+    const tooMany = Array.from({ length: 501 }, (_, i) => event(NOW.toISOString(), `m-${i}`, 1));
+    const eventsBySource = new Map([
+      ['claude', [event('2026-12-02T14:59:00Z', 'opus', 10), event(NOW.toISOString(), 'opus', 20)]],
+      // One valid day does not rescue the source: a partial recount must not replace its history.
+      ['plugin', [event('2026-12-02T14:59:00Z', 'm-0', 3), ...tooMany]],
+      ['codex', [event(NOW.toISOString(), 'gpt', 5)]],
+    ]);
+    const { days, rejected } = aggregateSources(eventsBySource, TZ);
+    expect(days).toEqual({
+      '2026-12-02': { claude: { opus: usage(10) } },
+      '2026-12-03': { claude: { opus: usage(20) }, codex: { gpt: usage(5) } },
+    });
+    expect([...rejected]).toEqual([['plugin', expect.stringContaining('too many models')]]);
+    eventsBySource.delete('plugin');
+    expect(days).toEqual(aggregateDays(eventsBySource, TZ));
   });
 
   it('rejects a daily total that overflows the ledger token count', () => {
