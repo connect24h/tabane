@@ -304,6 +304,8 @@ The watcher records successful deliveries in `watch-state.json` in tabane's stat
 - **`tabane watch --ledger`** syncs shared storage and reads all machines' month files. It uses `dashboard.identityFile` for the encrypted ledger and checks shared rate limits per inferred account. It also alerts once per machine when the machine exceeds `dashboard.staleCollectHours` without collecting. After the machine collects again, a subsequent stoppage can trigger a new alert. Run this on the dashboard machine, typically with `tabane watch --once --ledger` every 15 minutes.
 - **`tabane watch`** checks the accounts reported by this machine's local CLI sources. Use it for a single-machine setup or workstation desktop notifications.
 
+Without `--once`, the watcher stays resident. When a check fails on storage, such as a sync that cannot reach the remote or a lock that times out, it prints the error and a warning to stderr and checks again after the normal interval. Other errors, and invalid configuration or options at startup, end the command with exit code 1. With `--once`, every failed check exits with code 1 so the scheduler can report it.
+
 ### Incoming webhook (Slack or Discord)
 
 1. Save the HTTPS webhook URL in a separate mode-600 file outside shared storage:

@@ -3,8 +3,8 @@ import { z } from 'zod';
 import { loadAppConfig } from '../../app/config.ts';
 import { hasNotificationChannels, watchOnce } from '../../app/watch.ts';
 import { TabaneError } from '../../core/errors.ts';
-import { terminalSafeText } from '../../core/terminal-text.ts';
 import { integerOption, parseInput, parseOptions } from '../args.ts';
+import { printError } from '../errors.ts';
 import type { CliIO } from '../io.ts';
 
 /** Checks windows sequentially, with an abortable delay after each completed check. */
@@ -33,7 +33,8 @@ export async function watchCommand(args: readonly string[], io: CliIO): Promise<
       if (values.once || !(error instanceof TabaneError) || error.code !== 'STORAGE_FAILED') {
         throw error;
       }
-      return { sent: [], errors: [`${terminalSafeText(error.message)}; retrying at the next interval.`] };
+      printError(error, io);
+      return { sent: [], errors: ['check failed; retrying at the next interval.'] };
     });
     for (const sent of result.sent) io.stdout.write(`${sent}\n`);
     for (const error of result.errors) io.stderr.write(`Warning: ${error}\n`);

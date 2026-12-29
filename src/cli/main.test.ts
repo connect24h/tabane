@@ -864,7 +864,9 @@ describe('CLI', () => {
     await abortDuringWatchDelay(controller, 2);
     const result = await pending;
     expect(result.code).toBe(0);
-    expect(result.stderr).toContain('Warning: Cannot sync rclone storage');
+    expect(result.stderr).toContain('tabane: Cannot sync rclone storage');
+    expect(result.stderr).toContain('Hint: Check the storage path, remote settings and access permissions.\n');
+    expect(result.stderr).toContain('Warning: check failed; retrying at the next interval.\n');
     expect(result.stdout).toContain('codex weekly window account 2/2 95% (critical');
     expect(command.mock.calls.map(([cmd]) => cmd)).toEqual(['rclone', 'rclone', 'herdr', 'herdr']);
     expect(sleep).toHaveBeenNthCalledWith(1, 120_000, undefined, { signal: controller.signal });
@@ -878,7 +880,8 @@ describe('CLI', () => {
     await abortDuringWatchDelay(controller, 1);
     const result = await pending;
     expect(result).toMatchObject({ code: 0, stdout: '' });
-    expect(result.stderr).toContain('Warning: Cannot sync rclone storage');
+    expect(result.stderr).toContain('tabane: Cannot sync rclone storage');
+    expect(result.stderr).toContain('Warning: check failed; retrying at the next interval.\n');
     expect(command).toHaveBeenCalledOnce();
   });
 
@@ -902,7 +905,11 @@ describe('CLI', () => {
       await abortDuringWatchDelay(controller, 2);
       const result = await pending;
       expect(result.code).toBe(0);
-      expect(result.stderr).toBe('Warning: Cannot save [31mwatch state; retrying at the next interval.\n');
+      expect(result.stderr).toBe(
+        'tabane: Cannot save [31mwatch state\n' +
+          'Hint: Check the storage path, remote settings and access permissions.\n' +
+          'Warning: check failed; retrying at the next interval.\n',
+      );
       expect(result.stdout).toContain('claude 5h window 93% (critical)');
       expect(sleep).toHaveBeenNthCalledWith(1, 120_000, undefined, { signal: controller.signal });
     } finally {
