@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { RESET_TOLERANCE_MS } from '../core/limit-cycles.ts';
+import { parseAgyStatusInput } from '../sources/agy/quota.ts';
 import { claudeStatusFileSchema } from '../sources/claude/status.ts';
 import type { AppContext } from './context.ts';
 import {
@@ -286,6 +287,81 @@ it('rejects placeholder 0% now+7d fallback resets and recovers if one was alread
   expect(JSON.parse(await recovery.read())).toMatchObject({
     quota: { 'gemini-weekly': realWeekly },
     accounts: { 'acct:alpha': { quota: { 'gemini-weekly': realWeekly } } },
+  });
+});
+
+it('round-trips Gemini and third-party quota without relabelling either group', async () => {
+  const fixture = await snapshotFixture(agySnapshotPath);
+  const thirdParty = {
+    '3p-5h': agyBucket(0.02, '2026-12-03T15:00:00Z'),
+    '3p-weekly': agyBucket(0.5, '2026-12-09T00:00:00Z'),
+  };
+  expect(await saveAgyStatus(JSON.stringify({ quota: thirdParty }), fixture.ctx)).toBe(true);
+  const firstAt = fixture.ctx.now().toISOString();
+  expect(JSON.parse(await fixture.read())).toEqual({ observedAt: firstAt, quota: thirdParty });
+
+  fixture.advance();
+  const gemini = {
+    'gemini-5h': agyBucket(0.9, '2026-12-03T16:00:00Z'),
+    'gemini-weekly': agyBucket(0.8, '2026-12-10T00:00:00Z'),
+  };
+  expect(await saveAgyStatus(JSON.stringify({ quota: gemini }), fixture.ctx)).toBe(true);
+  const saved: unknown = JSON.parse(await fixture.read());
+  expect(saved).toEqual({
+    observedAt: fixture.ctx.now().toISOString(),
+    quota: {
+      ...gemini,
+      '3p-5h': { ...thirdParty['3p-5h'], observedAt: firstAt },
+      '3p-weekly': { ...thirdParty['3p-weekly'], observedAt: firstAt },
+    },
+  });
+  expect(parseAgyStatusInput(saved).windows.map(({ name, usedPercent }) => [name, usedPercent])).toEqual([
+    ['5h', 10],
+    ['7d', 20],
+    ['3p-5h', 98],
+    ['3p-7d', 50],
+  ]);
+});
+
+it.each([
+  ['gemini', '3p'],
+  ['3p', 'gemini'],
+])('checks %s placeholder resets and old cycles independently of %s', async (rejected, accepted) => {
+  const fixture = await snapshotFixture(agySnapshotPath);
+  const live = Object.fromEntries(
+    [rejected, accepted].flatMap((group) => [
+      [`${group}-5h`, agyBucket(0.9, '2026-12-03T16:00:00Z')],
+      [`${group}-weekly`, agyBucket(0.4, '2026-12-07T00:00:00Z')],
+    ]),
+  );
+  await saveAgyStatus(JSON.stringify({ quota: live }), fixture.ctx);
+  const observedAt = fixture.ctx.now().toISOString();
+  const retained = {
+    [`${rejected}-5h`]: { ...live[`${rejected}-5h`], observedAt },
+    [`${rejected}-weekly`]: { ...live[`${rejected}-weekly`], observedAt },
+  };
+
+  // A 0% weekly reading is a placeholder only when its own group's 5h bucket has no reset time.
+  fixture.advance();
+  const weeklyReset = agyBucket(1, '2026-12-09T00:00:00Z');
+  const next = {
+    [`${accepted}-5h`]: agyBucket(0.85, '2026-12-03T16:00:00Z'),
+    [`${accepted}-weekly`]: weeklyReset,
+  };
+  const placeholder = {
+    [`${rejected}-5h`]: { remaining_fraction: 1, reset_time: null },
+    [`${rejected}-weekly`]: weeklyReset,
+  };
+  expect(await saveAgyStatus(JSON.stringify({ quota: { ...placeholder, ...next } }), fixture.ctx)).toBe(true);
+  expect(JSON.parse(await fixture.read())).toMatchObject({ quota: { ...retained, ...next } });
+
+  fixture.advance();
+  const oldCycle = agyBucket(0.3, '2026-12-05T00:00:00Z');
+  const current = agyBucket(0.95, '2026-12-09T00:00:00Z');
+  const quota = { [`${rejected}-weekly`]: oldCycle, [`${accepted}-weekly`]: current };
+  expect(await saveAgyStatus(JSON.stringify({ quota }), fixture.ctx)).toBe(true);
+  expect(JSON.parse(await fixture.read())).toMatchObject({
+    quota: { [`${rejected}-weekly`]: retained[`${rejected}-weekly`], [`${accepted}-weekly`]: current },
   });
 });
 
