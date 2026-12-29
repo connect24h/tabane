@@ -28,7 +28,10 @@ export function formatNumber(value: number): string {
     [1e6, 'M'],
     [1e3, 'k'],
   ] as const) {
-    if (Math.abs(value) >= threshold) return `${Number((value / threshold).toFixed(1))}${suffix}`;
+    // At 999.95 of the smaller unit, one-decimal rounding carries into this unit.
+    if (Math.abs(value) >= (threshold / 1_000) * 999.95) {
+      return `${Number((value / threshold).toFixed(1))}${suffix}`;
+    }
   }
   return new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(value);
 }

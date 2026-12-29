@@ -121,6 +121,14 @@ it('accepts a Claude account flag, falls back to the environment, and ignores in
 });
 
 describe('rich status lines', () => {
+  it('promotes token counts to millions when thousands round to 1000.0', async () => {
+    const line = await rich('claude', {
+      ...claudeStatus,
+      context_window: { ...contextWindow, total_input_tokens: 999_950, total_output_tokens: 999_949 },
+    });
+    expect(line).toContain('In:1.0M Out:999.9k');
+  });
+
   it('renders Claude metrics and only saves limits in the source snapshot', async () => {
     expect(await rich('claude', claudeStatus)).toBe(
       'Test Model 80.0k/200.0k [####--------] 40% [OK]Good | In:120.0k Out:2.0k | Rem:120.0k ETA:-- | 5h:80% 7d:60%\n' +
