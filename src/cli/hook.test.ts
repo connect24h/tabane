@@ -150,12 +150,17 @@ describe('rich status lines', () => {
   });
 
   it('tracks elapsed time and only counts drops greater than 30% within a session', async () => {
-    const status = (used: number, session = claudeStatus.session_id) => ({
+    const status = (used: number, session = claudeStatus.session_id, totalIn = 240_000) => ({
       ...claudeStatus,
       session_id: session,
-      context_window: { ...contextWindow, used_percentage: used / 2_000, current_usage: { input_tokens: used } },
+      context_window: {
+        ...contextWindow,
+        total_input_tokens: totalIn,
+        used_percentage: used / 2_000,
+        current_usage: { input_tokens: used },
+      },
     });
-    await rich('claude', status(100_000));
+    await rich('claude', status(100_000, claudeStatus.session_id, 120_000));
     now += 120_000;
     const equal = await rich('claude', status(70_000));
     expect(equal).not.toContain('compact:');
@@ -168,6 +173,44 @@ describe('rich status lines', () => {
     const next = await rich('claude', status(5_000, 'synthetic-other-session'));
     expect(next).not.toContain('compact:');
     expect(next).toContain('T:0m | Burn:--/min');
+  });
+
+  it('measures the burn rate from input tokens added after a session with a large total is first seen', async () => {
+    const status = (totalIn: number) => ({
+      ...claudeStatus,
+      context_window: { ...contextWindow, total_input_tokens: totalIn },
+    });
+    await rich('claude', status(5_000_000));
+    now += 61_000;
+    const unchanged = await rich('claude', status(5_000_000));
+    expect(unchanged).toContain('In:5.0M');
+    expect(unchanged).toContain('Rem:120.0k ETA:-- |');
+    expect(unchanged).toContain('T:1m | Burn:--/min');
+    now += 59_000;
+    const grown = await rich('claude', status(5_060_000));
+    expect(grown).toContain('Rem:120.0k ETA:4m');
+    expect(grown).toContain('T:2m | Burn:30.0k/min');
+    const shrunk = await rich('claude', status(4_000_000));
+    expect(shrunk).toContain('Rem:120.0k ETA:-- |');
+    expect(shrunk).toContain('T:2m | Burn:--/min');
+  });
+
+  it('restarts the burn measurement when a saved state predates the input baseline', async () => {
+    const status = (totalIn: number) => ({
+      ...claudeStatus,
+      context_window: { ...contextWindow, total_input_tokens: totalIn },
+    });
+    await rich('claude', status(5_000_000));
+    const local = join(stateHome, 'tabane', 'statusline-claude.json');
+    const { baselineIn, ...legacy } = JSON.parse(await readFile(local, 'utf-8')) as Record<string, unknown>;
+    expect(baselineIn).toBe(5_000_000);
+    await writeFile(local, JSON.stringify({ ...legacy, compactions: 2 }));
+    now += 600_000;
+    const upgraded = await rich('claude', status(5_000_000));
+    expect(upgraded).toContain('| compact:2 |');
+    expect(upgraded).toContain('T:0m | Burn:--/min');
+    now += 120_000;
+    expect(await rich('claude', status(5_120_000))).toContain('T:2m | Burn:60.0k/min');
   });
 
   it('renders agy details, uses conversation identity, and saves quota separately', async () => {
@@ -191,7 +234,13 @@ describe('rich status lines', () => {
         'T:0m | Burn:--/min | Cost:$0.00 | State:tool (review) | sub:2 task:3 art:4\n',
     );
     now += 120_000;
-    const partial = await rich('agy', { ...status, cost: { total_usd: '1.25' }, task_count: 0, artifact_count: 0 });
+    const partial = await rich('agy', {
+      ...status,
+      context_window: { ...status.context_window, total_input_tokens: 240_000 },
+      cost: { total_usd: '1.25' },
+      task_count: 0,
+      artifact_count: 0,
+    });
     expect(partial.split('\n')[1]).toBe('T:2m | Burn:60.0k/min | State:tool (review) | sub:2');
     const source = join(stateHome, 'tabane', 'agy-status.json');
     expect(JSON.parse(await readFile(source, 'utf-8'))).toEqual({

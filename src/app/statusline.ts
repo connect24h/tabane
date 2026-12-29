@@ -54,7 +54,7 @@ export async function richStatusline(stdin: string, provider: StatuslineProvider
   const now = ctx.now().getTime();
   const sessionKey =
     status.sessionId === undefined ? null : createHash('sha256').update(status.sessionId).digest('hex');
-  const state = await recordState(ctx, provider, { sessionKey, now, used: status.used });
+  const state = await recordState(ctx, provider, { sessionKey, now, used: status.used, totalIn: status.totalIn });
   const { windows } = provider === 'agy' ? parseAgyStatusInput(json) : parseClaudeStatusInput(json);
   return renderStatusline(status, state, {
     provider,

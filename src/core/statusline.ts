@@ -44,6 +44,8 @@ export const statuslineStateSchema = z
       .regex(/^[a-f0-9]{64}$/)
       .nullable(),
     startedAt: z.number().int().nonnegative(),
+    /** Cumulative input tokens at startedAt. Absent in state files written before it was recorded. */
+    baselineIn: z.number().int().nonnegative().optional(),
     used: z.number().int().nonnegative().nullable(),
     compactions: z.number().int().nonnegative(),
   })
@@ -109,14 +111,25 @@ type Statusline = NonNullable<ReturnType<typeof parseStatusline>>;
 /** Compute local session counters from successive observations of the same session. */
 export function updateStatuslineState(
   previous: StatuslineState | undefined,
-  observation: { readonly sessionKey: string | null; readonly used: number | null; readonly now: number },
+  observation: {
+    readonly sessionKey: string | null;
+    readonly used: number | null;
+    readonly totalIn: number;
+    readonly now: number;
+  },
 ): StatuslineState {
-  const { sessionKey, used, now } = observation;
+  const { sessionKey, used, totalIn, now } = observation;
   if (previous?.sessionKey !== sessionKey || previous.startedAt > now) {
-    return { sessionKey, startedAt: now, used, compactions: 0 };
+    return { sessionKey, startedAt: now, baselineIn: totalIn, used, compactions: 0 };
   }
   const dropped = used !== null && previous.used !== null && used < previous.used * 0.7;
-  return { ...previous, used: used ?? previous.used, compactions: previous.compactions + Number(dropped) };
+  const compactions = previous.compactions + Number(dropped);
+  // A state without a baseline cannot say how many tokens predate startedAt, so measurement restarts here.
+  const origin =
+    previous.baselineIn === undefined
+      ? { startedAt: now, baselineIn: totalIn }
+      : { startedAt: previous.startedAt, baselineIn: previous.baselineIn };
+  return { sessionKey, ...origin, used: used ?? previous.used, compactions };
 }
 
 function tokens(count: number): string {
@@ -185,7 +198,8 @@ export function renderStatusline(
   const paint = colorize(options.color);
   const elapsed = Math.max(1, Math.floor((options.now - state.startedAt) / 1_000));
   const remaining = status.size === null ? null : Math.max(0, status.size - (status.used ?? 0));
-  const rate = elapsed > 60 ? Math.floor((status.totalIn * 60) / elapsed) : 0;
+  const addedIn = Math.max(0, status.totalIn - (state.baselineIn ?? status.totalIn));
+  const rate = elapsed > 60 ? Math.floor((addedIn * 60) / elapsed) : 0;
   const eta = rate > 0 && remaining !== null && remaining > 0 ? minutes(remaining / rate) : '--';
   const filled = Math.floor((status.percent * 12) / 100);
   const bar = `[${'#'.repeat(filled)}${'-'.repeat(12 - filled)}]`;
