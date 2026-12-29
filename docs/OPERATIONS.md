@@ -61,11 +61,26 @@ Examples with a 15-minute sync delay and a margin of one collection interval:
 
 With the default 12-hour heartbeat, a threshold below about 14 hours marks idle machines stopped even though they collect successfully. To use a shorter threshold, lower `collect.heartbeatHours` on every collecting machine first. Each heartbeat rewrites the current month file, and with git storage it adds a commit and a push, so a shorter interval increases storage writes on idle machines.
 
-### Overlapping runs with git storage
+### Overlapping runs
 
-Git storage operations lock `.git/tabane.lock` in the clone. `tabane watch` locks `watch-state.json.lock` in the local state directory while updating notification state. Each run waits up to 10 minutes for a lock.
+Runs that would write the same files at the same time take turns by holding a lock file:
 
-Once a lock is more than 30 minutes old, a run can take it over if the recorded PID is gone or if the lock started more than one minute before the host's estimated boot time. The one-minute margin allows for clock adjustments. This recovers locks after a reboot even if another process has reused the PID. A container restart alone can still leave a lock blocked by a reused PID.
+- **Git storage**: operations lock `.git/tabane.lock` in the clone.
+- **Folder and rclone storage**: a `tabane collect` that writes the ledger holds a lock from before it syncs and reads the ledger until it has finished writing and publishing. Rclone downloads for the dashboard (`tabane build`, the initial sync of `tabane serve`, and `tabane watch --ledger`) and the publishing of work results take the same lock.
+- **Notification state**: `tabane watch` locks `watch-state.json.lock` in the state directory while it sends notifications and updates `watch-state.json`, so overlapping checks do not send the same notification twice.
+
+The folder and rclone lock covers one physical storage directory (`storage.path`) on one machine. Different paths to the same directory share a lock. It does not coordinate separate machines, even when they sync the same folder or use the same rclone remote.
+
+Folder and rclone runs take two lock files, both named after the storage directory's device and inode numbers:
+
+1. One in `storage-locks` under the state directory (by default `~/.local/state/tabane` on Linux and macOS, `%LOCALAPPDATA%\tabane` on Windows). Use the same state directory for manual and scheduled runs, and for containers that share the storage directory.
+2. One in the temporary location that older versions use, so that they also wait: `/tmp/tabane-locks-<uid>` on POSIX systems, or `tabane-locks` under the OS temporary directory where no user ID is available, as on Windows. On POSIX systems, tabane skips this second lock if the path exists but is not a private directory owned by the user.
+
+A run waits up to 10 minutes for each lock, then fails with a timeout error.
+
+A run can take over an existing lock only when the lock is more than 30 minutes old and its owner is gone. The owner counts as gone if the process with the recorded PID has exited, or if the lock started more than one minute before the host's estimated boot time. The one-minute margin allows for clock adjustments. This recovers locks after a reboot even if another process has reused the PID. A container restart alone can still leave a lock blocked by a reused PID.
+
+Because the wait is shorter than the takeover age, a run that starts soon after a crash can time out even though the crashed process has exited. Later runs can take over the lock once it is more than 30 minutes old.
 
 ### How fast changes appear
 

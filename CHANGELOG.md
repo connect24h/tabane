@@ -38,6 +38,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `tabane watch --ledger`: a check that started before a machine went stale and finished after the stop was
   announced no longer erases that notification, so the same stop is not announced again. `watch-state.json`
   gains an optional `observed` map with the time of the announcing observation.
+- Folder and rclone storage: collections that write the ledger, and rclone dashboard downloads, now run one at
+  a time per physical storage directory on one machine, so overlapping runs no longer overwrite each other's
+  updates. Separate machines are not coordinated.
+- `tabane watch`: overlapping checks on one machine lock `watch-state.json.lock` while sending notifications
+  and updating the state, so they no longer send the same notification twice.
 
 ### Security
 
