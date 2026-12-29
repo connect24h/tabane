@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import type * as fsPromises from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,6 +18,7 @@ vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof fs>();
   return { ...actual, createReadStream: vi.fn(actual.createReadStream) };
 });
+vi.mock('node:fs/promises', { spy: true });
 vi.mock('node:timers/promises', { spy: true });
 vi.mock('./read-sources.ts', { spy: true });
 
@@ -42,6 +44,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.mocked(fs.createReadStream).mockReset();
+  vi.mocked(readdir).mockReset();
+  vi.mocked(lstat).mockReset();
   vi.mocked(readSources).mockReset();
   vi.mocked(sleep).mockReset();
   await rm(root, { recursive: true, force: true });
@@ -480,6 +484,55 @@ it('saves other sources and keeps recorded history when one plugin exceeds the d
     expect(result.problems).toEqual([]);
   } finally {
     await rm(pluginDir, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ['readdir', 'EACCES'],
+  ['directory lstat', 'EACCES'],
+  ['file lstat', 'EIO'],
+  ['file lstat', 'ENOENT'],
+])('handles %s reporting %s during a partial Claude recount', async (operation, code) => {
+  const timestamp = '2026-12-03T10:00:00Z';
+  const day = '2026-12-03';
+  await writeClaudeLog([timestamp]);
+  await runCollect();
+  const before = ledgerMonthSchema.parse(JSON.parse(await readCurrentMonth()));
+  expect(before.days[day]?.claude?.['synthetic-model']?.input).toBe(1);
+
+  const projects = join(root, '.claude', 'projects');
+  const hidden = join(projects, 'hidden');
+  await rename(join(projects, 'synthetic'), hidden);
+  // Even the readable subset exceeds the previous total, so mergeDay would accept it.
+  await writeClaudeLog([timestamp, timestamp]);
+  const codex = join(root, '.codex', 'sessions');
+  await mkdir(codex, { recursive: true });
+  await writeFile(
+    join(codex, 'rollout-synthetic.jsonl'),
+    JSON.stringify({ timestamp, payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 8 } } } }),
+  );
+  const actual = await vi.importActual<typeof fsPromises>('node:fs/promises');
+  const error = Object.assign(new Error('synthetic discovery error'), { code });
+  if (operation === 'readdir') {
+    vi.mocked(readdir).mockImplementation((path, options) =>
+      path === hidden ? Promise.reject(error) : actual.readdir(path, options),
+    );
+  } else {
+    const target = operation === 'directory lstat' ? hidden : join(hidden, 'session.jsonl');
+    vi.mocked(lstat).mockImplementation((path, options) =>
+      path === target ? Promise.reject(error) : actual.lstat(path, options),
+    );
+  }
+
+  const result = await runCollect();
+  const after = ledgerMonthSchema.parse(JSON.parse(await readCurrentMonth()));
+  expect(after.days[day]?.codex?.codex?.input).toBe(8);
+  if (code === 'ENOENT') {
+    expect(result.failures).toEqual([]);
+    expect(after.days[day]?.claude?.['synthetic-model']?.input).toBe(2);
+  } else {
+    expect(result.failures).toEqual([{ id: 'claude', error: error.message }]);
+    expect(after.days[day]?.claude).toEqual(before.days[day]?.claude);
   }
 });
 

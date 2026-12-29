@@ -20,16 +20,22 @@ export interface WalkOptions {
   readonly matches: (path: string, name: string) => boolean;
 }
 
-/** Walks optional log directories with bounded depth and an optional matching-file limit. */
+function ignoreMissing(error: unknown): undefined {
+  if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+  throw error;
+}
+
+/** Skips missing logs but propagates traversal errors so a partial recount cannot replace recorded usage. */
 export async function walkFiles(root: string, options: WalkOptions): Promise<WalkFile[]> {
   const found: WalkFile[] = [];
   const maxFiles = options.maxFiles ?? Number.MAX_SAFE_INTEGER;
   async function walk(dir: string, depth: number): Promise<void> {
     options.signal?.throwIfAborted();
     const inspect = depth === 0 && options.followRootSymlink ? stat : lstat;
-    const info = await inspect(dir).catch(() => null);
+    const info = await inspect(dir).catch(ignoreMissing);
     if (!info?.isDirectory()) return;
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    const entries = await readdir(dir, { withFileTypes: true }).catch(ignoreMissing);
+    if (entries === undefined) return;
     const ordered = options.sortEntries === false ? entries : entries.toSorted((a, b) => a.name.localeCompare(b.name));
     for (const entry of ordered) {
       options.signal?.throwIfAborted();
@@ -37,7 +43,7 @@ export async function walkFiles(root: string, options: WalkOptions): Promise<Wal
       const path = join(dir, entry.name);
       if (entry.isDirectory() && depth < options.maxDepth) await walk(path, depth + 1);
       else if (entry.isFile() && options.matches(path, entry.name)) {
-        const file = await lstat(path).catch(() => null);
+        const file = await lstat(path).catch(ignoreMissing);
         if (file?.isFile() && (options.since === undefined || file.mtime >= options.since)) {
           found.push({ path, size: file.size, modifiedAt: file.mtime });
         }
