@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LedgerMonth, ModelDay } from '../ledger/schema.ts';
+import { dayIn } from '../time.ts';
 import { evaluateBudget, monthlySpend } from './budgets.ts';
 import {
   evaluateWindow,
@@ -124,9 +125,27 @@ describe('budgets', () => {
       days: { '2026-12-01': { openrouter: { spend: day(3.5) }, claude: { opus: day(null) } } },
     };
     const b: LedgerMonth = { ...month('server', {}), days: { '2026-12-02': { openrouter: { spend: day(1.5) } } } };
-    const spend = monthlySpend([a, b, { ...b, month: '2026-11', days: {} }], '2026-12');
+    const spend = monthlySpend([a, b, { ...b, month: '2026-11', days: {} }], '2026-12-02');
     expect(spend.get('openrouter')).toBeCloseTo(5);
     expect(spend.has('claude')).toBe(false);
+  });
+
+  it('includes the next day’s spend starting at midnight in the ledger time zone', () => {
+    const ledger: LedgerMonth = {
+      ...month('laptop', {}),
+      days: {
+        '2026-12-16': { openrouter: { spend: day(40) } },
+        '2026-12-17': { openrouter: { spend: day(10) } },
+      },
+    };
+    const timeZone = 'Asia/Tokyo';
+    const budgetAt = (now: Date) => {
+      const spend = monthlySpend([ledger], dayIn(now, timeZone));
+      return evaluateBudget('openrouter', spend.get('openrouter') ?? 0, 50, now, timeZone, 90);
+    };
+
+    expect(budgetAt(new Date('2026-12-16T14:59:59Z'))).toMatchObject({ spentUsd: 40, level: 'ok' });
+    expect(budgetAt(new Date('2026-12-16T15:00:00Z'))).toMatchObject({ spentUsd: 50, level: 'warning' });
   });
 
   it('warns at the threshold and projects to the end of the month', () => {

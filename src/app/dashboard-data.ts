@@ -3,7 +3,7 @@ import { evaluateBudget, monthlySpend } from '../core/goals/budgets.ts';
 import { accountWindows } from '../core/goals/accounts.ts';
 import { collectionHealth } from '../core/goals/collection.ts';
 import type { LedgerMonth } from '../core/ledger/schema.ts';
-import { dayIn, monthOf } from '../core/time.ts';
+import { dayIn } from '../core/time.ts';
 import { decrypt } from '../crypto/age.ts';
 import type { DashboardInput } from '../dashboard/input.ts';
 import { readWorkFiles } from '../storage/work-files.ts';
@@ -67,7 +67,7 @@ export async function loadDashboardInput(
   } = await readLedgerMonths(config, ctx, options);
   problems.push(...storageProblems);
   const { cautionPercent, warnPercent, monthlyBudgetUsd } = config.goals;
-  const spend = monthlySpend(months, monthOf(dayIn(now, config.timeZone)));
+  const spend = monthlySpend(months, dayIn(now, config.timeZone));
   const work = includeWork
     ? await readWorkFiles(config.storage.path, ctx.environment.platform, (bytes) => decrypt(bytes, identities), budget)
     : undefined;

@@ -1,15 +1,17 @@
 // Goals for pay-as-you-go sources (OpenRouter, DeepSeek, ...): spend against a monthly budget.
 
 import type { LedgerMonth } from '../ledger/schema.ts';
-import { addDays, dayIn, monthOf, startOfDay } from '../time.ts';
+import { addDays, dayIn, monthOf, startOfDay, type Day } from '../time.ts';
 import type { Id } from '../usage.ts';
 
-/** Total cost per source in one calendar month, across all machines. */
-export function monthlySpend(months: readonly LedgerMonth[], month: string): ReadonlyMap<Id, number> {
+/** Total cost per source across all machines from the start of the month through today. */
+export function monthlySpend(months: readonly LedgerMonth[], today: Day): ReadonlyMap<Id, number> {
+  const month = monthOf(today);
   const spend = new Map<Id, number>();
   for (const ledger of months) {
     if (ledger.month !== month) continue;
-    for (const bySource of Object.values(ledger.days)) {
+    for (const [day, bySource] of Object.entries(ledger.days)) {
+      if (day > today) continue;
       for (const [source, byModel] of Object.entries(bySource)) {
         for (const usage of Object.values(byModel)) {
           if (usage.costUsd !== null) spend.set(source, (spend.get(source) ?? 0) + usage.costUsd);
