@@ -630,7 +630,7 @@ describe('CLI', () => {
     expect(JSON.parse(degraded.stdout)).toMatchObject({
       ledgerState: 'partial',
       windows: [{ usedPercent: 20 }],
-      failures: ['Cannot read ledger month'],
+      failures: ['env-b: 2026-11: Cannot read ledger month'],
       warning: false,
     });
     await rename(ledger, join(home, 'offline'));

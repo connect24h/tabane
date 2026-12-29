@@ -300,7 +300,7 @@ describe('total read limit', () => {
     const input = await loadDashboardInput(config(), ctx(), { maxReadBytes: size * 2 });
     expect(input.months.map(({ env, month }) => `${env}/${month}`)).toEqual(['env-b/2026-12']);
     expect(input.problems).toEqual([
-      'Cannot read ledger month',
+      'env-a: 2026-12: Cannot read ledger month',
       `7 month files over the total read limit of ${size * 2} bytes were skipped, starting with env-c: 2026-12`,
     ]);
   });

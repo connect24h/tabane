@@ -95,7 +95,7 @@ export async function readLedgerMonths(config: Config, ctx: AppContext, options:
         );
         break;
       }
-      problems.push(errorMessage(error));
+      problems.push(`${file.env}: ${file.month}: ${errorMessage(error)}`);
     }
   }
   // Present months grouped by machine, as before the total limit changed the reading order.
