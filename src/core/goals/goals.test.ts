@@ -2,13 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LedgerMonth, ModelDay } from '../ledger/schema.ts';
 import { dayIn } from '../time.ts';
 import { evaluateBudget, monthlySpend } from './budgets.ts';
-import {
-  evaluateWindow,
-  latestObservations,
-  normalizeWindowName,
-  windowMinutes,
-  type SourceObservation,
-} from './windows.ts';
+import { evaluateWindow, normalizeWindowName, windowMinutes, type SourceObservation } from './windows.ts';
 
 const observation = (overrides: Partial<SourceObservation>): SourceObservation => ({
   source: 'claude',
@@ -80,33 +74,6 @@ const month = (env: string, limitsDay: LedgerMonth['limits']): LedgerMonth => ({
   updatedAt: '2026-12-03T00:00:00.000Z',
   days: {},
   limits: limitsDay,
-});
-
-describe('latestObservations', () => {
-  it('keeps the newest observation per source and window across machines', () => {
-    const result = latestObservations([
-      month('laptop', {
-        '2026-12-02': {
-          claude: [{ name: '週', usedPercent: 30, resetsAt: null, observedAt: '2026-12-02T10:00:00.000Z' }],
-        },
-      }),
-      month('server', {
-        '2026-12-03': {
-          claude: [{ name: '7d', usedPercent: 45, resetsAt: null, observedAt: '2026-12-03T09:00:00.000Z' }],
-        },
-      }),
-    ]);
-    expect(result).toEqual([
-      {
-        source: 'claude',
-        env: 'server',
-        name: '7d',
-        usedPercent: 45,
-        resetsAt: null,
-        observedAt: '2026-12-03T09:00:00.000Z',
-      },
-    ]);
-  });
 });
 
 describe('budgets', () => {

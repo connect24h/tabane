@@ -1,7 +1,7 @@
 // Goals for subscription rate-limit windows: the aim is to use the plan fully, with a warning
 // before a window runs out. All functions are pure; callers pass the current time.
 
-import type { LedgerMonth, LimitObservation } from '../ledger/schema.ts';
+import type { LimitObservation } from '../ledger/schema.ts';
 import type { Id } from '../usage.ts';
 
 /** Window names used by an earlier collector that labelled windows in Japanese. */
@@ -23,25 +23,6 @@ export interface SourceObservation extends LimitObservation {
   readonly source: Id;
   /** The machine that recorded the observation */
   readonly env: Id;
-}
-
-/** The newest observation per source and window across all machines and months. */
-export function latestObservations(months: readonly LedgerMonth[]): readonly SourceObservation[] {
-  const latest = new Map<string, SourceObservation>();
-  for (const month of months) {
-    for (const bySource of Object.values(month.limits)) {
-      for (const [source, observations] of Object.entries(bySource)) {
-        for (const observation of observations) {
-          const name = normalizeWindowName(observation.name);
-          const key = `${source}\u0000${name}`;
-          const current = latest.get(key);
-          if (current && Date.parse(current.observedAt) >= Date.parse(observation.observedAt)) continue;
-          latest.set(key, { ...observation, name, source, env: month.env });
-        }
-      }
-    }
-  }
-  return [...latest.values()].sort((a, b) => a.source.localeCompare(b.source) || a.name.localeCompare(b.name));
 }
 
 export type WindowLevel = 'ok' | 'warning' | 'reset' | 'stale';
