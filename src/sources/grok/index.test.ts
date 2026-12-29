@@ -67,3 +67,42 @@ it('keeps valid turns around malformed turns in the same usage file', async () =
   const result = await createGrokSource({ sessionsDir: root }).read(ctx);
   expect(result.events.map((event) => event.tokens.output)).toEqual([1, 2]);
 });
+
+it('keeps valid models next to malformed model entries in the same turn', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-grok-'));
+  roots.push(root);
+  const modelUsage = {
+    'negative-count': { inputTokens: -1, outputTokens: 5 },
+    'fractional-count': { outputTokens: 1.5 },
+    'string-count': { outputTokens: '5' },
+    'not-an-object': null,
+    '': { outputTokens: 5 },
+    ['x'.repeat(201)]: { outputTokens: 5 },
+    constructor: { outputTokens: 5 },
+    'synthetic-model': { inputTokens: 100, cachedReadTokens: 30, outputTokens: 5, cacheCreationTokens: 2 },
+  };
+  const read = async (endedAt: string) => {
+    await writeFile(join(root, 'usage.json'), JSON.stringify({ turns: [{ endedAt, modelUsage }] }));
+    return createGrokSource({ sessionsDir: root }).read(ctx);
+  };
+
+  const result = await read(since.toISOString());
+  expect(result.events).toEqual([
+    {
+      at: since,
+      model: 'synthetic-model',
+      tokens: { input: 70, cachedInput: 30, cacheWrite: 2, output: 5 },
+      costUsd: null,
+    },
+  ]);
+  expect(result.droppedEvents).toBeUndefined();
+
+  // Only the valid model counts as dropped when the turn's timestamp is invalid.
+  const invalidTime = await read('invalid');
+  expect(invalidTime.events).toEqual([]);
+  expect(invalidTime.droppedEvents).toBe(1);
+
+  const old = await read('2026-01-01T00:00:00Z');
+  expect(old.events).toEqual([]);
+  expect(old.droppedEvents).toBeUndefined();
+});

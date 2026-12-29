@@ -10,18 +10,15 @@ import { isValidEventTimestamp, parseEventTimestamp, withDroppedEvents, type Sou
 
 const turnSchema = z.object({
   endedAt: z.unknown().optional(),
-  modelUsage: z
-    .record(
-      modelNameSchema,
-      z.object({
-        inputTokens: tokenCount.optional(),
-        outputTokens: tokenCount.optional(),
-        cachedReadTokens: tokenCount.optional(),
-        cacheCreationTokens: tokenCount.optional(),
-      }),
-    )
-    .optional(),
+  modelUsage: z.record(z.string(), z.unknown()).optional(),
 });
+const modelUsageSchema = z.object({
+  inputTokens: tokenCount.optional(),
+  outputTokens: tokenCount.optional(),
+  cachedReadTokens: tokenCount.optional(),
+  cacheCreationTokens: tokenCount.optional(),
+});
+const modelEntrySchema = z.tuple([modelNameSchema, modelUsageSchema]);
 const usageSchema = z.object({
   turns: z.array(z.unknown()).optional(),
 });
@@ -34,6 +31,14 @@ export interface GrokSourceOptions {
 /** Computes Grok's session directory from an injected home directory. */
 export function grokDefaults(options: { readonly homeDir: string }): GrokSourceOptions {
   return { sessionsDir: join(options.homeDir, '.grok/sessions') };
+}
+
+/** Validates each model on its own, so one malformed entry does not discard the rest of the turn. */
+function validModelEntries(modelUsage: Readonly<Record<string, unknown>>): z.infer<typeof modelEntrySchema>[] {
+  return Object.entries(modelUsage).flatMap((entry) => {
+    const parsed = modelEntrySchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
 }
 
 /** Creates a Grok Build source with cached reads separated from uncached input. */
@@ -55,8 +60,9 @@ export function createGrokSource(options: GrokSourceOptions): Source {
           if (!parsed.success) continue;
           const turn = parsed.data;
           const at = parseEventTimestamp(turn.endedAt);
-          const models = Object.entries(turn.modelUsage ?? {});
+          const models = validModelEntries(turn.modelUsage ?? {});
           if (!isValidEventTimestamp(at, ctx.now)) {
+            // droppedEvents reports invalid timestamps only, so malformed entries are not counted.
             droppedEvents += models.length;
             continue;
           }
