@@ -3,6 +3,9 @@ import { constants } from 'node:fs';
 import { link, lstat, mkdir, mkdtemp, open, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
+/** The file exceeds the byte budget shared across reads. */
+export class ReadBudgetExceededError extends Error {}
+
 /** Reads a regular file through one handle, enforcing the cap even if it grows. */
 export async function readBoundedFile(
   path: string,
@@ -12,10 +15,12 @@ export async function readBoundedFile(
     readonly checkMode?: (mode: number) => void;
     readonly noFollow?: boolean;
     readonly signal?: AbortSignal;
+    readonly budget?: { remainingBytes: number } | undefined;
   } = {},
 ): Promise<Buffer> {
-  const { signal } = options;
+  const { signal, budget } = options;
   signal?.throwIfAborted();
+  const allowed = Math.min(maxBytes, budget?.remainingBytes ?? maxBytes);
   const flags = constants.O_RDONLY | constants.O_NONBLOCK | (options.noFollow === true ? constants.O_NOFOLLOW : 0);
   const handle = await open(path, platform === 'win32' ? 'r' : flags);
   const chunks: Buffer[] = [];
@@ -24,6 +29,7 @@ export async function readBoundedFile(
     const info = await handle.stat();
     signal?.throwIfAborted();
     if (!info.isFile() || info.size > maxBytes) throw new Error('Invalid file size or type');
+    if (info.size > allowed) throw new ReadBudgetExceededError();
     if (platform === 'win32' && options.noFollow) {
       // Windows lacks O_NOFOLLOW. Verify the directory entry against the open file.
       const entry = await lstat(path);
@@ -35,16 +41,19 @@ export async function readBoundedFile(
     const chunkSize = Math.min(256 * 1024, Math.max(4096, info.size + 1));
     for (;;) {
       signal?.throwIfAborted();
-      const length = Math.min(chunkSize, maxBytes - size + 1);
+      const length = Math.min(chunkSize, allowed - size + 1);
       const buffer = Buffer.alloc(length);
       const { bytesRead } = await handle.read(buffer, 0, length, null);
+      size += bytesRead;
       signal?.throwIfAborted();
       if (bytesRead === 0) break;
-      size += bytesRead;
       if (size > maxBytes) throw new Error('Invalid file size');
+      if (size > allowed) throw new ReadBudgetExceededError();
       chunks.push(buffer.subarray(0, bytesRead));
     }
   } finally {
+    // Charge partial reads on failure, excluding the extra byte used to detect growth.
+    if (budget !== undefined) budget.remainingBytes -= Math.min(size, allowed);
     await handle.close();
   }
   signal?.throwIfAborted();

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { TabaneError } from '../core/errors.ts';
 import { idSchema } from '../core/usage.ts';
 import { MAX_WORK_RESULTS_BYTES, parseWorkResults, type EnvironmentWorkResults } from '../core/work-results.ts';
-import { readBoundedFile, writePrivateFile } from '../io/files.ts';
+import { ReadBudgetExceededError, readBoundedFile, writePrivateFile } from '../io/files.ts';
 import type { ReadBudget } from './month-files.ts';
 
 const SUFFIX = '.json.age';
@@ -80,21 +80,13 @@ export async function readWorkFiles(
       try {
         if (!entry.isFile()) throw new Error('Expected a regular file');
         const path = join(directory, entry.name);
-        // age output is never smaller than its plaintext, so charging the ciphertext also bounds the decrypted text.
-        if (budget !== undefined && (await lstat(path)).size > budget.remainingBytes) {
+        const bytes = await readBoundedFile(path, platform, MAX_CIPHERTEXT_BYTES, { noFollow: true, budget });
+        snapshots.push({ env, results: parseWorkResults(await decrypt(bytes)) });
+      } catch (error) {
+        if (error instanceof ReadBudgetExceededError) {
           problems.push(`Skipped work results over the total read limit, starting with work/${entry.name}`);
           break;
         }
-        const bytes = await readBoundedFile(path, platform, MAX_CIPHERTEXT_BYTES, { noFollow: true });
-        if (budget !== undefined) {
-          if (bytes.byteLength > budget.remainingBytes) {
-            problems.push(`Skipped work results over the total read limit, starting with work/${entry.name}`);
-            break;
-          }
-          budget.remainingBytes -= bytes.byteLength;
-        }
-        snapshots.push({ env, results: parseWorkResults(await decrypt(bytes)) });
-      } catch {
         problems.push(`Cannot read or validate work results: work/${entry.name}`);
       }
     }
