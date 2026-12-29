@@ -16,6 +16,7 @@ async function lockRoot() {
   await mkdir(join(root, '.git'));
   onTestFinished(async () => {
     vi.mocked(open).mockReset();
+    vi.mocked(unlink).mockReset();
     await rm(root, { recursive: true, force: true });
   });
   return root;
@@ -73,7 +74,7 @@ it.each([
   const root = await lockRoot();
   const lock = join(root, '.git', 'tabane.lock');
   const now = Date.parse('2026-12-05T00:00:00Z');
-  const contents = JSON.stringify({ pid: 12345, startedAt: now - ageMinutes * 60_000 });
+  const contents = JSON.stringify({ pid: process.pid + 1, startedAt: now - ageMinutes * 60_000 });
   await writeFile(lock, contents);
   const wait = vi.fn(async () => {
     expect(await readFile(lock, 'utf8')).toBe(contents);
@@ -82,6 +83,59 @@ it.each([
   const deps = { now: () => now, bootTime: () => now - uptimeMinutes * 60_000, isPidAlive: () => true, sleep: wait };
   await withGitLock(root, deps, () => Promise.resolve());
   expect(wait).toHaveBeenCalledOnce();
+});
+
+it('waits for an unheld lock with our PID at exactly thirty minutes', async () => {
+  const root = await lockRoot();
+  const lock = join(root, '.git', 'tabane.lock');
+  const contents = JSON.stringify({ pid: process.pid, startedAt: 0 });
+  await writeFile(lock, contents);
+  const wait = vi.fn(() => unlink(lock));
+  await withGitLock(root, { now: () => 30 * 60_000, sleep: wait }, () => Promise.resolve());
+  expect(wait).toHaveBeenCalledOnce();
+});
+
+it('protects a long-running writer and forgets its lock after success and failure', async () => {
+  const root = await lockRoot();
+  const lock = join(root, '.git', 'tabane.lock');
+  let now = 0;
+  const deps = {
+    now: () => now,
+    bootTime: () => -60_000,
+    sleep: (ms: number) => {
+      now += ms;
+      return Promise.resolve();
+    },
+  };
+  await withGitLock(root, deps, async () => {
+    now = 31 * 60_000;
+    const contender = vi.fn(() => Promise.resolve());
+    await expect(withGitLock(root, deps, contender)).rejects.toThrow('Timed out');
+    expect(contender).not.toHaveBeenCalled();
+  });
+
+  const abandoned = JSON.stringify({ pid: process.pid, startedAt: 0 });
+  await writeFile(lock, abandoned, { flag: 'wx' });
+  const failure = new Error('synthetic operation failure');
+  await expect(withGitLock(root, deps, () => Promise.reject(failure))).rejects.toBe(failure);
+  await writeFile(lock, abandoned, { flag: 'wx' });
+  await withGitLock(root, deps, () => Promise.resolve());
+});
+
+it('can recover its own record after release fails to unlink it', async () => {
+  const root = await lockRoot();
+  let now = 0;
+  const deps = {
+    now: () => now,
+    sleep: () => {
+      now += 10 * 60_000;
+      return Promise.resolve();
+    },
+  };
+  vi.mocked(unlink).mockRejectedValueOnce(new Error('synthetic unlink failure'));
+  await expect(withGitLock(root, deps, () => Promise.resolve())).rejects.toThrow('Cannot remove');
+  now = 31 * 60_000;
+  await withGitLock(root, deps, () => Promise.resolve());
 });
 
 async function localLockFixture() {

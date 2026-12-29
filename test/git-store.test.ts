@@ -31,7 +31,7 @@ function deferred() {
 describe('git storage lock', () => {
   const start = Date.parse('2026-12-05T00:00:00Z');
   const minute = 60_000;
-  const owner = 12345;
+  const owner = process.pid === 12345 ? 12346 : 12345;
   let root: string;
   let lock: string;
   let now: number;
@@ -180,6 +180,17 @@ describe('git storage lock', () => {
     expect(isPidAlive).toHaveBeenCalledWith(owner);
     expect(run).toHaveBeenCalledOnce();
     await expect(readFile(lock)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('recovers an abandoned lock and reap claim after inheriting the same PID without a reboot', async () => {
+    const contents = JSON.stringify({ pid: process.pid, startedAt: start - 31 * minute });
+    await writeFile(lock, contents);
+    await writeFile(`${lock}.reap`, contents);
+    const run = vi.fn<StoreDeps['run']>().mockResolvedValue({ stdout: '' });
+    const gitLock = { now: () => now, bootTime: () => start - 60 * minute, sleep };
+    await openStore({ type: 'git', path: root }, { run, gitLock }).syncAll();
+    expect(run).toHaveBeenCalledOnce();
+    expect(await readdir(join(root, '.git'))).toEqual([]);
   });
 
   it('takes over a stale lock when the host rebooted and reused the PID', async () => {

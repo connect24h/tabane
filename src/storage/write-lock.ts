@@ -12,6 +12,15 @@ const BOOT_MARGIN_MS = 60_000;
 const MAX_BACKOFF_MS = 5_000;
 const ownerSchema = z.object({ pid: z.int().min(1).max(2_147_483_647), startedAt: z.int() });
 
+type Release = () => Promise<void>;
+
+// Identify held locks by file so aliases of the same path cannot bypass ownership.
+const heldLocks = new Map<string, Release>();
+
+function lockId(info: BigIntStats): string {
+  return `${info.dev}-${info.ino}`;
+}
+
 /** Clock, delay and process information for a storage advisory lock. */
 export interface WriteLockDeps {
   readonly now: () => number;
@@ -35,8 +44,8 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-/** Returns the original contention error, or undefined after acquiring the lock. */
-async function tryCreate(path: string, deps: WriteLockDeps): Promise<Error | undefined> {
+/** Returns the original contention error or the release function for this acquisition. */
+async function tryCreate(path: string, deps: WriteLockDeps): Promise<Error | Release> {
   const file = await open(path, 'wx', 0o600).catch((error: unknown) => {
     if (
       error instanceof Error &&
@@ -46,17 +55,29 @@ async function tryCreate(path: string, deps: WriteLockDeps): Promise<Error | und
     throw error;
   });
   if (file instanceof Error) return file;
+  let id: string | undefined;
   try {
     try {
+      id = lockId(await file.stat({ bigint: true }));
+      heldLocks.set(id, release);
       await file.writeFile(`${JSON.stringify({ pid: process.pid, startedAt: deps.now() })}\n`);
     } finally {
       await file.close();
     }
   } catch (error) {
-    await unlink(path);
+    await release();
     throw error;
   }
-  return undefined;
+  return release;
+
+  async function release(): Promise<void> {
+    try {
+      await unlink(path);
+    } finally {
+      // A successor may have reused the inode while unlink was pending.
+      if (id !== undefined && heldLocks.get(id) === release) heldLocks.delete(id);
+    }
+  }
 }
 
 function parseOwner(text: string): z.infer<typeof ownerSchema> | undefined {
@@ -72,13 +93,15 @@ function parseOwner(text: string): z.infer<typeof ownerSchema> | undefined {
 async function staleLock(path: string, deps: WriteLockDeps): Promise<BigIntStats | undefined> {
   try {
     const info = await lstat(path, { bigint: true });
-    if (!info.isFile() || info.size > 256n) return undefined;
+    if (!info.isFile() || info.size > 256n || heldLocks.has(lockId(info))) return undefined;
     const owner = parseOwner(await readFile(path, 'utf8'));
     if (owner === undefined) {
       // The owner may still be writing the record, or it died between create and write; only age tells.
       return deps.now() - Number(info.mtimeMs) > STALE_MS ? info : undefined;
     }
     if (deps.now() - owner.startedAt <= STALE_MS) return undefined;
+    // A previous run in a container may have had our PID on the same host boot.
+    if (owner.pid === process.pid) return info;
     if (!deps.isPidAlive(owner.pid)) return info;
     // A reboot can recycle the PID. Allow for clock adjustments near the estimated boot time.
     if (owner.startedAt < deps.bootTime() - BOOT_MARGIN_MS) return info;
@@ -95,9 +118,9 @@ async function reapStaleLock(path: string, deps: WriteLockDeps): Promise<boolean
 
   // Serialize the compare and unlink among reapers so one cannot unlink a successor's lock.
   const claim = `${path}.reap`;
-  const busy = await tryCreate(claim, deps);
-  if (busy !== undefined) {
-    if (hasCode(busy, 'EEXIST')) await reapStaleLock(claim, deps);
+  const releaseClaim = await tryCreate(claim, deps);
+  if (releaseClaim instanceof Error) {
+    if (hasCode(releaseClaim, 'EEXIST')) await reapStaleLock(claim, deps);
     return false;
   }
   try {
@@ -109,11 +132,11 @@ async function reapStaleLock(path: string, deps: WriteLockDeps): Promise<boolean
     if (hasCode(error, 'ENOENT')) return false;
     throw error;
   } finally {
-    await unlink(claim);
+    await releaseClaim();
   }
 }
 
-async function acquire(path: string, label: string, overrides: Partial<WriteLockDeps>): Promise<void> {
+async function acquire(path: string, label: string, overrides: Partial<WriteLockDeps>): Promise<Release> {
   const now = overrides.now ?? Date.now;
   const bootTime = () => now() - uptime() * 1000;
   const deps = { now, bootTime, sleep: setTimeout, isPidAlive, platform: process.platform, ...overrides };
@@ -122,16 +145,16 @@ async function acquire(path: string, label: string, overrides: Partial<WriteLock
   let delay = 100;
   let permissionError: Error | undefined;
   for (;;) {
-    const busy = await tryCreate(path, deps);
-    if (busy === undefined) return;
-    const exists = hasCode(busy, 'EEXIST');
+    const result = await tryCreate(path, deps);
+    if (!(result instanceof Error)) return result;
+    const exists = hasCode(result, 'EEXIST');
     // A delete-pending Windows file can also deny the reads used for stale-lock detection.
-    if (!exists) permissionError ??= busy;
+    if (!exists) permissionError ??= result;
     const reaped = exists && (await reapStaleLock(path, deps));
     const remaining = deadline - elapsedNow();
     if (remaining <= 0)
       throw new TabaneError('STORAGE_FAILED', `Timed out after 10 minutes waiting for ${label}`, {
-        cause: permissionError ?? busy,
+        cause: permissionError ?? result,
       });
     if (!reaped) {
       await deps.sleep(Math.min(delay, remaining));
@@ -149,8 +172,9 @@ interface WriteLock {
 async function withWriteLock<T>({ path, backend, deps }: WriteLock, operation: () => Promise<T>): Promise<T> {
   const kind = backend === 'state' ? 'local state lock' : `${backend} storage lock`;
   const label = `${kind} at ${path}`;
+  let release: Release;
   try {
-    await acquire(path, label, deps ?? {});
+    release = await acquire(path, label, deps ?? {});
   } catch (error) {
     if (error instanceof TabaneError) throw error;
     throw new TabaneError('STORAGE_FAILED', `Cannot acquire ${label}`, { cause: error });
@@ -158,7 +182,7 @@ async function withWriteLock<T>({ path, backend, deps }: WriteLock, operation: (
   try {
     return await operation();
   } finally {
-    await unlink(path).catch(() => {
+    await release().catch(() => {
       throw new TabaneError('STORAGE_FAILED', `Cannot remove ${label}`);
     });
   }
