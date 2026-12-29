@@ -63,7 +63,19 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
   const exclusiveAccountOptions = ({ account, accounts }: { account?: string | undefined; accounts?: unknown }) =>
     account === undefined || accounts === undefined;
   const accountOptions = { path: ['accounts'], error: 'cannot be used together with account' };
-  const accountMetadata = { not: { required: ['account', 'accounts'] } };
+  // Each profile names its own paths; parent paths would be silently ignored.
+  const exclusiveParentPaths = (value: {
+    accounts?: unknown;
+    dir?: string | undefined;
+    snapshot?: string | undefined;
+  }) => value.accounts === undefined || (value.dir === undefined && value.snapshot === undefined);
+  const parentPathOptions = (fields: string) => ({
+    path: ['accounts'],
+    error: `set ${fields} on each account profile when using accounts`,
+  });
+  const exclusiveWithAccounts = (fields: readonly string[]) => ({
+    not: { anyOf: fields.map((field) => ({ required: [field, 'accounts'] })) },
+  });
 
   const claudeAccountSchema = z.strictObject({
     name: idSchema,
@@ -95,14 +107,8 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
             .optional(),
         })
         .refine(exclusiveAccountOptions, accountOptions)
-        .refine(
-          ({ accounts, dir, snapshot }) => accounts === undefined || (dir === undefined && snapshot === undefined),
-          {
-            path: ['accounts'],
-            error: 'set dir and snapshot on each account profile when using accounts',
-          },
-        )
-        .meta({ not: { anyOf: ['account', 'dir', 'snapshot'].map((field) => ({ required: [field, 'accounts'] })) } }),
+        .refine(exclusiveParentPaths, parentPathOptions('dir and snapshot'))
+        .meta(exclusiveWithAccounts(['account', 'dir', 'snapshot'])),
     ])
     .optional()
     .transform((value) => (typeof value === 'object' ? value : { enabled: value ?? true }))
@@ -126,7 +132,8 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
             .optional(),
         })
         .refine(exclusiveAccountOptions, accountOptions)
-        .meta(accountMetadata),
+        .refine(exclusiveParentPaths, parentPathOptions('dir and snapshot'))
+        .meta(exclusiveWithAccounts(['account', 'dir', 'snapshot'])),
     ])
     .optional()
     .transform((value) => (typeof value === 'object' ? value : { enabled: value ?? true }))
@@ -148,7 +155,8 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
             .optional(),
         })
         .refine(exclusiveAccountOptions, accountOptions)
-        .meta(accountMetadata),
+        .refine(exclusiveParentPaths, parentPathOptions('dir'))
+        .meta(exclusiveWithAccounts(['account', 'dir'])),
     ])
     .optional()
     .transform((value) => (typeof value === 'object' ? value : { enabled: value ?? true }))

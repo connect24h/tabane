@@ -117,10 +117,36 @@ it.each(['claude', 'codex', 'agy'])('rejects invalid, duplicate, conflicting or 
   expect(parse({ accounts: [{ name: 'alpha', snapshot: '~/snapshot.json' }] })).toBe(source !== 'codex');
 });
 
-it.each(['dir', 'snapshot'])('rejects a parent Antigravity %s with named accounts', (field) => {
+it.each([
+  ['claude', 'dir', 'set dir and snapshot on each account profile when using accounts'],
+  ['claude', 'snapshot', 'set dir and snapshot on each account profile when using accounts'],
+  ['codex', 'dir', 'set dir on each account profile when using accounts'],
+  ['agy', 'dir', 'set dir and snapshot on each account profile when using accounts'],
+  ['agy', 'snapshot', 'set dir and snapshot on each account profile when using accounts'],
+])('rejects a parent %s %s with named accounts', (source, field, message) => {
   const path = '~/profile-input';
   const accounts = [{ name: 'alpha' }];
-  const parse = (agy: unknown) => configSchema.safeParse({ ...base, sources: { agy } }).success;
-  expect(parse({ accounts, [field]: path })).toBe(false);
-  expect(parse({ accounts: [{ name: 'alpha', [field]: path }] })).toBe(true);
+  const parse = (entry: unknown) => configSchema.safeParse({ ...base, sources: { [source]: entry } });
+  const rejected = parse({ accounts, [field]: path });
+  expect(rejected.success).toBe(false);
+  expect(JSON.stringify(rejected.error?.issues)).toContain(message);
+  expect(parse({ [field]: path }).success).toBe(true);
+  expect(parse({ accounts: [{ name: 'alpha', [field]: path }] }).success).toBe(true);
+});
+
+it.each([
+  ['claude', ['account', 'dir', 'snapshot']],
+  ['codex', ['account', 'dir']],
+  ['agy', ['account', 'dir', 'snapshot']],
+])('publishes the fields that %s accounts exclude in the JSON Schema', async (source, fields) => {
+  const exclusion = z.object({ not: z.object({ anyOf: z.array(z.object({ required: z.array(z.string()) })) }) });
+  const sourceSchema = z.object({ anyOf: z.tuple([z.unknown(), exclusion]) });
+  const text = await readFile(new URL('../../schemas/config.schema.json', import.meta.url), 'utf8');
+  const document = z
+    .object({
+      properties: z.object({ sources: z.object({ properties: z.record(z.string(), z.unknown()) }) }),
+    })
+    .parse(JSON.parse(text));
+  const published = sourceSchema.parse(document.properties.sources.properties[source]);
+  expect(published.anyOf[1].not.anyOf).toEqual(fields.map((field) => ({ required: [field, 'accounts'] })));
 });

@@ -91,7 +91,13 @@
                 }
               },
               "additionalProperties": false,
-              "not": { "required": ["account", "accounts"] }
+              "not": {
+                "anyOf": [
+                  { "required": ["account", "accounts"] },
+                  { "required": ["dir", "accounts"] },
+                  { "required": ["snapshot", "accounts"] }
+                ]
+              }
             }
           ]
         },
@@ -120,7 +126,7 @@
                 }
               },
               "additionalProperties": false,
-              "not": { "required": ["account", "accounts"] }
+              "not": { "anyOf": [{ "required": ["account", "accounts"] }, { "required": ["dir", "accounts"] }] }
             }
           ]
         },
