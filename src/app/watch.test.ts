@@ -6,6 +6,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { z } from 'zod';
 import { parseConfig } from '../config/load.ts';
 import { accountWindows } from '../core/goals/accounts.ts';
+import { evaluateBudget } from '../core/goals/budgets.ts';
 import type { Fetch } from '../core/http.ts';
 import { dashboardInput, ledger } from '../dashboard/test-fixtures.ts';
 import type { AppContext } from './context.ts';
@@ -34,6 +35,8 @@ async function watchFixture(
     webhook?: boolean;
     notify?: Record<string, unknown>;
     problems?: readonly string[];
+    lang?: 'en' | 'ja';
+    timeZone?: string;
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), 'tabane-watch-'));
@@ -44,7 +47,8 @@ async function watchFixture(
   const config = parseConfig(
     {
       env: 'machine-a',
-      timeZone: 'UTC',
+      timeZone: options.timeZone ?? 'UTC',
+      dashboard: { lang: options.lang ?? 'en' },
       storage: { type: 'folder', path: root },
       encryption: { enabled: false },
       notify: {
@@ -79,6 +83,13 @@ async function watchFixture(
     payload(index: number): unknown {
       const body = fetch.mock.calls[index]?.[1].body;
       return typeof body === 'string' ? JSON.parse(body) : undefined;
+    },
+    checkBudget(spentUsd: number, now = NOW, ledgerMode = true) {
+      const at = new Date(now);
+      const { timeZone, goals } = config;
+      const budgets = [evaluateBudget('openrouter', spentUsd, 30, at, timeZone, goals.warnPercent)];
+      vi.mocked(loadDashboardInput).mockResolvedValue(dashboardInput({ budgets, problems: options.problems ?? [] }));
+      return watchOnce(config, { ...ctx, now: () => at }, { ledger: ledgerMode });
     },
     check(readings: readonly Reading[], now = NOW, collection: ReturnType<typeof dashboardInput>['collection'] = []) {
       const months = readings.map(
@@ -539,6 +550,57 @@ it('keeps a corrected reset time when a check started before the correction fini
   expect((await watch.check([{ env: 'machine-a', resetsAt: drifted }], '2026-12-05T07:30:00Z')).sent).toEqual([]);
   expect(watch.fetch).toHaveBeenCalledTimes(1);
   expect((await savedCycle()).resetTimes).toEqual({ [target]: Date.parse(drifted) });
+});
+
+it('sends one budget alert per channel per calendar month and keeps it across checks', async () => {
+  const watch = await watchFixture({ webhook: true, notify: { agmsg, herdr: true } });
+  const message = 'tabane: openrouter monthly budget 90% (critical, $27.00 / $30.00)';
+  expect((await watch.checkBudget(26.9)).sent).toEqual([]);
+  expect((await watch.checkBudget(27)).sent).toEqual([message]);
+  expect(watch.fetch).toHaveBeenCalledTimes(2);
+  expect(watch.run).toHaveBeenCalledTimes(2);
+  const keys = ['webhook', 'slack', 'agmsg', 'herdr'].map((name) => `${name}|critical|openrouter|budget|2026-12`);
+  const savedKeys = async () => savedState.parse(JSON.parse(await watch.readState())).notified;
+  expect(await savedKeys()).toEqual(expect.arrayContaining(keys));
+
+  // Neither a local check nor a dip below the threshold makes the month eligible again.
+  await watch.checkBudget(27, '2026-12-10T07:00:00Z', false);
+  await watch.checkBudget(20, '2026-12-20T07:00:00Z');
+  expect(await savedKeys()).toEqual(expect.arrayContaining(keys));
+  expect((await watch.checkBudget(33, '2026-12-31T23:59:59Z')).sent).toEqual([]);
+  expect(watch.fetch).toHaveBeenCalledTimes(2);
+  expect(watch.run).toHaveBeenCalledTimes(2);
+
+  expect((await watch.checkBudget(33, '2027-01-01T00:00:00Z')).sent).toHaveLength(1);
+  const january = await savedKeys();
+  expect(january).toContain('slack|critical|openrouter|budget|2027-01');
+  expect(january.join()).not.toContain('2026-12');
+});
+
+it('retries a budget alert only on the channel that failed', async () => {
+  const watch = await watchFixture({ webhook: true });
+  watch.fetch.mockResolvedValueOnce(new Response(null, { status: 500 }));
+  expect((await watch.checkBudget(30)).errors).toEqual(['webhook returned HTTP 500']);
+  expect((await watch.checkBudget(30)).sent).toHaveLength(1);
+  expect((await watch.checkBudget(30)).sent).toEqual([]);
+  const hosts = watch.fetch.mock.calls.map(([url]) => new URL(url).hostname);
+  expect(hosts).toEqual(['hooks.example.invalid', 'slack.com', 'hooks.example.invalid']);
+});
+
+it('does not check budgets without the ledger', async () => {
+  const watch = await watchFixture();
+  vi.mocked(loadDashboardInput).mockClear();
+  expect((await watch.checkBudget(60, NOW, false)).sent).toEqual([]);
+  expect(loadDashboardInput).not.toHaveBeenCalled();
+  expect(watch.fetch).not.toHaveBeenCalled();
+});
+
+it('uses the configured time zone and language for budget alerts', async () => {
+  const watch = await watchFixture({ lang: 'ja', timeZone: 'Asia/Tokyo' });
+  expect((await watch.checkBudget(36, '2026-11-30T15:00:00Z')).sent).toEqual([
+    'tabane: openrouter の月の予算が 120%（警告、$36.00 / $30.00）',
+  ]);
+  expect(await watch.readState()).toContain('slack|critical|openrouter|budget|2026-12');
 });
 
 it('strips controls, caps the environment name and escapes Slack text in stopped alerts', async () => {

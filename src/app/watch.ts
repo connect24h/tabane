@@ -4,8 +4,9 @@ import type { Config } from '../config/schema.ts';
 import { stateDir } from '../config/paths.ts';
 import { errorMessage, TabaneError } from '../core/errors.ts';
 import { ACCOUNT_STALE_MS, formatAccount, RESET_TOLERANCE_MS, type AccountWindow } from '../core/goals/accounts.ts';
+import type { BudgetStatus } from '../core/goals/budgets.ts';
 import type { CollectionHealth } from '../core/goals/collection.ts';
-import { dayIn } from '../core/time.ts';
+import { dayIn, monthOf } from '../core/time.ts';
 import { label, messages } from '../dashboard/i18n.ts';
 import type { AppContext } from './context.ts';
 import { readBoundedTextFile, writePrivateFile } from '../io/files.ts';
@@ -45,6 +46,7 @@ const MAX_WINDOW_PREFIX_LENGTH = 32 + 1 + 50 + 1 + 32; // Source id, ledger wind
 const notificationKey = /^(desktop|webhook|slack|agmsg|herdr)\|(caution|critical|stopped)\|([\s\S]+)$/;
 const legacyKey = /^(desktop|webhook|slack)\|([\s\S]+)$/;
 const observationCycle = /^(\d{4}-\d{2}-\d{2})(?:@[a-z0-9-]{1,32})?$/;
+const budgetTarget = /^[^|]+\|budget\|(\d{4}-\d{2})$/;
 const timestampSchema = z.iso.datetime({ offset: true });
 const stateSchema = z.object({
   notified: z.array(z.string()),
@@ -91,7 +93,7 @@ function restoreState(saved: z.output<typeof stateSchema>): WatchState {
     const cycle = rawTarget.slice(separator + 1);
 
     let restored = rawTarget;
-    if (level === 'stopped' || !observationCycle.test(cycle)) {
+    if (level === 'stopped' || !(observationCycle.test(cycle) || budgetTarget.test(rawTarget))) {
       const [date, sequence] = cycle.split('~', 2);
       if (date === undefined || !timestampSchema.safeParse(date).success) continue;
       const instant = Date.parse(date);
@@ -133,6 +135,9 @@ function compactState(
     // An observation taken before the one that sent the notification says nothing about recovery,
     // a later reset cycle or the next day.
     if ((state.observed.get(target) ?? -Infinity) > time) return [entry];
+    // A budget stays announced for the whole month, even if a recount briefly lowers the spend.
+    const budgetMonth = level === 'stopped' ? undefined : budgetTarget.exec(target)?.[1];
+    if (budgetMonth !== undefined) return budgetMonth === monthOf(today) ? [entry] : [];
     if (retention?.present?.has(target) === false) return [];
     if (level === 'stopped') return [entry];
     // Allow a late reset correction to match before expiring the old cycle on disk.
@@ -245,6 +250,19 @@ function stoppedAlert(health: CollectionHealth, { now, config }: AlertSettings):
     target: `${health.env}|${stoppedTimestamp(instant.getTime())}`,
     level: 'stopped',
     message: label(messages(config.dashboard.lang).collectionNotification, { env, hours, at }),
+  };
+}
+
+function budgetAlert(budget: BudgetStatus, { now, config }: AlertSettings): Alert {
+  const percent = Math.round(budget.usedPercent);
+  const spent = `$${budget.spentUsd.toFixed(2)} / $${budget.budgetUsd.toFixed(2)}`;
+  return {
+    target: `${budget.source}|budget|${monthOf(dayIn(now, config.timeZone))}`,
+    level: 'critical',
+    message:
+      config.dashboard.lang === 'ja'
+        ? `tabane: ${budget.source} の月の予算が ${percent}%（警告、${spent}）`
+        : `tabane: ${budget.source} monthly budget ${percent}% (critical, ${spent})`,
   };
 }
 
@@ -580,11 +598,13 @@ export async function watchOnce(
   const channels = notificationChannels(config, ctx);
   const stopped =
     ledger?.collection.filter((health) => health.stale).map((health) => stoppedAlert(health, settings)) ?? [];
+  const budgets =
+    ledger?.budgets.filter((budget) => budget.level === 'warning').map((budget) => budgetAlert(budget, settings)) ?? [];
 
   return withStateWriteLock(statePath, async () => {
     const { state, original } = await readState(statePath, ctx.environment.platform, settings);
     const { targets, notified, resetTimes, observed } = windowTargets(status.windows, settings, state);
-    const alerts = [...windowAlerts(warnings, targets, settings), ...stopped];
+    const alerts = [...windowAlerts(warnings, targets, settings), ...budgets, ...stopped];
     const pending = pendingNotifications(alerts, channels, notified);
     const { sent, errors } = await deliverNotifications(pending, notified, config.dashboard.lang);
     if (original !== undefined || sent.length > 0) {

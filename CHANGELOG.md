@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `tabane watch --ledger` alerts once per notification channel per calendar month when a source in
+  `goals.monthlyBudgetUsd` reaches `goals.warnPercent` of its budget.
 - Dashboard: panels can be reordered by dragging their grip (mouse, pen or touch) or with the keyboard, and
   resized on wide screens. The layout is kept only in the browser's `localStorage` and can be reset from the
   top bar.

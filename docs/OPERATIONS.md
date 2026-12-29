@@ -6,11 +6,11 @@ This guide covers day-to-day operation of tabane across multiple machines: sched
 
 Run two different schedules depending on each machine's role:
 
-| Role              | Command                        | Interval         | Purpose                                                                           |
-| ----------------- | ------------------------------ | ---------------- | --------------------------------------------------------------------------------- |
-| Every machine     | `tabane collect`               | Every 1 hour     | Read local CLI logs, update this machine's month files, and publish               |
-| Dashboard machine | `tabane build -o <path>`       | Every 15 minutes | Sync all machines' files and render the static HTML dashboard                     |
-| Dashboard machine | `tabane watch --once --ledger` | Every 15 minutes | Check account windows and send alerts for usage thresholds or stopped collections |
+| Role              | Command                        | Interval         | Purpose                                                                               |
+| ----------------- | ------------------------------ | ---------------- | ------------------------------------------------------------------------------------- |
+| Every machine     | `tabane collect`               | Every 1 hour     | Read local CLI logs, update this machine's month files, and publish                   |
+| Dashboard machine | `tabane build -o <path>`       | Every 15 minutes | Sync all machines' files and render the static HTML dashboard                         |
+| Dashboard machine | `tabane watch --once --ledger` | Every 15 minutes | Check account windows and monthly budgets; alert on thresholds or stopped collections |
 
 Ready-to-edit scheduler templates are in [examples/systemd/tabane-collect.service](../examples/systemd/tabane-collect.service), [examples/cron/crontab.example](../examples/cron/crontab.example), [examples/launchd/tabane-collect.plist](../examples/launchd/tabane-collect.plist), and [examples/windows/register-tabane-collect.ps1](../examples/windows/register-tabane-collect.ps1).
 
@@ -301,8 +301,8 @@ The watcher records successful deliveries in `watch-state.json` in tabane's stat
 
 ### Ledger and local checks
 
-- **`tabane watch --ledger`** syncs shared storage and reads all machines' month files. It uses `dashboard.identityFile` for the encrypted ledger and checks shared rate limits per inferred account. It also alerts once per machine when the machine exceeds `dashboard.staleCollectHours` without collecting. After the machine collects again, a subsequent stoppage can trigger a new alert. Run this on the dashboard machine, typically with `tabane watch --once --ledger` every 15 minutes.
-- **`tabane watch`** checks the accounts reported by this machine's local CLI sources. Use it for a single-machine setup or workstation desktop notifications.
+- **`tabane watch --ledger`** syncs shared storage and reads all machines' month files. It uses `dashboard.identityFile` for the encrypted ledger and checks shared rate limits per inferred account. It also alerts once per machine when the machine exceeds `dashboard.staleCollectHours` without collecting. After the machine collects again, a subsequent stoppage can trigger a new alert. For each source in `goals.monthlyBudgetUsd`, it sends one critical alert per notification channel per calendar month (in the configured `timeZone`) once spend across all machines reaches `goals.warnPercent` of the budget. Budgets have no caution alert, and the alert is not repeated in the same month even if spend drops below the threshold and reaches it again. Run this on the dashboard machine, typically with `tabane watch --once --ledger` every 15 minutes.
+- **`tabane watch`** checks the accounts reported by this machine's local CLI sources. Use it for a single-machine setup or workstation desktop notifications. It does not check monthly budgets.
 
 Without `--once`, the watcher stays resident. When a check fails on storage, such as a sync that cannot reach the remote or a lock that times out, it prints the error and a warning to stderr and checks again after the normal interval. Other errors, and invalid configuration or options at startup, end the command with exit code 1. With `--once`, every failed check exits with code 1 so the scheduler can report it.
 

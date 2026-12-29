@@ -7,11 +7,11 @@
 
 機械の役割に応じて、定期実行の間隔を分ける。
 
-| 役割               | コマンド                       | 間隔  | 目的                                                           |
-| ------------------ | ------------------------------ | ----- | -------------------------------------------------------------- |
-| すべての機械       | `tabane collect`               | 1時間 | 手元の CLI ログを読み、この機械の月ファイルを更新して送る      |
-| ダッシュボード機械 | `tabane build -o <出力先>`     | 15分  | 全機械のファイルを取り込み、静的 HTML を生成する               |
-| ダッシュボード機械 | `tabane watch --once --ledger` | 15分  | 全アカウントの枠を点検し、使用率の閾値到達や収集停止を通知する |
+| 役割               | コマンド                       | 間隔  | 目的                                                                     |
+| ------------------ | ------------------------------ | ----- | ------------------------------------------------------------------------ |
+| すべての機械       | `tabane collect`               | 1時間 | 手元の CLI ログを読み、この機械の月ファイルを更新して送る                |
+| ダッシュボード機械 | `tabane build -o <出力先>`     | 15分  | 全機械のファイルを取り込み、静的 HTML を生成する                         |
+| ダッシュボード機械 | `tabane watch --once --ledger` | 15分  | 全アカウントの枠と月の予算を点検し、使用率の閾値到達や収集停止を通知する |
 
 そのまま編集して使える定期実行のひな型を [examples/systemd/tabane-collect.service](../examples/systemd/tabane-collect.service)、[examples/cron/crontab.example](../examples/cron/crontab.example)、[examples/launchd/tabane-collect.plist](../examples/launchd/tabane-collect.plist)、[examples/windows/register-tabane-collect.ps1](../examples/windows/register-tabane-collect.ps1) に置いている。
 
@@ -373,9 +373,13 @@ Linux と macOS で `XDG_STATE_HOME` に絶対パスを指定すると、その�
   暗号化した台帳では `dashboard.identityFile` の鍵を使い、推定した共有アカウントごとに上限の枠を点検する。
   `dashboard.staleCollectHours` を超えて収集が途絶えた機械は、停止ごとに1回通知する。
   収集が再開した後に再び停止すると、改めて通知する。
+  `goals.monthlyBudgetUsd` に設定した読み取り対象は、全機械の支出の合計が予算の `goals.warnPercent` に達すると警告を送る。
+  この警告は、通知先ごとに暦月（設定した `timeZone` で数える）あたり1回だけ送る。
+  予算には注意の通知がない。支出がいったん閾値を下回って再び達しても、同じ月には再送しない。
   通常はダッシュボード機械で `tabane watch --once --ledger` を15分ごとに実行する。
 - **`tabane watch`** は、この機械の CLI が報告した枠をアカウントごとに点検する。
   1台で運用する場合や、手元の端末でデスクトップ通知を受け取る場合に使う。
+  月の予算は点検しない。
 
 `--once` を付けない場合、`tabane watch` は常駐する。
 同期先に届かない、ロックの待ち時間が切れたなど、保存先に関する失敗で点検が失敗した場合は、エラーと警告を標準エラー出力に表示し、通常の間隔を空けて次の点検を行う。
