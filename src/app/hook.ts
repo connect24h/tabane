@@ -318,8 +318,10 @@ export async function saveAgyStatus(
       mergedWindows.push(bucket);
     }
     if (!updated) return false;
+    // A partial payload keeps the slot's other active buckets; expired ones stay dropped.
     for (const window of previous?.windows ?? []) {
-      if (!window.resetsAt || Date.parse(window.resetsAt) <= now.getTime()) continue;
+      const active = window.resetsAt === null || Date.parse(window.resetsAt) > now.getTime();
+      if (!active || window.usedPercent === null) continue;
       if (mergedWindows.some((item) => item.name === window.name)) continue;
       const at = window.observedAt ?? previous?.observedAt;
       if (at) mergedWindows.push({ ...window, observedAt: at });

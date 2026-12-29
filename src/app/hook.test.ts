@@ -119,6 +119,81 @@ it('preserves an omitted live bucket with its original observation time', async 
   });
 });
 
+it('keeps active omitted Antigravity buckets across partial updates without resurrecting expired ones', async () => {
+  const fixture = await snapshotFixture(agySnapshotPath);
+  const firstAt = fixture.ctx.now().toISOString();
+  const fiveHour = agyBucket(0.9, '2026-12-03T12:01:30Z');
+  const weekly = agyBucket(0.8, '2026-12-12T00:00:00Z');
+  await saveAgyStatus(JSON.stringify({ quota: { 'gemini-5h': fiveHour, 'gemini-weekly': weekly } }), fixture.ctx);
+
+  fixture.advance();
+  const secondAt = fixture.ctx.now().toISOString();
+  const laterWeekly = { ...weekly, remaining_fraction: 0.5 };
+  expect(await saveAgyStatus(JSON.stringify({ quota: { 'gemini-weekly': laterWeekly } }), fixture.ctx)).toBe(true);
+  expect(JSON.parse(await fixture.read())).toEqual({
+    observedAt: secondAt,
+    quota: { 'gemini-5h': { ...fiveHour, observedAt: firstAt }, 'gemini-weekly': laterWeekly },
+  });
+
+  fixture.advance();
+  const thirdAt = fixture.ctx.now().toISOString();
+  expect(await saveAgyStatus(JSON.stringify({ quota: { 'gemini-weekly': laterWeekly } }), fixture.ctx)).toBe(true);
+  expect(JSON.parse(await fixture.read())).toEqual({ observedAt: thirdAt, quota: { 'gemini-weekly': laterWeekly } });
+
+  fixture.advance();
+  const nextFiveHour = agyBucket(0.95, '2026-12-03T17:00:00Z');
+  expect(await saveAgyStatus(JSON.stringify({ quota: { 'gemini-5h': nextFiveHour } }), fixture.ctx)).toBe(true);
+  expect(JSON.parse(await fixture.read())).toEqual({
+    observedAt: fixture.ctx.now().toISOString(),
+    quota: { 'gemini-5h': nextFiveHour, 'gemini-weekly': { ...laterWeekly, observedAt: thirdAt } },
+  });
+});
+
+it('keeps an omitted Antigravity bucket that has no reset time', async () => {
+  const fixture = await snapshotFixture(agySnapshotPath);
+  const firstAt = fixture.ctx.now().toISOString();
+  const fiveHour = { remaining_fraction: 0.9, reset_time: null };
+  const weekly = agyBucket(0.8, '2026-12-12T00:00:00Z');
+  await saveAgyStatus(JSON.stringify({ quota: { 'gemini-5h': fiveHour, 'gemini-weekly': weekly } }), fixture.ctx);
+
+  fixture.advance();
+  const laterWeekly = { ...weekly, remaining_fraction: 0.5 };
+  expect(await saveAgyStatus(JSON.stringify({ quota: { 'gemini-weekly': laterWeekly } }), fixture.ctx)).toBe(true);
+  expect(JSON.parse(await fixture.read())).toEqual({
+    observedAt: fixture.ctx.now().toISOString(),
+    quota: { 'gemini-5h': { ...fiveHour, observedAt: firstAt }, 'gemini-weekly': laterWeekly },
+  });
+});
+
+it('keeps an omitted active bucket for one named Antigravity account without touching another', async () => {
+  const fixture = await snapshotFixture(agySnapshotPath);
+  const alphaAt = fixture.ctx.now().toISOString();
+  const alphaFiveHour = agyBucket(0.9, '2026-12-03T16:00:00Z');
+  const alphaWeekly = agyBucket(0.8, '2026-12-10T00:00:00Z');
+  const alphaQuota = { 'gemini-5h': alphaFiveHour, 'gemini-weekly': alphaWeekly };
+  await saveAgyStatus(JSON.stringify({ quota: alphaQuota }), fixture.ctx, { account: 'alpha' });
+
+  fixture.advance();
+  const betaAt = fixture.ctx.now().toISOString();
+  const betaQuota = { 'gemini-weekly': agyBucket(0.95, '2026-12-12T00:00:00Z') };
+  await saveAgyStatus(JSON.stringify({ quota: betaQuota }), fixture.ctx, { account: 'beta' });
+
+  fixture.advance();
+  const laterWeekly = { ...alphaWeekly, remaining_fraction: 0.5 };
+  expect(
+    await saveAgyStatus(JSON.stringify({ quota: { 'gemini-weekly': laterWeekly } }), fixture.ctx, { account: 'alpha' }),
+  ).toBe(true);
+  const alpha = {
+    observedAt: fixture.ctx.now().toISOString(),
+    account: 'alpha',
+    quota: { 'gemini-5h': { ...alphaFiveHour, observedAt: alphaAt }, 'gemini-weekly': laterWeekly },
+  };
+  expect(JSON.parse(await fixture.read())).toEqual({
+    ...alpha,
+    accounts: { 'acct:alpha': alpha, 'acct:beta': { observedAt: betaAt, account: 'beta', quota: betaQuota } },
+  });
+});
+
 it('keeps the active Antigravity 5h bucket when an expired 5h reading arrives with new weekly usage', async () => {
   const fixture = await snapshotFixture(agySnapshotPath);
   const active = agyBucket(0.9, '2026-12-03T12:03:00Z');
