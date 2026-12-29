@@ -175,6 +175,54 @@ describe('rich status lines', () => {
     expect(next).toContain('T:0m | Burn:--/min');
   });
 
+  it('keeps elapsed time, burn rate and compactions for each of two interleaved sessions', async () => {
+    const status = (session: string, used: number, totalIn: number) => ({
+      ...claudeStatus,
+      session_id: session,
+      context_window: { ...contextWindow, total_input_tokens: totalIn, current_usage: { input_tokens: used } },
+    });
+    const [a, b] = ['synthetic-session-a', 'synthetic-session-b'];
+    await rich('claude', status(a, 100_000, 120_000));
+    now += 60_000;
+    await rich('claude', status(b, 50_000, 1_000_000));
+    now += 60_000;
+    const compacted = await rich('claude', status(a, 60_000, 240_000));
+    expect(compacted).toContain('| compact:1 |');
+    expect(compacted).toContain('T:2m | Burn:60.0k/min');
+    now += 60_000;
+    const other = await rich('claude', status(b, 60_000, 1_060_000));
+    expect(other).not.toContain('compact:');
+    expect(other).toContain('T:2m | Burn:30.0k/min');
+    now += 60_000;
+    const later = await rich('claude', status(a, 20_000, 360_000));
+    expect(later).toContain('ETA:3m | compact:2 |');
+    expect(later).toContain('T:4m | Burn:60.0k/min');
+
+    const content = await readFile(join(stateHome, 'tabane', 'statusline-claude.json'), 'utf-8');
+    for (const session of [a, b]) expect(content).not.toContain(session);
+  });
+
+  it('remembers the eight most recently rendered sessions within the state file read limit', async () => {
+    const status = (session: number) => ({
+      ...claudeStatus,
+      session_id: `synthetic-session-${session}`,
+      context_window: {
+        ...contextWindow,
+        total_input_tokens: Number.MAX_SAFE_INTEGER,
+        current_usage: { input_tokens: Number.MAX_SAFE_INTEGER },
+      },
+    });
+    for (let session = 0; session < 8; session++) await rich('claude', status(session));
+    now += 120_000;
+    expect(await rich('claude', status(0))).toContain('T:2m');
+    const local = join(stateHome, 'tabane', 'statusline-claude.json');
+    expect((await stat(local)).size).toBeLessThan(4096);
+    await rich('claude', status(8));
+    expect(await rich('claude', status(0))).toContain('T:2m');
+    expect(await rich('claude', status(2))).toContain('T:2m');
+    expect(await rich('claude', status(1))).toContain('T:0m');
+  });
+
   it('measures the burn rate from input tokens added after a session with a large total is first seen', async () => {
     const status = (totalIn: number) => ({
       ...claudeStatus,

@@ -37,21 +37,37 @@ const statuslineSchema = z.object({
   artifact_count: count,
 });
 
-export const statuslineStateSchema = z
-  .object({
-    sessionKey: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .nullable(),
-    startedAt: z.number().int().nonnegative(),
-    /** Cumulative input tokens at startedAt. Absent in state files written before it was recorded. */
-    baselineIn: z.number().int().nonnegative().optional(),
-    used: z.number().int().nonnegative().nullable(),
-    compactions: z.number().int().nonnegative(),
+const sessionStateSchema = z.object({
+  sessionKey: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .nullable(),
+  startedAt: z.number().int().nonnegative(),
+  /** Cumulative input tokens at startedAt. Absent in state files written before it was recorded. */
+  baselineIn: z.number().int().nonnegative().optional(),
+  used: z.number().int().nonnegative().nullable(),
+  compactions: z.number().int().nonnegative(),
+});
+
+/** Sessions remembered per provider. Eight entries stay well below the 4096-byte read limit of the state file. */
+const MAX_SESSIONS = 8;
+
+/**
+ * The most recently rendered session, followed by the other recent ones from newest to oldest.
+ * Files written before concurrent sessions were tracked hold one session and have no `others`.
+ */
+export const statuslineHistorySchema = sessionStateSchema
+  .extend({
+    others: z
+      .array(sessionStateSchema.readonly())
+      .max(MAX_SESSIONS - 1)
+      .readonly()
+      .optional(),
   })
   .readonly();
 
-export type StatuslineState = z.infer<typeof statuslineStateSchema>;
+export type StatuslineState = Readonly<z.infer<typeof sessionStateSchema>>;
+export type StatuslineHistory = z.infer<typeof statuslineHistorySchema>;
 type StatuslineInput = z.infer<typeof statuslineSchema>;
 
 /** Normalize untrusted labels to a single terminal-safe line. */
@@ -130,6 +146,25 @@ export function updateStatuslineState(
       ? { startedAt: now, baselineIn: totalIn }
       : { startedAt: previous.startedAt, baselineIn: previous.baselineIn };
   return { sessionKey, ...origin, used: used ?? previous.used, compactions };
+}
+
+function recentSessions(history: StatuslineHistory | undefined): readonly StatuslineState[] {
+  if (history === undefined) return [];
+  const { others = [], ...latest } = history;
+  return [latest, ...others];
+}
+
+/** Update the observed session and keep the other recent sessions, dropping the least recently rendered. */
+export function updateStatuslineHistory(
+  history: StatuslineHistory | undefined,
+  observation: Parameters<typeof updateStatuslineState>[1],
+): StatuslineHistory {
+  const sessions = recentSessions(history);
+  const previous = sessions.find(({ sessionKey }) => sessionKey === observation.sessionKey);
+  return {
+    ...updateStatuslineState(previous, observation),
+    others: sessions.filter(({ sessionKey }) => sessionKey !== observation.sessionKey).slice(0, MAX_SESSIONS - 1),
+  };
 }
 
 function tokens(count: number): string {

@@ -4,8 +4,9 @@ import { stateDir } from '../config/paths.ts';
 import {
   parseStatusline,
   renderStatusline,
-  statuslineStateSchema,
-  updateStatuslineState,
+  statuslineHistorySchema,
+  updateStatuslineHistory,
+  type StatuslineHistory,
   type StatuslineProvider,
   type StatuslineState,
 } from '../core/statusline.ts';
@@ -14,10 +15,10 @@ import { parseAgyStatusInput } from '../sources/agy/quota.ts';
 import { parseClaudeStatusInput } from '../sources/claude/index.ts';
 import type { AppContext } from './context.ts';
 
-async function readState(path: string, platform: string): Promise<StatuslineState | undefined> {
+async function readHistory(path: string, platform: string): Promise<StatuslineHistory | undefined> {
   try {
     const content = await readBoundedTextFile(path, platform, 4096);
-    return statuslineStateSchema.safeParse(JSON.parse(content)).data;
+    return statuslineHistorySchema.safeParse(JSON.parse(content)).data;
   } catch {
     return undefined;
   }
@@ -26,18 +27,18 @@ async function readState(path: string, platform: string): Promise<StatuslineStat
 async function recordState(
   ctx: AppContext,
   provider: StatuslineProvider,
-  observation: Parameters<typeof updateStatuslineState>[1],
+  observation: Parameters<typeof updateStatuslineHistory>[1],
 ): Promise<StatuslineState> {
   try {
     const path = join(stateDir(ctx.environment), `statusline-${provider}.json`);
-    const previous = await readState(path, ctx.environment.platform);
-    const next = updateStatuslineState(previous, observation);
+    const previous = await readHistory(path, ctx.environment.platform);
+    const next = updateStatuslineHistory(previous, observation);
     await writePrivateFile(path, `${JSON.stringify(next)}\n`).catch(() => {
       // The current counters are still useful when the file cannot be updated.
     });
     return next;
   } catch {
-    return updateStatuslineState(undefined, observation);
+    return updateStatuslineHistory(undefined, observation);
   }
 }
 
