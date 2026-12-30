@@ -250,7 +250,8 @@ describe('reading files', () => {
     const { stats, sample } = await testDeclarativeSource(definition({ path }), time, { homeDir: dir });
     expect(sample.map((event) => event.tokens.input)).toEqual([1, 3]);
     expect(stats).toMatchObject({ records: 2, unparseable: 0 });
-  });
+    // Writing and scanning a 36 MB line exceeds the default 5 s on a machine busy with other workers.
+  }, 30_000);
 
   it('destroys the JSONL stream and closes its handle on mid-read abort', async () => {
     const path = join(dir, 'usage.jsonl');
