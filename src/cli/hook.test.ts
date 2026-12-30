@@ -357,7 +357,7 @@ const codexDefinition = [
   ']',
 ].join('\n');
 
-async function put(relativePath: string, content: string) {
+async function put(relativePath: string, content: string | Buffer) {
   const path = join(home, relativePath);
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, content);
@@ -592,6 +592,26 @@ describe('hook install', () => {
     expect(JSON.parse(await readFile(join(home, '.gemini', 'antigravity-cli', 'settings.json'), 'utf-8'))).toEqual({
       statusLine: { type: 'command', command: "'bin with '\\''space' hook agy-statusline --rich" },
     });
+  });
+
+  it.each([
+    ['claude', '.claude/settings.json', '{"model":"private-value', '"}'],
+    ['codex', '.codex/config.toml', 'model = "private-value', '"\n'],
+  ])('rejects invalid UTF-8 in %s settings before writing any files', async (client, relativePath, prefix, suffix) => {
+    const original = Buffer.concat([Buffer.from(prefix), Buffer.from([0xff]), Buffer.from(suffix)]);
+    const path = await put(relativePath, original);
+    const other = await put('.gemini/antigravity-cli/settings.json', '{"theme":"dark"}');
+
+    for (const target of [client, 'all']) {
+      const result = await invoke(['install', target]);
+      expect(result).toMatchObject({ code: 1, stdout: '' });
+      expect(result.stderr).toContain(path);
+      expect(result.stderr).toContain('UTF-8');
+      expect(result.stderr).not.toContain('private-value');
+      expect(await readFile(path)).toEqual(original);
+      expect(await readFile(other, 'utf-8')).toBe('{"theme":"dark"}');
+      expect((await readdir(home)).sort()).toEqual([dirname(relativePath), '.gemini']);
+    }
   });
 
   it('rejects invalid JSON without overwriting it or printing its contents', async () => {

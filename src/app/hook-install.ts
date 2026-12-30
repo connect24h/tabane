@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseTOML } from 'confbox/toml';
@@ -87,6 +88,9 @@ async function planChange(client: HookClient, bin: string, ctx: AppContext): Pro
   const path = settingsPath(client, ctx);
   const { platform } = ctx.environment;
   const original = await readSettings(path, platform);
+  if (original !== undefined && !isUtf8(original)) {
+    throw new TabaneError('CONFIG_INVALID', 'Expected valid UTF-8 settings at ' + path);
+  }
   const before = original?.toString('utf8');
   if (client === 'codex') return planCodexChange(path, before, original);
   const statusLine = statusLineSetting(client, bin);
