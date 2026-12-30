@@ -132,6 +132,48 @@ it('unifies a confirmed account across environments without rewriting old ledger
   ]);
 });
 
+it('reports a quota profile as missing until its first observation time', async () => {
+  const env = 'env-a';
+  const now = new Date('2026-12-04T12:00:00Z');
+  const week = { name: '7d', usedPercent: 20, resetsAt: '2026-12-07T00:00:00Z' };
+  const month: LedgerMonth = {
+    version: 1,
+    env,
+    month: '2026-12',
+    updatedAt: now.toISOString(),
+    days: {},
+    limits: {
+      '2026-12-04': {
+        agy: [
+          { ...week, account: 'past', observedAt: '2026-12-04T11:59:59Z' },
+          { ...week, account: 'current', observedAt: now.toISOString() },
+          { ...week, account: 'future', observedAt: '2026-12-04T12:00:01Z' },
+        ],
+      },
+    },
+  };
+  await writeMonths(root, env, { months: { [month.month]: month }, changed: [month.month], recipients: null });
+  const environment = { platform: process.platform, homeDir: root, variables: {} };
+  const config = parseConfig(
+    {
+      env,
+      storage: { type: 'folder', path: root },
+      encryption: { enabled: false },
+      sources: { agy: { accounts: [{ name: 'past' }, { name: 'current' }, { name: 'future' }] } },
+    },
+    { ...environment, localTimeZone: 'UTC' },
+  );
+  const ctx: AppContext = {
+    environment,
+    localTimeZone: 'UTC',
+    now: () => now,
+    fetch: () => Promise.reject(new Error('Unexpected network access')),
+    run: () => Promise.reject(new Error('Unexpected command execution')),
+  };
+  const input = await loadDashboardInput(config, ctx);
+  expect(input.missingProfiles).toEqual([{ source: 'agy', account: 'future' }]);
+});
+
 it('reports missing quota profiles separately and keeps ledger watch state compaction active', async () => {
   const now = new Date('2026-12-04T12:00:00Z');
   const env = 'env-a';

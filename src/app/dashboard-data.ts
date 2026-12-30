@@ -24,6 +24,7 @@ export interface DashboardOptions extends Omit<LedgerReadOptions, 'months'> {
 function missingProfiles(
   config: Config,
   months: readonly LedgerMonth[],
+  now: Date,
 ): NonNullable<DashboardInput['missingProfiles']> {
   return (['claude', 'codex', 'agy'] as const).flatMap((source) => {
     const { enabled, accounts } = config.sources[source];
@@ -31,8 +32,8 @@ function missingProfiles(
     const seen = new Set<string>();
     for (const month of months) {
       for (const sources of Object.values(month.limits)) {
-        for (const { account } of sources[source] ?? []) {
-          if (account !== undefined) seen.add(account);
+        for (const { account, observedAt } of sources[source] ?? []) {
+          if (account !== undefined && Date.parse(observedAt) <= now.getTime()) seen.add(account);
         }
       }
     }
@@ -88,6 +89,6 @@ export async function loadDashboardInput(
       evaluateBudget(source, spend.get(source) ?? 0, budget, now, config.timeZone, warnPercent),
     ),
     problems,
-    missingProfiles: missingProfiles(config, namedMonths),
+    missingProfiles: missingProfiles(config, namedMonths, now),
   };
 }
