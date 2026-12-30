@@ -37,6 +37,15 @@ function pairWindows(windows: readonly AccountWindow[]): AccountCard[] {
     byWeek.set(week, [...(byWeek.get(week) ?? []), short]);
     paired.add(short);
   }
+  // A named account reports its third-party quota as separate windows; they belong on the same card.
+  for (const extra of weekly.filter(({ window, accountLabel }) => window === '3p-7d' && accountLabel !== undefined)) {
+    const standard = weekly.find(
+      (week) => week.window === '7d' && week.source === extra.source && week.accountLabel === extra.accountLabel,
+    );
+    if (standard === undefined) continue;
+    byWeek.set(standard, [...(byWeek.get(standard) ?? []), extra, ...(byWeek.get(extra) ?? [])]);
+    paired.add(extra);
+  }
   return windows
     .toSorted(compareAccounts)
     .filter((window) => !paired.has(window))

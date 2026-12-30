@@ -547,3 +547,40 @@ it('shows a provider filter for different named accounts even when they report d
   expect(quotaCards(html)).toHaveLength(2);
   expect(html).toContain('data-source-filter="claude" aria-pressed="false">Claude (2)');
 });
+
+it('folds the third-party windows of a named account into its standard weekly card', () => {
+  const input = populated('ja');
+  const base = { ...input.windows[0]!, source: 'agy', accountLabel: 'profile-a', envs: ['node-a'] };
+  const thirdParty = { ...base, envs: ['node-b'], observingEnv: 'node-b', usedPercent: 0, resetsAt: null };
+  const windows = [
+    { ...thirdParty, window: '3p-5h' },
+    { ...thirdParty, window: '3p-7d', stale: true, level: 'stale' as const },
+    { ...base, window: '5h', usedPercent: 12 },
+    { ...base, usedPercent: 51.9 },
+  ];
+  const html = renderDashboard({ ...input, windows });
+  const cards = quotaCards(html);
+  expect(cards).toHaveLength(1);
+  expect(cards[0]).toContain('使用 51.9%');
+  expect([...cards[0]!.matchAll(/<div class="short-gauge">.*?<b>(.*?)<\/b>/g)].map(([, name]) => name)).toEqual([
+    '5時間',
+    '3p-7d',
+    '3p-5h',
+  ]);
+  expect(cards[0]).toContain('badge status ok');
+  for (const env of ['node-a', 'node-b']) expect(cards[0]).toContain(`<span>${env}</span>`);
+
+  // Without a standard weekly card for the same name, the third-party week keeps its own card.
+  const others = quotaCards(
+    renderDashboard({
+      ...input,
+      windows: [
+        ...windows.slice(0, 2),
+        { ...base, accountLabel: 'profile-b' },
+        { ...input.windows[0]!, source: 'agy' },
+      ],
+    }),
+  );
+  expect(others).toHaveLength(3);
+  expect(others.filter((card) => card.includes('short-gauge'))).toHaveLength(1);
+});
