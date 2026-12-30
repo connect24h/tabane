@@ -1,5 +1,5 @@
 // Claude API prices (USD per million tokens), used as an API-equivalent estimate for subscriptions.
-// Source: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-03).
+// Source: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-30).
 // Models missing from the table get no estimate (null).
 import { z } from 'zod';
 import { tokenCount } from '../../core/usage.ts';
@@ -34,8 +34,10 @@ interface ClaudePrice {
 const PRICES: Readonly<Record<string, ClaudePrice>> = {
   'claude-fable-5-2': { input: 8, cacheWrite5m: 10, cacheWrite1h: 16, cacheRead: 0.2, output: 40 },
   'claude-fable-5-1': { input: 10, cacheWrite5m: 12.5, cacheWrite1h: 20, cacheRead: 0.25, output: 50 },
+  'claude-opus-5-6': { input: 4, cacheWrite5m: 5, cacheWrite1h: 8, cacheRead: 0.2, output: 20 },
   'claude-opus-5-5': { input: 4, cacheWrite5m: 5, cacheWrite1h: 8, cacheRead: 0.2, output: 20 },
   'claude-opus-4-8': { input: 5, cacheWrite5m: 6.25, cacheWrite1h: 10, cacheRead: 0.5, output: 25 },
+  'claude-sonnet-5-6': { input: 2, cacheWrite5m: 2.5, cacheWrite1h: 4, cacheRead: 0.1, output: 10 },
   'claude-sonnet-5-5': { input: 2, cacheWrite5m: 2.5, cacheWrite1h: 4, cacheRead: 0.1, output: 10 },
   'claude-sonnet-5': { input: 2, cacheWrite5m: 2.5, cacheWrite1h: 4, cacheRead: 0.2, output: 10 },
   'claude-haiku-5-5': { input: 0.1, cacheWrite5m: 0.125, cacheWrite1h: 0.2, cacheRead: 0.01, output: 0.5 },

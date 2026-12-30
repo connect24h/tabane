@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Claude Opus 5.6 and Claude Sonnet 5.6 are in the API-equivalent price table, so their usage gets a cost
+  estimate instead of none.
 - `sources.openrouter.activityDay` chooses the ledger date of a day reported in OpenRouter `activity` mode.
   `"reported"` uses the reported date in every time zone; the default `"utc-noon"` keeps the current
   placement, which is the next date in UTC+12 and later. Changing it on an existing ledger can leave records

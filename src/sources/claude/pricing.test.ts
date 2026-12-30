@@ -21,3 +21,9 @@ it('switches Haiku prices only above the long prompt threshold including cache t
     0.0050005,
   );
 });
+
+it('prices Claude Opus 5.6 and Sonnet 5.6 at their published rates', () => {
+  const million = { input_tokens: 1_000_000, output_tokens: 1_000_000, cache_read_input_tokens: 1_000_000 };
+  expect(claudeCostUsd('claude-opus-5-6', million)).toBeCloseTo(4 + 20 + 0.2);
+  expect(claudeCostUsd('claude-sonnet-5-6', million)).toBeCloseTo(2 + 10 + 0.1);
+});
