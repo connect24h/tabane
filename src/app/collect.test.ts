@@ -633,6 +633,30 @@ it.each(['EIO', 'ENOENT'])('preserves Claude usage and recounts Codex when a Cla
   expect(result.failures).toEqual(code === 'EIO' ? [{ id: 'claude', error: injectedError.message }] : []);
 });
 
+it('adds new Codex usage on a day whose earlier session was archived after it was collected', async () => {
+  const day = '2026-12-03';
+  const sessions = join(root, '.codex', 'sessions');
+  const archive = join(root, '.codex', 'archived_sessions');
+  await Promise.all([sessions, archive].map((dir) => mkdir(dir, { recursive: true })));
+  const writeRollout = (name: string, input_tokens: number) =>
+    writeFile(
+      join(sessions, name),
+      JSON.stringify({
+        timestamp: `${day}T10:00:00Z`,
+        payload: { type: 'token_count', info: { total_token_usage: { input_tokens } } },
+      }),
+    );
+  await writeRollout('rollout-first.jsonl', 8);
+  await runCollect();
+
+  await rename(join(sessions, 'rollout-first.jsonl'), join(archive, 'rollout-first.jsonl'));
+  await writeRollout('rollout-second.jsonl', 3);
+  await runCollect();
+
+  const month = ledgerMonthSchema.parse(JSON.parse(await readCurrentMonth()));
+  expect(month.days[day]?.codex?.codex?.input).toBe(11);
+});
+
 it('counts agy steps after the last recorded agy day even when Claude updated the month later', async () => {
   const oldDay = '2026-12-01';
   const legacy = { agy: { agy: { input: 24, output: 18, cachedInput: 10, cacheWrite: 0, events: 2, costUsd: null } } };

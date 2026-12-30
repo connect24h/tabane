@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -415,4 +415,45 @@ it('tags configured profiles and counts the same rollout file only once', async 
   expect(result.limits?.windows.map(({ account }) => account)).toEqual(['alpha', 'beta']);
   const single = await createCodexSource({ sessionsDir: root, account: 'primary-profile' }).read(ctx);
   expect(single.limits?.windows[0]?.account).toBe('primary-profile');
+});
+
+it('reads sessions moved to the archive folder next to the sessions folder', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  const sessions = join(root, 'sessions');
+  const archive = join(root, 'archived_sessions');
+  await Promise.all([sessions, archive].map((dir) => mkdir(dir)));
+  const record = (input_tokens: number, used_percent: number) =>
+    JSON.stringify({
+      timestamp: '2026-01-02T12:00:00Z',
+      payload: {
+        type: 'token_count',
+        info: { total_token_usage: { input_tokens } },
+        rate_limits: { primary: { used_percent, window_minutes: 10_080 } },
+      },
+    });
+  await writeFile(join(sessions, 'rollout-active.jsonl'), record(3, 10));
+  await writeFile(join(archive, 'rollout-archived.jsonl'), record(8, 20));
+  // A session archived between the two folder listings is found in both, but counts once.
+  await writeFile(join(sessions, 'rollout-moving.jsonl'), record(5, 15));
+  await writeFile(join(archive, 'rollout-moving.jsonl'), record(5, 15));
+
+  const { events, limits } = await createCodexSource({ sessionsDir: sessions, account: 'alpha' }).read(ctx);
+  expect(events.map(({ tokens }) => tokens.input).sort()).toEqual([3, 5, 8]);
+  expect(limits?.windows.every(({ account }) => account === 'alpha')).toBe(true);
+});
+
+it('ignores an archive folder next to a sessions folder with a custom name', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  await mkdir(join(root, 'copied-logs'));
+  await mkdir(join(root, 'archived_sessions'));
+  await writeFile(
+    join(root, 'archived_sessions', 'rollout-other.jsonl'),
+    JSON.stringify({
+      timestamp: '2026-01-02T12:00:00Z',
+      payload: { type: 'token_count', info: { total_token_usage: { input_tokens: 8 } } },
+    }),
+  );
+  expect((await createCodexSource({ sessionsDir: join(root, 'copied-logs') }).read(ctx)).events).toEqual([]);
 });

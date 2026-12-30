@@ -264,6 +264,7 @@ Geminiの複数アカウントは、同じ `sources.json` の `agy.accounts` に
 この4つの読み取り対象は既定で有効である。
 読み取らない対象は `false`（または `{ "enabled": false }`）にし、別のフォルダを読むには `dir` を指定する。
 `dir` を指定すると、環境変数による指定も含めて既定のフォルダを置き換える。
+Codex のフォルダ名が `sessions` の場合は、隣にある `archived_sessions` フォルダも読む。
 tabane は `CLAUDE_CONFIG_DIR` と `CODEX_HOME` を自分の環境変数から読むので、定期実行にも同じ環境変数が要る。
 `dir` を設定すれば、定期実行の環境変数に頼らずに済む。
 OpenRouter と herdr の作業場所別の使用量は、有効にするまで読み取らない。

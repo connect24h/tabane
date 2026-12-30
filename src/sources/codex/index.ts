@@ -1,6 +1,6 @@
 // Codex rollout-*.jsonl records contain cumulative session totals, not per-response usage.
 // Origin: Codex rollout sessions observed in local logs, checked 2026-12-03.
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { normalizeWindowName } from '../../core/goals/windows.ts';
 import { clusterLimitCycles, newestReading } from '../../core/limit-cycles.ts';
@@ -191,17 +191,30 @@ function latestCycles(windows: readonly WindowReading[], now: Date): WindowReadi
   });
 }
 
+/**
+ * Finds active rollouts and those `codex archive` moved to `archived_sessions` next to `sessions` (checked
+ * 2026-12-30). Without the archive, a recount would fall short of the recorded day and hide its newer usage.
+ */
+async function rolloutFiles(sessionsDir: string, ctx: SourceContext): Promise<readonly string[]> {
+  const find = (dir: string) =>
+    findFiles(dir, (name) => name.startsWith('rollout-') && name.endsWith('.jsonl'), ctx.since, {
+      signal: ctx.signal,
+    });
+  const active = await find(sessionsDir);
+  const root = resolve(sessionsDir);
+  if (basename(root) !== 'sessions') return active;
+  const archived = await find(join(dirname(root), 'archived_sessions'));
+  // A session archived between the two listings appears in both; only the archived copy still exists.
+  const moved = new Set(archived.map((file) => basename(file)));
+  return [...active.filter((file) => !moved.has(basename(file))), ...archived];
+}
+
 async function readSessions(
   profile: CodexAccountProfile,
   ctx: SourceContext,
   sessions: Map<string, SessionReading>,
 ): Promise<WindowReading[]> {
-  const files = await findFiles(
-    profile.sessionsDir,
-    (name) => name.startsWith('rollout-') && name.endsWith('.jsonl'),
-    ctx.since,
-    { signal: ctx.signal },
-  );
+  const files = await rolloutFiles(profile.sessionsDir, ctx);
   const windows: WindowReading[] = [];
   for (const file of files) {
     const key = resolve(file);

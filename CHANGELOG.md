@@ -67,6 +67,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   updates. Separate machines are not coordinated.
 - `tabane watch`: overlapping checks on one machine lock `watch-state.json.lock` while sending notifications
   and updating the state, so they no longer send the same notification twice.
+- Codex: sessions archived with `codex archive` are still counted. Previously they left the recount, so later
+  usage on the same day could be missing from the ledger.
 
 ### Security
 

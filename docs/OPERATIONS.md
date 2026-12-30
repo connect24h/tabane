@@ -211,7 +211,7 @@ For multiple Gemini accounts, define `agy.accounts` in the same sources file. Ea
 | Antigravity CLI (agy) | `~/.gemini/antigravity-cli`                                                                       | `sources.agy`    |
 | Grok Build CLI        | `~/.grok/sessions`                                                                                | `sources.grok`   |
 
-These four sources are enabled by default. Set a source to `false` (or `{ "enabled": false }`) to skip it, and set its `dir` to read another folder; `dir` replaces the default, including the environment variable. tabane reads `CLAUDE_CONFIG_DIR` and `CODEX_HOME` from its own environment, so a scheduled run needs them as well; setting `dir` avoids that. OpenRouter and herdr workspace usage stay off until you enable them.
+These four sources are enabled by default. Set a source to `false` (or `{ "enabled": false }`) to skip it, and set its `dir` to read another folder; `dir` replaces the default, including the environment variable. For a Codex folder named `sessions`, tabane also reads the `archived_sessions` folder next to it. tabane reads `CLAUDE_CONFIG_DIR` and `CODEX_HOME` from its own environment, so a scheduled run needs them as well; setting `dir` avoids that. OpenRouter and herdr workspace usage stay off until you enable them.
 
 ```json
 { "sources": { "grok": false, "codex": { "dir": "~/work/codex-home/sessions" } } }
