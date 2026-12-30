@@ -106,7 +106,8 @@ export async function loadDeclarativeSource(file: string, signal?: AbortSignal):
   signal?.throwIfAborted();
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    // Editors on Windows may save a byte order mark, which JSON.parse rejects.
+    raw = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new TabaneError('SOURCE_INVALID', `${file} is not valid JSON`);
   }

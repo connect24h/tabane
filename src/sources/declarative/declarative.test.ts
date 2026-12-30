@@ -20,6 +20,7 @@ const SINCE = new Date('2026-12-01T00:00:00Z');
 const NOW = new Date('2026-12-03T12:00:00Z');
 const time = { since: SINCE, now: NOW };
 const signal = new AbortController().signal;
+const BOM = '\uFEFF';
 
 function definition(patch: Record<string, unknown> = {}): DeclarativeSourceDefinition {
   return parseDeclarativeSource({
@@ -428,6 +429,50 @@ describe('reading files', () => {
     ]);
   });
 
+  it('reads every record of a JSON file with a byte order mark', async () => {
+    const path = join(dir, 'usage.json');
+    const ts = '2026-12-02T01:00:00Z';
+    // Only the leading mark is dropped: a model name containing one stays unusual and falls back to the id.
+    await writeFile(path, `${BOM}[${line(ts, 1)},${line(ts, 2, `tool${BOM}-small`)}]`);
+    const source = createDeclarativeSource(definition({ path, format: 'json' }), { homeDir: dir });
+    const reading = await source.read({ ...time, signal });
+    expect(reading.events.map((event) => [event.tokens.input, event.model])).toEqual([
+      [1, 'tool-small'],
+      [2, 'my-tool'],
+    ]);
+    expect(reading).not.toHaveProperty('unreadableFiles');
+  });
+
+  it('accepts a byte order mark only at the start of a JSONL file', async () => {
+    const path = join(dir, 'usage.jsonl');
+    const ts = '2026-12-02T01:00:00Z';
+    await writeFile(
+      path,
+      [BOM + line(ts, 1), line(ts, 2, `tool${BOM}-small`), BOM + line(ts, 3), line(ts, 4)].join('\n'),
+    );
+    const { stats, sample } = await testDeclarativeSource(definition({ path }), time, { homeDir: dir });
+    expect(sample.map((event) => [event.tokens.input, event.model])).toEqual([
+      [1, 'tool-small'],
+      [2, 'my-tool'],
+      [4, 'tool-small'],
+    ]);
+    expect(stats).toMatchObject({ records: 3, unparseable: 1 });
+  });
+
+  it('removes only one leading byte order mark', async () => {
+    const path = join(dir, 'usage.jsonl');
+    await writeFile(path, BOM + BOM + line('2026-12-02T01:00:00Z', 1));
+    const { stats } = await testDeclarativeSource(definition({ path }), time, { homeDir: dir });
+    expect(stats).toMatchObject({ records: 0, unparseable: 1 });
+  });
+
+  it.each(['ts', '"ts"'])('reads a CSV file with a byte order mark before the header %s', async (header) => {
+    const path = join(dir, 'usage.csv');
+    await writeFile(path, `${BOM}${header},usage.in\n2026-12-02T04:00:00Z,7\n`);
+    const { sample } = await testDeclarativeSource(definition({ path, format: 'csv' }), time, { homeDir: dir });
+    expect(sample.map((event) => event.tokens.input)).toEqual([7]);
+  });
+
   it('does not follow symbolic links', async () => {
     const outside = await mkdtemp(join(tmpdir(), 'tabane-outside-'));
     try {
@@ -455,6 +500,15 @@ describe('reading files', () => {
     controller.abort();
     const source = createDeclarativeSource(definition({ path: join(dir, '*.jsonl') }), { homeDir: dir });
     await expect(source.read({ since: SINCE, now: NOW, signal: controller.signal })).rejects.toThrow();
+  });
+
+  it('loads a definition file with one byte order mark', async () => {
+    const file = join(dir, 'def.json');
+    const text = JSON.stringify(definition());
+    await writeFile(file, BOM + text);
+    expect(await loadDeclarativeSource(file)).toEqual(definition());
+    await writeFile(file, BOM + BOM + text);
+    await expect(loadDeclarativeSource(file)).rejects.toMatchObject({ code: 'SOURCE_INVALID' });
   });
 
   it('loads a definition file and rejects oversized or invalid ones', async () => {

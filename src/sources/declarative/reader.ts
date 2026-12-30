@@ -76,8 +76,12 @@ async function scan(
     try {
       if (definition.format === 'jsonl') {
         const lines = readLines(file.path, signal, undefined, MAX_STREAMED_BYTES);
-        for await (const line of lines) {
+        let atFileStart = true;
+        for await (const rawLine of lines) {
           signal.throwIfAborted();
+          // JSON.parse rejects a byte order mark; only one at the start of the file is valid.
+          const line = atFileStart ? rawLine.replace(/^\uFEFF/, '') : rawLine;
+          atFileStart = false;
           if (line.trim() === '') continue;
           let record: unknown;
           try {
@@ -96,7 +100,7 @@ async function scan(
           csvRecords(text).forEach(add);
           continue;
         }
-        const parsed: unknown = JSON.parse(text);
+        const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/, ''));
         const list = definition.records === undefined ? parsed : pick(parsed, definition.records);
         if (Array.isArray(list)) list.forEach(add);
         else {

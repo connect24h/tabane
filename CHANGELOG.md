@@ -37,6 +37,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Declarative sources: definitions and JSON or JSONL logs saved with a leading UTF-8 byte order mark are read
+  like files without one. Previously the definition was refused, a JSON log lost all of its records and a JSONL
+  log lost its first record.
 - Declarative sources: `collect`, `preview` and `doctor` warn when files exceed the size limit, fail to
   open or read, or contain invalid JSON documents or missing record arrays. `collect --json` and
   `status --json` report the count per source in `unreadableFiles`.
