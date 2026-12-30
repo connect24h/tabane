@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { withCollectionHeartbeat } from '../ledger/merge.ts';
 import type { LedgerMonth } from '../ledger/schema.ts';
 import { collectionHealth } from './collection.ts';
 
@@ -26,6 +27,22 @@ describe('collectionHealth', () => {
     const newer = { ...month, month: '2026-11', lastCollectedAt };
     expect(collectionHealth([newer, older, month], now, 26)).toEqual([
       { env: 'lab', lastCollectedAt, stale: true, source: 'heartbeat' },
+    ]);
+  });
+
+  it('marks collection stale 26 hours and a millisecond after a clock rollback is recorded', () => {
+    const future = '2026-12-15T12:00:00Z';
+    const current = { ...month, updatedAt: future, lastCollectedAt: future };
+    const collectedAt = new Date('2026-12-03T12:00:00Z');
+    const plan = withCollectionHeartbeat(
+      { months: { [month.month]: current }, changed: [] },
+      { env: month.env, now: collectedAt, timeZone: 'UTC' },
+      true,
+    );
+    const months = Object.values(plan.months);
+    expect(collectionHealth(months, new Date('2026-12-04T14:00:00Z'), 26)[0]?.stale).toBe(false);
+    expect(collectionHealth(months, new Date('2026-12-04T14:00:00.001Z'), 26)).toEqual([
+      { env: month.env, lastCollectedAt: collectedAt.toISOString(), stale: true, source: 'heartbeat' },
     ]);
   });
 

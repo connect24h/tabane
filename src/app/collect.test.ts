@@ -51,7 +51,10 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function runCollect(overrides: Record<string, unknown> = {}, collectorVersion?: string) {
+function runCollect(
+  overrides: Record<string, unknown> = {},
+  { collectorVersion, write = true }: { collectorVersion?: string; write?: boolean } = {},
+) {
   const environment = {
     platform: process.platform,
     homeDir: root,
@@ -74,7 +77,7 @@ function runCollect(overrides: Record<string, unknown> = {}, collectorVersion?: 
     fetch: () => Promise.reject(new Error('Unexpected network access')),
     run: () => Promise.reject(new Error('Unexpected command execution')),
   };
-  return collect(config, ctx);
+  return collect(config, ctx, { write });
 }
 
 function storeMonth(month: LedgerMonth) {
@@ -228,12 +231,12 @@ describe('collect heartbeat', () => {
     await storeMonth(month);
     await storeMonth(older);
     const version = '0.7.0+abcdef0';
-    const idle = await runCollect({ env: 'env-a', sources: disabledSources }, version);
+    const idle = await runCollect({ env: 'env-a', sources: disabledSources }, { collectorVersion: version });
     expect(idle.written).toEqual([]);
     expect(idle.months['2026-12']).not.toHaveProperty('collectorVersion');
 
     await writeClaudeLog(['2026-11-30T11:00:00Z', '2026-12-03T10:00:00Z']);
-    const collected = await runCollect({ env: 'env-a' }, version);
+    const collected = await runCollect({ env: 'env-a' }, { collectorVersion: version });
     expect(collected.changed).toEqual(['2026-11', '2026-12']);
     expect(collected.months['2026-11']).not.toHaveProperty('collectorVersion');
     expect(JSON.parse(await readFile(join(root, 'data', 'env-a', '2026-12.json'), 'utf-8'))).toMatchObject({
@@ -258,12 +261,30 @@ describe('collect heartbeat', () => {
   it.each([
     ['a 13-hour-old heartbeat', { lastCollectedAt: '2026-12-02T23:00:00Z', updatedAt: now.toISOString() }],
     ['an old legacy update', {}],
+    ['a future legacy update', { updatedAt: '2026-12-15T12:00:00Z' }],
   ])('writes the current heartbeat without usage changes given %s', async (_label, overrides) => {
     const month = { ...existing, ...overrides };
     await storeMonth(month);
 
     const result = await runCollect();
 
+    expect(result.changed).toEqual(['2026-12']);
+    expect(result.written).toHaveLength(1);
+    expect(JSON.parse(await readCurrentMonth())).toEqual({ ...month, lastCollectedAt: now.toISOString() });
+  });
+
+  it('repairs a future heartbeat on the first idle collect after a clock rollback, but skips preview', async () => {
+    const month = { ...existing, lastCollectedAt: '2026-12-15T12:00:00Z' };
+    await storeMonth(month);
+    const before = await readCurrentMonth();
+    const config = { sources: disabledSources, collect: { heartbeatHours: 0 } };
+
+    const preview = await runCollect(config, { write: false });
+    expect(preview.changed).toEqual([]);
+    expect(preview.written).toEqual([]);
+    expect(await readCurrentMonth()).toBe(before);
+
+    const result = await runCollect(config);
     expect(result.changed).toEqual(['2026-12']);
     expect(result.written).toHaveLength(1);
     expect(JSON.parse(await readCurrentMonth())).toEqual({ ...month, lastCollectedAt: now.toISOString() });

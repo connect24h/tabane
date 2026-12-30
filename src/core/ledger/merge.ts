@@ -214,8 +214,10 @@ export function withCollectionHeartbeat(plan: MergeResult, input: HeartbeatInput
   const current = plan.months[month];
   const writingCurrent = plan.changed.includes(month);
   const intervalMs = (input.heartbeatHours ?? COLLECTION_HEARTBEAT_HOURS) * HOUR_MS;
-  const due =
-    current === undefined || now.getTime() - Date.parse(current.lastCollectedAt ?? current.updatedAt) > intervalMs;
+  const elapsedMs =
+    current === undefined ? Infinity : now.getTime() - Date.parse(current.lastCollectedAt ?? current.updatedAt);
+  // Repair a future timestamp after a clock rollback so stale alerts can start counting again.
+  const due = elapsedMs < 0 || elapsedMs > intervalMs;
   // Preview shows the heartbeat on planned usage writes without generating idle writes of its own.
   if (!writingCurrent && !(write && due)) return plan;
 
