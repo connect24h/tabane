@@ -119,7 +119,7 @@ describe('parseConfig', () => {
     });
     expect(config.sources.claude).toEqual({ enabled: true });
     expect(config.sources.grok).toEqual({ enabled: true });
-    expect(config.sources.openrouter).toEqual({ enabled: false, mode: 'credits' });
+    expect(config.sources.openrouter).toEqual({ enabled: false, mode: 'credits', activityDay: 'utc-noon' });
     expect(config.customSources).toEqual([]);
     expect(config.plugins).toEqual([]);
     expect(config.goals).toEqual({ cautionPercent: 70, warnPercent: 90, monthlyBudgetUsd: {} });
@@ -178,7 +178,12 @@ describe('parseConfig', () => {
           codex: false,
           agy: { enabled: false },
           grok: true,
-          openrouter: { mode: 'activity', keyEnv: 'MY_OR_KEY', keyFile: '~/.config/tabane/openrouter-key' },
+          openrouter: {
+            mode: 'activity',
+            activityDay: 'reported',
+            keyEnv: 'MY_OR_KEY',
+            keyFile: '~/.config/tabane/openrouter-key',
+          },
         },
         customSources: ['~/defs/tool.json'],
         plugins: ['/opt/plugins/thing.mjs'],
@@ -199,6 +204,7 @@ describe('parseConfig', () => {
     expect(config.sources.openrouter).toEqual({
       enabled: true,
       mode: 'activity',
+      activityDay: 'reported',
       keyEnv: 'MY_OR_KEY',
       keyFile: '/home/user/.config/tabane/openrouter-key',
     });

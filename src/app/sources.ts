@@ -27,7 +27,7 @@ export interface BuiltSources {
 
 interface BuildSourcesOptions {
   readonly writeState?: boolean;
-  /** The ledger time zone for OpenRouter credits. Defaults to the configured time zone. */
+  /** The ledger time zone for OpenRouter credits and reported activity days. Defaults to the configured time zone. */
   readonly timeZone?: string;
 }
 
@@ -97,6 +97,7 @@ function builtinSources(
       createOpenRouterSource(
         {
           mode: openrouter.mode,
+          activityDay: openrouter.activityDay,
           keyEnv: openrouter.keyEnv,
           keyFile: openrouter.keyFile,
           stateFile: join(state, 'openrouter-credits.json'),

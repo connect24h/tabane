@@ -1,5 +1,6 @@
 import type { Fetch } from '../../core/http.ts';
-import { dayIn } from '../../core/time.ts';
+import { dayIn, startOfDay } from '../../core/time.ts';
+import type { UsageEvent } from '../../core/usage.ts';
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -89,6 +90,103 @@ describe('readActivity', () => {
     });
     expect(reading.droppedEvents).toBe(2);
     expect(reading.events).toHaveLength(1);
+  });
+
+  describe('ledger day of a reported day', () => {
+    const AUCKLAND = 'Pacific/Auckland'; // UTC+13 in December
+    const reported = (timeZone: string) => ({ activityDay: 'reported' as const, timeZone });
+    const days = (events: readonly UsageEvent[], timeZone: string) =>
+      events.map((event) => [dayIn(event.at, timeZone), event.costUsd]);
+    const yearEnd = [row({ date: '2026-12-31', usage: 3 }), row({ date: '2027-01-01', usage: 1 })];
+    const yearEndWindow = { since: new Date('2026-12-01T00:00:00Z'), now: new Date('2027-01-02T00:00:00Z') };
+
+    it('by default files 31 December under 1 January in Auckland', () => {
+      const { events } = readActivity(yearEnd, yearEndWindow);
+      expect(events.map((event) => event.at.toISOString())).toEqual([
+        '2026-12-31T12:00:00.000Z',
+        '2027-01-01T12:00:00.000Z',
+      ]);
+      expect(days(events, AUCKLAND)).toEqual([
+        ['2027-01-01', 3],
+        ['2027-01-02', 1],
+      ]);
+      const explicit = readActivity(yearEnd, yearEndWindow, { activityDay: 'utc-noon', timeZone: AUCKLAND });
+      expect(explicit.events).toEqual(events);
+    });
+
+    it('"reported" keeps 31 December in the old year in Auckland', () => {
+      const { events } = readActivity(yearEnd, yearEndWindow, reported(AUCKLAND));
+      expect(events.map((event) => event.at.toISOString())).toEqual([
+        '2026-12-30T23:00:00.000Z', // 12:00 on 31 December in Auckland
+        '2026-12-31T23:00:00.000Z',
+      ]);
+      expect(days(events, AUCKLAND)).toEqual([
+        ['2026-12-31', 3],
+        ['2027-01-01', 1],
+      ]);
+    });
+
+    it('"reported" equals the default placement in UTC', () => {
+      const inUtc = readActivity(yearEnd, yearEndWindow, reported('UTC'));
+      expect(inUtc).toEqual(readActivity(yearEnd, yearEndWindow));
+      expect(days(inUtc.events, 'UTC')).toEqual([
+        ['2026-12-31', 3],
+        ['2027-01-01', 1],
+      ]);
+    });
+
+    it('"reported" keeps the reported date west of UTC, even when it is tomorrow in the ledger', () => {
+      const zone = 'America/Los_Angeles';
+      // 18:00 on 30 December in Los Angeles; OpenRouter is already reporting 31 December.
+      const window = { since: new Date('2026-12-01T00:00:00Z'), now: new Date('2026-12-31T02:00:00Z') };
+      const { events, droppedEvents } = readActivity(
+        [row({ date: '2026-12-30', usage: 2 }), row({ date: '2026-12-31', usage: 1 })],
+        window,
+        reported(zone),
+      );
+      expect(droppedEvents).toBeUndefined();
+      expect(days(events, zone)).toEqual([
+        ['2026-12-30', 2],
+        ['2026-12-31', 1],
+      ]);
+    });
+
+    describe('first day of the recount window', () => {
+      const since = startOfDay('2026-12-30', AUCKLAND); // 2026-12-29T11:00Z
+      const window = { since, now: new Date('2026-12-31T20:00:00Z') };
+      const rows = [
+        row({ date: '2026-12-28', usage: 8 }),
+        row({ date: '2026-12-29', usage: 4 }),
+        row({ date: '2026-12-30', usage: 2 }),
+      ];
+
+      it('by default reads the reported day whose 12:00 UTC is inside the window', () => {
+        expect(days(readActivity(rows, window).events, AUCKLAND)).toEqual([
+          ['2026-12-30', 4],
+          ['2026-12-31', 2],
+        ]);
+      });
+
+      it('"reported" reads the first day whole and nothing before it', () => {
+        expect(days(readActivity(rows, window, reported(AUCKLAND)).events, AUCKLAND)).toEqual([['2026-12-30', 2]]);
+      });
+
+      it('"reported" compares days, so a window that starts during a day still reads that day', () => {
+        const afternoon = new Date('2026-12-30T03:00:00Z'); // 16:00 on 30 December in Auckland
+        const { events } = readActivity(rows, { ...window, since: afternoon }, reported(AUCKLAND));
+        expect(events.map((event) => [event.at, event.costUsd])).toEqual([[afternoon, 2]]);
+      });
+    });
+
+    it('"reported" still drops malformed dates', () => {
+      const reading = readActivity(
+        [row({ date: '2026-11-31' }), row({ date: 'broken' }), row({})],
+        { since: new Date('2026-11-01T00:00:00Z'), now: new Date('2026-12-03T00:00:00Z') },
+        reported(AUCKLAND),
+      );
+      expect(reading.droppedEvents).toBe(2);
+      expect(reading.events).toHaveLength(1);
+    });
   });
 
   it('tolerates null counts and extra fields', () => {
@@ -311,6 +409,23 @@ describe('createOpenRouterSource', () => {
     expect(calls[0]?.url).toBe(`${OPENROUTER_API}/activity`);
     expect(reading.events).toHaveLength(1);
     expect(JSON.stringify(reading)).not.toContain(KEY);
+  });
+
+  it('activity mode files days by the configured placement in the ledger zone', async () => {
+    const { fetch } = fakeFetch(() =>
+      json({ data: [{ date: '2026-12-31', model: 'vendor/m', prompt_tokens: 5, usage: 0.1 }] }),
+    );
+    const deps = { fetch, variables: { OPENROUTER_MANAGEMENT_KEY: KEY }, platform: 'linux' as const };
+    const timeZone = 'Pacific/Auckland';
+    const yearEnd = { since: new Date('2026-12-20T00:00:00Z'), now: new Date('2027-01-01T10:00:00Z'), signal };
+    const ledgerDays = async (patch: Partial<OpenRouterOptions>) => {
+      const source = createOpenRouterSource(options({ mode: 'activity', timeZone, ...patch }), deps);
+      const reading = await source.read(yearEnd);
+      return reading.events.map((event) => dayIn(event.at, timeZone));
+    };
+    expect(await ledgerDays({})).toEqual(['2027-01-01']);
+    expect(await ledgerDays({ activityDay: 'utc-noon' })).toEqual(['2027-01-01']);
+    expect(await ledgerDays({ activityDay: 'reported' })).toEqual(['2026-12-31']);
   });
 
   it('credits mode keeps state between runs and reports the limit', async () => {

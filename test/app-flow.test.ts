@@ -681,7 +681,7 @@ describe('app flow', () => {
       ...config,
       sources: {
         ...config.sources,
-        openrouter: { enabled: true, mode: 'credits', keyEnv: 'SYNTHETIC_OPENROUTER_KEY' },
+        openrouter: { enabled: true, mode: 'credits', activityDay: 'utc-noon', keyEnv: 'SYNTHETIC_OPENROUTER_KEY' },
       },
     };
     const networkContext: AppContext = {

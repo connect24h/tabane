@@ -9,6 +9,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `sources.openrouter.activityDay` chooses the ledger date of a day reported in OpenRouter `activity` mode.
+  `"reported"` uses the reported date in every time zone; the default `"utc-noon"` keeps the current
+  placement, which is the next date in UTC+12 and later. Changing it on an existing ledger can leave records
+  under the old dates.
 - `tabane watch --ledger` alerts once per notification channel per calendar month when a source in
   `goals.monthlyBudgetUsd` reaches `goals.warnPercent` of its budget.
 - Dashboard: panels can be reordered by dragging their grip (mouse, pen or touch) or with the keyboard, and

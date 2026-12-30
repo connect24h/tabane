@@ -166,6 +166,11 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
     enabled: z.boolean().default(true),
     /** "credits": spend only, with a normal key. "activity": daily tokens per model, needs a management key. */
     mode: z.enum(['credits', 'activity']).default('credits'),
+    /**
+     * activity mode: the ledger day of a reported UTC day. "utc-noon" files it where 12:00 UTC falls in
+     * the ledger's zone (the next date in UTC+12 and later); "reported" files it under the reported date.
+     */
+    activityDay: z.enum(['utc-noon', 'reported']).default('utc-noon'),
     /** Environment variable holding the key. The source picks a default name per mode when unset. */
     keyEnv: envVarNameSchema.optional(),
     /** File holding the key (mode 600). Used when the environment variable is not set. */
@@ -179,7 +184,7 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
     .optional()
     .transform((value): OpenRouterSourceConfig => {
       if (typeof value === 'object') return value;
-      return { enabled: value === true, mode: 'credits' };
+      return { enabled: value === true, mode: 'credits', activityDay: 'utc-noon' };
     })
     .readonly();
 

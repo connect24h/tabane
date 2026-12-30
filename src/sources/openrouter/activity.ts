@@ -2,6 +2,7 @@
 // The endpoint covers the last 30 days; older days stay in the ledger because only days inside
 // the recount window are replaced.
 
+import { dayIn, startOfDay } from '../../core/time.ts';
 import type { UsageEvent } from '../../core/usage.ts';
 import {
   isValidEventTimestamp,
@@ -13,13 +14,44 @@ import {
 import type { ActivityRow } from './api.ts';
 
 /**
- * Converts activity rows to one event per UTC day and model. Rows are per provider endpoint, so
- * rows of the same day and model are summed first.
+ * Which ledger day a UTC day reported by OpenRouter is filed under.
+ * - "utc-noon": the day's 12:00 UTC instant, wherever that falls in the ledger's zone.
+ * - "reported": the date OpenRouter reported, read as a calendar day of the ledger's zone.
+ */
+export type ActivityDay = 'utc-noon' | 'reported';
+
+export interface ActivityPlacement {
+  readonly activityDay: ActivityDay;
+  /** The ledger's zone; only "reported" needs it */
+  readonly timeZone: string;
+}
+
+const DEFAULT_PLACEMENT: ActivityPlacement = { activityDay: 'utc-noon', timeZone: 'UTC' };
+const HALF_DAY_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * The instant that stands for a reported day, or null when the day is before the recount window.
  *
- * Each day is placed at 12:00 UTC. That instant falls on the same calendar date in every zone from
- * UTC-12 to UTC+11, so the ledger, which counts days in the user's zone, files it under the date
- * OpenRouter reported. In UTC+12 and later it lands on the next date; OpenRouter only reports
- * whole UTC days, so no placement can be exact there.
+ * "utc-noon" falls on the reported date in every zone from UTC-12 to UTC+11, but on the next date in
+ * UTC+12 and later: there 31 December is filed under 1 January. It stays the default because
+ * existing ledgers were written with it.
+ *
+ * "reported" uses the middle of the reported date in the ledger's zone, so the ledger shows the
+ * dates OpenRouter shows in every zone. The window is compared by day, and the instant is kept at
+ * or after `since`, so a day is either read whole or not at all. West of UTC the newest reported
+ * date can be the ledger's tomorrow; it is kept, since the ledger counts by date.
+ */
+function placeDay(utcNoon: Date, date: string, since: Date, placement: ActivityPlacement): Date | null {
+  if (placement.activityDay === 'utc-noon') return utcNoon < since ? null : utcNoon;
+  if (date < dayIn(since, placement.timeZone)) return null;
+  const noon = startOfDay(date, placement.timeZone).getTime() + HALF_DAY_MS;
+  return new Date(Math.max(noon, since.getTime()));
+}
+
+/**
+ * Converts activity rows to one event per UTC day and model. Rows are per provider endpoint, so
+ * rows of the same day and model are summed first. OpenRouter only reports whole UTC days, so the
+ * placement decides the ledger date and cannot move usage between reported days.
  *
  * input excludes cached tokens (prompt_tokens counts both); output is completion_tokens, which
  * already includes reasoning tokens.
@@ -27,6 +59,7 @@ import type { ActivityRow } from './api.ts';
 export function readActivity(
   rows: readonly ActivityRow[],
   { since, now }: Pick<SourceContext, 'since' | 'now'>,
+  placement: ActivityPlacement = DEFAULT_PLACEMENT,
 ): SourceReading {
   let droppedEvents = 0;
   const totals = new Map<
@@ -34,12 +67,13 @@ export function readActivity(
     { at: Date; model: string; input: number; cached: number; output: number; cost: number; requests: number }
   >();
   for (const row of rows) {
-    const at = parseEventTimestamp(`${row.date}T12:00:00Z`);
-    if (!isValidEventTimestamp(at, now)) {
+    const utcNoon = parseEventTimestamp(`${row.date}T12:00:00Z`);
+    if (!isValidEventTimestamp(utcNoon, now)) {
       droppedEvents++;
       continue;
     }
-    if (at < since) continue;
+    const at = placeDay(utcNoon, row.date, since, placement);
+    if (at === null) continue;
     const key = JSON.stringify([row.date, row.model]);
     const total = totals.get(key) ?? {
       at,

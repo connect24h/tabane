@@ -4,7 +4,7 @@
 import { dayIn } from '../../core/time.ts';
 import type { Source, SourceContext, SourceReading } from '../source.ts';
 import { activityResponseSchema, getJson, keyResponseSchema, type RequestDeps } from './api.ts';
-import { readActivity } from './activity.ts';
+import { readActivity, type ActivityDay } from './activity.ts';
 import { credentialOptions, readCredential, redact, type CredentialDeps, type OpenRouterMode } from './credential.ts';
 import { creditEvents, keyLimit, readCreditsState, recordCredits, writeCreditsState } from './credits.ts';
 
@@ -16,7 +16,9 @@ export interface OpenRouterOptions {
   readonly stateFile: string;
   /** false: compute credits in memory without saving the updated state */
   readonly writeState?: boolean;
-  /** The ledger's zone; credits are attributed to the run's day in it */
+  /** activity mode: which ledger day a reported UTC day is filed under. Defaults to "utc-noon". */
+  readonly activityDay?: ActivityDay | undefined;
+  /** The ledger's zone: credits go to the run's day in it, and "reported" activity days are read in it */
   readonly timeZone: string;
 }
 
@@ -31,7 +33,10 @@ export function createOpenRouterSource(options: OpenRouterOptions, deps: OpenRou
       try {
         if (options.mode === 'activity') {
           const response = await getJson('/activity', key, activityResponseSchema, deps, ctx.signal);
-          return readActivity(response.data, ctx);
+          return readActivity(response.data, ctx, {
+            activityDay: options.activityDay ?? 'utc-noon',
+            timeZone: options.timeZone,
+          });
         }
         const response = await getJson('/key', key, keyResponseSchema, deps, ctx.signal);
         const previous = await readCreditsState(options.stateFile);

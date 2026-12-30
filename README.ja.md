@@ -282,6 +282,24 @@ OpenRouter は設定で有効にする。
 - `credits`（既定）：通常の API キー（`OPENROUTER_API_KEY`）で `GET /api/v1/key` を呼び、日ごとの使用額を記録する。
 - `activity`：`GET /api/v1/activity` で、日ごと、モデルごとのトークン数を取る。**管理用キー**（`OPENROUTER_MANAGEMENT_KEY`）が要る。管理用キーはキーの作成と削除までできるので、ダッシュボードの機械だけで使う。
 
+OpenRouter は activity を UTC の日単位で報告する。
+`sources.openrouter.activityDay` で、その日を台帳のどの日付に記録するかを選ぶ。
+`credits` モードには影響しない。
+
+- `"utc-noon"`（既定）：その日の 12:00 UTC が、台帳のタイムゾーンで属する日付に記録する。UTC-12 から UTC+11 では報告日と同じ日付になり、UTC+12 以東では翌日になる。`Pacific/Auckland` では、12月31日として報告された支出が1月1日に入る。
+- `"reported"`：どのタイムゾーンでも、OpenRouter が報告した日付に記録する。
+
+```json
+{ "sources": { "openrouter": { "mode": "activity", "activityDay": "reported" } } }
+```
+
+できるだけ、最初の `tabane collect` の前に値を決める。
+既存の台帳で値を切り替えても、記録済みの分は移動しない。
+tabane は、再集計する14日間より前の日を書き換えない。
+この期間内でも、再集計でその日の記録が出ない場合と、合計が保存済みの値より小さい場合は、保存済みの OpenRouter の記録を残す。
+そのため、旧日付の記録が残ることがある。切り替えの前後では、同じ支出が2つの日付に入ることも、どちらにも入らないこともある。
+台帳を共有する機械では、同じ値を使う。
+
 キーを別の環境変数から読むには、`sources.openrouter.keyEnv` にその変数名を書く。
 `sources.openrouter.keyFile` には、キーを収めた権限 600 のファイルを指定できる。
 このファイルは、環境変数が未設定か空のときだけ読む。

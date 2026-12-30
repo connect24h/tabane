@@ -258,6 +258,24 @@ OpenRouter is opt-in. This configuration enables it in `credits` mode.
   (`OPENROUTER_MANAGEMENT_KEY`), which can create and delete keys — enable it on the dashboard machine
   only.
 
+OpenRouter reports activity per UTC day. `sources.openrouter.activityDay` chooses the ledger date of such a
+day; it has no effect in `credits` mode.
+
+- `"utc-noon"` (default): the date on which that day's 12:00 UTC falls in the ledger's time zone. This is
+  the reported date from UTC-12 to UTC+11 and the next date in UTC+12 and later, so in `Pacific/Auckland`
+  spend reported for 31 December is recorded under 1 January.
+- `"reported"`: the date OpenRouter reported, in every time zone.
+
+```json
+{ "sources": { "openrouter": { "mode": "activity", "activityDay": "reported" } } }
+```
+
+Choose the value before the first `tabane collect` where you can. Changing it on an existing ledger does
+not move what is already recorded: tabane never rewrites days older than the 14-day recount window, and
+inside the window it keeps a day's stored OpenRouter record when the recount has nothing for that day or a
+smaller total. Records under the old dates can therefore remain, and around the change the same spend can
+be recorded under two dates or under neither. Machines that share a ledger should use the same value.
+
 `sources.openrouter.keyEnv` names a different environment variable for the key. `sources.openrouter.keyFile`
 points at a mode-600 file holding the key; it is read only when the environment variable is unset or empty.
 
