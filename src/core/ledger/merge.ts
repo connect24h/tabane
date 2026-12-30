@@ -73,12 +73,29 @@ function sourceTotal(models: ModelDays): bigint {
   return total;
 }
 
+/** Sum of the spend the source reported; models without a known cost add nothing. */
+function knownSpend(models: ModelDays): number {
+  let total = 0;
+  for (const { costUsd } of Object.values(models)) total += costUsd ?? 0;
+  return total;
+}
+
+/** Whether a recount of one source on one day may replace what the ledger already holds. */
+function recountReplaces(recorded: ModelDays, recounted: ModelDays): boolean {
+  const recordedTokens = sourceTotal(recorded);
+  const recountedTokens = sourceTotal(recounted);
+  if (recountedTokens < recordedTokens) return false;
+  // Cost-only sources record no tokens, so their spend is the only sign that logs went missing.
+  const costOnly = recordedTokens === 0n && recountedTokens === 0n;
+  return !costOnly || knownSpend(recounted) >= knownSpend(recorded);
+}
+
 function mergeDay(existing: SourceDays | undefined, counted: SourceDays, inWindow: boolean): SourceDays {
   const current = existing ?? {};
   // Log deletion can leave a partial recount even inside the window. Replace only whole sources.
   const fresh = Object.entries(counted).filter(([source, models]) => {
     const recorded = current[source];
-    return recorded === undefined || (inWindow && sourceTotal(models) >= sourceTotal(recorded));
+    return recorded === undefined || (inWindow && recountReplaces(recorded, models));
   });
   return { ...current, ...Object.fromEntries(fresh) };
 }

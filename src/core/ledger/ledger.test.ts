@@ -223,6 +223,31 @@ describe('mergeLedger', () => {
     expect(equal.months['2026-12']?.days[day]).toEqual({ claude: { renamed: { ...usage(0), cacheWrite: 99 } } });
   });
 
+  it('keeps the stored spend of a cost-only source when a recount finds less of it', () => {
+    const day = '2026-12-03';
+    const spend = (costUsd: number, events: number): ModelDay => ({ ...usage(0, events), costUsd });
+    const dayOf = (result: ReturnType<typeof merge>) => result.months['2026-12']?.days[day];
+    const initial = merge({ counted: { [day]: { billing: { api: spend(10, 2) } } } });
+
+    const partial = merge({ existing: initial.months, counted: { [day]: { billing: { api: spend(3, 1) } } } });
+    expect(dayOf(partial)).toEqual({ billing: { api: spend(10, 2) } });
+    expect(partial.changed).toEqual([]);
+
+    const grown = merge({ existing: initial.months, counted: { [day]: { billing: { api: spend(12, 3) } } } });
+    expect(dayOf(grown)).toEqual({ billing: { api: spend(12, 3) } });
+
+    const renamed = merge({ existing: initial.months, counted: { [day]: { billing: { other: spend(10, 2) } } } });
+    expect(dayOf(renamed)).toEqual({ billing: { other: spend(10, 2) } });
+  });
+
+  it('still replaces models on an equal-token recount whose known spend is lower', () => {
+    const day = '2026-12-03';
+    const initial = merge({ counted: { [day]: { claude: { opus: { ...usage(5), costUsd: 10 } } } } });
+    const recount = { [day]: { claude: { sonnet: { ...usage(5), costUsd: 3 } } } };
+    const result = merge({ existing: initial.months, counted: recount });
+    expect(result.months['2026-12']?.days[day]).toEqual(recount[day]);
+  });
+
   it('distinguishes totals one token apart even above the safe integer range', () => {
     const day = '2026-12-03';
     const max = Number.MAX_SAFE_INTEGER;
