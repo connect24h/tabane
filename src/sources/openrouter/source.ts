@@ -5,16 +5,8 @@ import { dayIn } from '../../core/time.ts';
 import type { Source, SourceContext, SourceReading } from '../source.ts';
 import { activityResponseSchema, getJson, keyResponseSchema, type RequestDeps } from './api.ts';
 import { readActivity } from './activity.ts';
-import { readCredential, redact, type CredentialDeps } from './credential.ts';
+import { credentialOptions, readCredential, redact, type CredentialDeps, type OpenRouterMode } from './credential.ts';
 import { creditEvents, keyLimit, readCreditsState, recordCredits, writeCreditsState } from './credits.ts';
-
-export type OpenRouterMode = 'credits' | 'activity';
-
-/** The environment variable each mode reads when the config names none. */
-export const DEFAULT_KEY_ENV: Readonly<Record<OpenRouterMode, string>> = {
-  credits: 'OPENROUTER_API_KEY',
-  activity: 'OPENROUTER_MANAGEMENT_KEY',
-};
 
 export interface OpenRouterOptions {
   readonly mode: OpenRouterMode;
@@ -35,10 +27,7 @@ export function createOpenRouterSource(options: OpenRouterOptions, deps: OpenRou
   return {
     id: 'openrouter',
     async read(ctx: SourceContext): Promise<SourceReading> {
-      const key = await readCredential(
-        { envName: options.keyEnv ?? DEFAULT_KEY_ENV[options.mode], file: options.keyFile },
-        deps,
-      );
+      const key = await readCredential(credentialOptions(options), deps);
       try {
         if (options.mode === 'activity') {
           const response = await getJson('/activity', key, activityResponseSchema, deps, ctx.signal);

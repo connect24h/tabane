@@ -5,6 +5,14 @@ import { z } from 'zod';
 import { TabaneError } from '../../core/errors.ts';
 import { readSecretFile } from '../../io/secrets.ts';
 
+export type OpenRouterMode = 'credits' | 'activity';
+
+/** The environment variable each mode reads when the config names none. */
+export const DEFAULT_KEY_ENV: Readonly<Record<OpenRouterMode, string>> = {
+  credits: 'OPENROUTER_API_KEY',
+  activity: 'OPENROUTER_MANAGEMENT_KEY',
+};
+
 /** Where to look for the key, in order. */
 export interface CredentialOptions {
   /** Environment variable name, such as OPENROUTER_API_KEY */
@@ -18,6 +26,15 @@ export interface CredentialDeps {
   readonly variables: Readonly<Record<string, string | undefined>>;
   /** `process.platform`; file permissions are only checked where they mean something */
   readonly platform: string;
+}
+
+/** Resolves where a configured source looks for its key, applying the default variable of its mode. */
+export function credentialOptions(source: {
+  readonly mode: OpenRouterMode;
+  readonly keyEnv?: string | undefined;
+  readonly keyFile?: string | undefined;
+}): CredentialOptions {
+  return { envName: source.keyEnv ?? DEFAULT_KEY_ENV[source.mode], file: source.keyFile };
 }
 
 /** Printable ASCII without spaces: any other character could split or inject an HTTP header. */

@@ -17,6 +17,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `docs/design-tokens.md` lists the dashboard's colour, type, spacing, radius, shadow and motion tokens.
 - `tabane doctor` warns when `notify.webhookUrlFile` or `notify.slack.botTokenFile` is missing or accessible
   by group or others.
+- `tabane doctor` warns when OpenRouter is enabled and its key is missing, malformed or in a file accessible by
+  group or others. It does not call the API, and the sources line now says that OpenRouter was not read.
 - `tabane watch` notes on stderr when no notification channel is configured.
 - `tabane status --ledger` combines local quota with the two most recent calendar months already on disk.
 - Dashboard: show collector build versions, partial daily totals and configured profiles without quota readings.

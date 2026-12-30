@@ -859,6 +859,97 @@ describe('CLI', () => {
     expect(readable.stdout).toContain(`warn  webhook ${webhook}: expected a regular file that only you can access`);
   });
 
+  describe('doctor with OpenRouter configured', () => {
+    // Synthetic credentials used only to check that doctor never prints them.
+    const envKey = 'synthetic-env-credential'; // gitleaks:allow
+    const fileKey = 'synthetic-file-credential'; // gitleaks:allow
+    const usable = 'ok  openrouter key: found with a valid format (API not called)\n';
+    let keyFile: string;
+
+    beforeEach(() => {
+      keyFile = join(home, 'openrouter.key');
+    });
+
+    /** Runs doctor and checks what holds for every credential: exit code 0, no request, no state change, no key. */
+    async function doctor(openrouter: object, variables: Record<string, string> = {}) {
+      await init();
+      const configFile = appConfigPath(ctx);
+      const raw = await readFile(configFile, 'utf-8');
+      await writeFile(
+        configFile,
+        raw.replace('"timeZone": "UTC",', `"timeZone": "UTC", "sources": ${JSON.stringify({ openrouter })},`),
+      );
+      expect((await loadAppConfig(ctx)).sources.openrouter).toMatchObject(openrouter);
+      const creditsState = join(stateDir(ctx.environment), 'openrouter-credits.json');
+      await mkdir(stateDir(ctx.environment), { recursive: true });
+      await writeFile(creditsState, 'synthetic credits state');
+      const fetch = vi.fn<AppContext['fetch']>().mockRejectedValue(new Error('Unexpected network request'));
+      ctx = { ...ctx, fetch, environment: { ...ctx.environment, variables } };
+
+      const result = await invoke(['doctor']);
+      expect(result.code).toBe(0);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(await readFile(creditsState, 'utf-8')).toBe('synthetic credits state');
+      for (const key of [envKey, fileKey]) expect(result.stdout + result.stderr).not.toContain(key);
+      return result.stdout;
+    }
+
+    it.each([
+      { openrouter: { enabled: true }, name: 'OPENROUTER_API_KEY' },
+      { openrouter: { enabled: true, mode: 'activity' }, name: 'OPENROUTER_MANAGEMENT_KEY' },
+      { openrouter: { enabled: true, keyEnv: 'OR_KEY' }, name: 'OR_KEY' },
+    ])('accepts a valid key in $name', async ({ openrouter, name }) => {
+      const stdout = await doctor(openrouter, { [name]: envKey });
+      expect(stdout).toContain(usable);
+      expect(stdout).toContain('ok  sources: all enabled sources except openrouter read without error');
+      expect(stdout).not.toContain('warn  source');
+    });
+
+    it('accepts a valid private key file', async () => {
+      await writeFile(keyFile, `${fileKey}\n`, { mode: 0o600 });
+      expect(await doctor({ enabled: true, keyFile })).toContain(usable);
+    });
+
+    it('checks the environment variable before the key file', async () => {
+      await writeFile(keyFile, fileKey, { mode: 0o600 });
+      const stdout = await doctor({ enabled: true, keyFile }, { OPENROUTER_API_KEY: `${envKey} malformed` });
+      expect(stdout).toContain('warn  source openrouter: The OpenRouter key in $OPENROUTER_API_KEY has an unexpected');
+      expect(stdout).not.toContain(usable);
+    });
+
+    it('warns about a missing key, ignoring the default variable of the other mode', async () => {
+      const stdout = await doctor({ enabled: true, mode: 'activity' }, { OPENROUTER_API_KEY: envKey });
+      expect(stdout).toContain('warn  source openrouter: Set OPENROUTER_MANAGEMENT_KEY or sources.openrouter.keyFile');
+      expect(stdout).not.toContain(usable);
+    });
+
+    it('warns about a missing key file', async () => {
+      expect(await doctor({ enabled: true, keyFile })).toContain(`warn  source openrouter: Cannot read ${keyFile}`);
+    });
+
+    it('warns about a malformed key file', async () => {
+      await writeFile(keyFile, `${fileKey} malformed`, { mode: 0o600 });
+      expect(await doctor({ enabled: true, keyFile })).toContain(
+        `warn  source openrouter: The OpenRouter key in ${keyFile} has an unexpected format`,
+      );
+    });
+
+    // chmod cannot make a key POSIX group- or world-readable on Windows.
+    it.skipIf(process.platform === 'win32')('warns about a key file others can read', async () => {
+      await writeFile(keyFile, fileKey);
+      await chmod(keyFile, 0o644);
+      expect(await doctor({ enabled: true, keyFile })).toContain(
+        `warn  source openrouter: ${keyFile} is accessible by other users`,
+      );
+    });
+
+    it('prints nothing about a disabled source', async () => {
+      const stdout = await doctor({ enabled: false, keyFile });
+      expect(stdout).not.toMatch(/openrouter/i);
+      expect(stdout).toContain('ok  sources: all enabled sources read without error');
+    });
+  });
+
   it.each(
     [
       ['watch', '--once'],

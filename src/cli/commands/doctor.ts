@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { appConfigPath, loadAppConfig } from '../../app/config.ts';
+import { checkOpenRouterCredential } from '../../app/sources.ts';
 import { localStatus } from '../../app/status.ts';
 import { errorMessage } from '../../core/errors.ts';
 import { parseOptions } from '../args.ts';
@@ -29,7 +30,7 @@ export async function doctorCommand(args: readonly string[], io: CliIO): Promise
   const { values } = parseOptions(args);
   if (values.help) {
     io.stdout.write(
-      'Usage: tabane doctor\nCheck config, key and notification secret permissions, writable storage and source readings.\n',
+      'Usage: tabane doctor\nCheck config, key and notification secret permissions, writable storage and source readings.\nFor OpenRouter, check only the key, without calling the API.\n',
     );
     return 0;
   }
@@ -66,14 +67,27 @@ export async function doctorCommand(args: readonly string[], io: CliIO): Promise
     io.stdout.write(`fail  storage ${config.storage.path}: directory must exist and be writable\n`);
     failed = true;
   }
+  const openRouterEnabled = config.sources.openrouter.enabled;
   try {
     const status = await localStatus(config, io.context);
     const warnings = [...status.failures, ...incompleteReadWarnings(status)];
     for (const warning of warnings) io.stdout.write(`warn  source ${warning}\n`);
-    if (warnings.length === 0) io.stdout.write('ok  sources: all enabled sources read without error\n');
+    if (warnings.length === 0) {
+      const scope = openRouterEnabled ? 'all enabled sources except openrouter' : 'all enabled sources';
+      io.stdout.write(`ok  sources: ${scope} read without error\n`);
+    }
   } catch (error) {
     io.stdout.write(`fail  sources: ${errorMessage(error)}\n`);
     failed = true;
+  }
+  // localStatus skips OpenRouter because reading it calls the API, so only its key is checked.
+  if (openRouterEnabled) {
+    try {
+      await checkOpenRouterCredential(config, io.context);
+      io.stdout.write('ok  openrouter key: found with a valid format (API not called)\n');
+    } catch (error) {
+      io.stdout.write(`warn  source openrouter: ${errorMessage(error)}\n`);
+    }
   }
   return failed ? 1 : 0;
 }

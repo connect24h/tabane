@@ -12,6 +12,7 @@ import { codexDefaults, createCodexSource } from '../sources/codex/index.ts';
 import { loadDeclarativeSource } from '../sources/declarative/definition.ts';
 import { createDeclarativeSource } from '../sources/declarative/reader.ts';
 import { createGrokSource, grokDefaults } from '../sources/grok/index.ts';
+import { credentialOptions, readCredential } from '../sources/openrouter/credential.ts';
 import { createOpenRouterSource } from '../sources/openrouter/source.ts';
 import { loadPlugin } from '../sources/plugin.ts';
 import type { Source } from '../sources/source.ts';
@@ -107,6 +108,15 @@ function builtinSources(
     );
   }
   return sources;
+}
+
+/**
+ * Checks that the configured OpenRouter key is usable, without calling the API or returning the key.
+ * @throws TabaneError when collect could not use the key either
+ */
+export async function checkOpenRouterCredential(config: Config, ctx: AppContext): Promise<void> {
+  const { variables, platform } = ctx.environment;
+  await readCredential(credentialOptions(config.sources.openrouter), { variables, platform });
 }
 
 /**
