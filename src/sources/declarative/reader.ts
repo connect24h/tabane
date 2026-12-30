@@ -29,7 +29,7 @@ export interface DeclarativeScanStats {
   readonly filesTooLarge: number;
   /** Records decoded from the files */
   readonly records: number;
-  /** Lines or files that were not valid JSON, or JSON files without a record array */
+  /** Read errors, invalid JSON lines or documents, and JSON files without a record array */
   readonly unparseable: number;
   readonly events: number;
   /** Records that produced no event, by reason */
@@ -42,12 +42,13 @@ async function scan(
   deps: DeclarativeReaderDeps,
   signal: AbortSignal,
   onEvent: (event: UsageEvent) => void,
-): Promise<DeclarativeScanStats> {
+): Promise<{ stats: DeclarativeScanStats; unreadableFiles: number }> {
   const pattern = compilePathPattern(definition.path, deps.homeDir);
   const files = await findMatchingFiles(pattern, signal, deps.limits ?? DEFAULT_FIND_LIMITS);
   const skipped: Record<RecordSkip, number> = { 'no-time': 0, 'before-since': 0, 'no-usage': 0 };
   let filesRead = 0;
   let filesTooLarge = 0;
+  let failedFiles = 0;
   let records = 0;
   let unparseable = 0;
   let events = 0;
@@ -59,14 +60,6 @@ async function scan(
     else {
       events++;
       onEvent(result);
-    }
-  };
-  const parseJson = (text: string): { ok: true; value: unknown } | { ok: false } => {
-    try {
-      return { ok: true, value: JSON.parse(text) };
-    } catch {
-      unparseable++;
-      return { ok: false };
     }
   };
 
@@ -86,8 +79,14 @@ async function scan(
         for await (const line of lines) {
           signal.throwIfAborted();
           if (line.trim() === '') continue;
-          const parsed = parseJson(line);
-          if (parsed.ok) add(parsed.value);
+          let record: unknown;
+          try {
+            record = JSON.parse(line);
+          } catch {
+            unparseable++; // An incomplete tail does not make the file unreadable.
+            continue;
+          }
+          add(record);
         }
       } else {
         const text = (await readBoundedFile(file.path, process.platform, limit, { noFollow: true, signal })).toString(
@@ -97,20 +96,24 @@ async function scan(
           csvRecords(text).forEach(add);
           continue;
         }
-        const parsed = parseJson(text);
-        if (!parsed.ok) continue;
-        const list = definition.records === undefined ? parsed.value : pick(parsed.value, definition.records);
+        const parsed: unknown = JSON.parse(text);
+        const list = definition.records === undefined ? parsed : pick(parsed, definition.records);
         if (Array.isArray(list)) list.forEach(add);
-        else unparseable++;
+        else {
+          unparseable++;
+          failedFiles++;
+        }
       }
-    } catch {
+    } catch (error) {
       signal.throwIfAborted();
-      unparseable++; // the file vanished or became unreadable while we read it
+      unparseable++;
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) failedFiles++;
     }
   }
 
   signal.throwIfAborted();
-  return { filesMatched: files.length, filesRead, filesTooLarge, records, unparseable, events, skipped };
+  const stats = { filesMatched: files.length, filesRead, filesTooLarge, records, unparseable, events, skipped };
+  return { stats, unreadableFiles: filesTooLarge + failedFiles };
 }
 
 /** Wraps a parsed definition as a Source. The definition is data only; nothing in it is executed. */
@@ -119,8 +122,9 @@ export function createDeclarativeSource(definition: DeclarativeSourceDefinition,
     id: definition.id,
     async read(ctx: SourceContext): Promise<SourceReading> {
       const events: UsageEvent[] = [];
-      const stats = await scan(definition, ctx, deps, ctx.signal, (event) => events.push(event));
-      return withDroppedEvents({ events }, stats.skipped['no-time']);
+      const { stats, unreadableFiles } = await scan(definition, ctx, deps, ctx.signal, (event) => events.push(event));
+      const reading = withDroppedEvents({ events }, stats.skipped['no-time']);
+      return unreadableFiles === 0 ? reading : { ...reading, unreadableFiles };
     },
   };
 }
@@ -145,7 +149,7 @@ export async function testDeclarativeSource(
 ): Promise<DeclarativeTestResult> {
   const sampleSize = options.sampleSize ?? 5;
   const sample: UsageEvent[] = [];
-  const stats = await scan(definition, time, options, options.signal ?? new AbortController().signal, (event) => {
+  const { stats } = await scan(definition, time, options, options.signal ?? new AbortController().signal, (event) => {
     if (sample.length < sampleSize) sample.push(event);
   });
   return { stats, sample };

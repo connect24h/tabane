@@ -4,12 +4,15 @@ import { loadAppConfig } from '../../app/config.ts';
 import { parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
 
-/** Describes databases that sources could not read, by count only: no file names, paths or SQLite messages. */
-export function unreadableDatabaseWarnings(counts: CollectResult['unreadableDatabases']): readonly string[] {
-  return Object.entries(counts).map(
-    ([id, count]) =>
-      `${id}: ${count} ${count === 1 ? 'database' : 'databases'} could not be read; some usage may be missing`,
-  );
+/** Reports incomplete reads by source and count only, keeping paths and error details private. */
+export function incompleteReadWarnings(
+  result: Pick<CollectResult, 'unreadableDatabases' | 'unreadableFiles'>,
+): readonly string[] {
+  const warnings = (counts: Readonly<Record<string, number>>, noun: string) =>
+    Object.entries(counts).map(
+      ([id, count]) => `${id}: ${count} ${noun}${count === 1 ? '' : 's'} could not be read; some usage may be missing`,
+    );
+  return [...warnings(result.unreadableDatabases, 'database'), ...warnings(result.unreadableFiles, 'file')];
 }
 
 /** Reports individual source failures as warnings without failing the collection. */
@@ -18,7 +21,7 @@ export function printCollectionWarnings(result: CollectResult, io: CliIO): void 
   for (const [id, count] of Object.entries(result.droppedEvents)) {
     io.stderr.write(`Warning: ${id}: dropped ${count} events with invalid timestamps\n`);
   }
-  for (const warning of unreadableDatabaseWarnings(result.unreadableDatabases)) {
+  for (const warning of incompleteReadWarnings(result)) {
     io.stderr.write(`Warning: ${warning}\n`);
   }
   for (const problem of result.problems) io.stderr.write(`Warning: ${problem}\n`);
@@ -44,9 +47,19 @@ export async function collectCommand(args: readonly string[], io: CliIO): Promis
     reencrypt: values.reencrypt === true,
   });
   if (values.json) {
-    const { changed, written, published, failures, problems, droppedEvents, unreadableDatabases } = result;
+    const { changed, written, published, failures, problems, droppedEvents, unreadableDatabases, unreadableFiles } =
+      result;
     io.stdout.write(
-      JSON.stringify({ changed, written, published, failures, problems, droppedEvents, unreadableDatabases }) + '\n',
+      JSON.stringify({
+        changed,
+        written,
+        published,
+        failures,
+        problems,
+        droppedEvents,
+        unreadableDatabases,
+        unreadableFiles,
+      }) + '\n',
     );
     return 0;
   }

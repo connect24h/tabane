@@ -51,6 +51,8 @@ export interface CollectResult {
   readonly droppedEvents: Readonly<Record<Id, number>>;
   /** Databases per source that could not be read completely; their usage may be missing */
   readonly unreadableDatabases: Readonly<Record<Id, number>>;
+  /** Declarative files per source that could not be read completely */
+  readonly unreadableFiles: Readonly<Record<Id, number>>;
   readonly problems: readonly string[];
 }
 
@@ -148,6 +150,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
   const failures: SourceFailure[] = [];
   const droppedEvents: Record<Id, number> = {};
   const unreadableDatabases: Record<Id, number> = {};
+  const unreadableFiles: Record<Id, number> = {};
   const problems = [...built.problems, ...storageProblems];
   if (config.encryption.enabled && config.encryption.allowPlaintextMigration && plainMonths.length > 0) {
     problems.push(PLAINTEXT_MIGRATION_WARNING);
@@ -170,6 +173,7 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
     if (outcome.reading.unreadableDatabases !== undefined) {
       unreadableDatabases[outcome.id] = outcome.reading.unreadableDatabases;
     }
+    if (outcome.reading.unreadableFiles !== undefined) unreadableFiles[outcome.id] = outcome.reading.unreadableFiles;
     if (outcome.reading.limits === undefined) continue;
     limits.set(outcome.id, labelLimitSnapshot(outcome.reading.limits, aliases?.[outcome.id]));
   }
@@ -231,7 +235,15 @@ async function collectWithStore(config: Config, ctx: AppContext, run: Collection
         markedMonths[key] = { ...month, agyStepDaysFrom: agyHistory.start };
     }
   }
-  const result = { changed, months: markedMonths, failures, problems, droppedEvents, unreadableDatabases };
+  const result = {
+    changed,
+    months: markedMonths,
+    failures,
+    problems,
+    droppedEvents,
+    unreadableDatabases,
+    unreadableFiles,
+  };
   if (!write) return { ...result, written: [], published: false };
 
   const written =

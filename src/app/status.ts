@@ -22,6 +22,8 @@ export interface LocalStatus {
   readonly failures: readonly string[];
   /** Databases per source that could not be read completely; quota windows do not depend on them */
   readonly unreadableDatabases: Readonly<Record<Id, number>>;
+  /** Declarative files per source that could not be read completely */
+  readonly unreadableFiles: Readonly<Record<Id, number>>;
   /** true when any window is at or above the warning threshold */
   readonly warning: boolean;
 }
@@ -59,6 +61,7 @@ export async function localStatus(
   const months: LedgerMonth[] = [];
   const failures: string[] = [...built.problems];
   const unreadableDatabases: Record<Id, number> = {};
+  const unreadableFiles: Record<Id, number> = {};
   const aliases = config.accountAliases[config.env];
   for (const outcome of outcomes) {
     if (!outcome.ok) {
@@ -68,6 +71,7 @@ export async function localStatus(
     if (outcome.reading.unreadableDatabases !== undefined) {
       unreadableDatabases[outcome.id] = outcome.reading.unreadableDatabases;
     }
+    if (outcome.reading.unreadableFiles !== undefined) unreadableFiles[outcome.id] = outcome.reading.unreadableFiles;
     if (outcome.reading.limits === undefined) continue;
     const snapshot = labelLimitSnapshot(outcome.reading.limits, aliases?.[outcome.id]);
     let invalidTimestamp = false;
@@ -120,6 +124,7 @@ export async function localStatus(
     windows,
     failures,
     unreadableDatabases,
+    unreadableFiles,
     warning: windows.some((w) => w.level === 'warning'),
   };
 }

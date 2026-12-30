@@ -355,6 +355,43 @@ describe('reading files', () => {
     expect(reading.droppedEvents).toBe(2);
   });
 
+  it('keeps valid events and counts oversized, invalid and missing-array JSON files once each', async () => {
+    const large = join(dir, 'large.json');
+    await writeFile(large, '');
+    await truncate(large, 64 * 1024 * 1024 + 1);
+    await writeFile(join(dir, 'broken.json'), '{');
+    await writeFile(join(dir, 'missing.json'), '{}');
+    await writeFile(join(dir, 'good.json'), `{"data":[${line('2026-12-02T03:00:00Z', 7)}]}`);
+    const def = definition({ path: join(dir, '*.json'), format: 'json', records: 'data' });
+    const source = createDeclarativeSource(def, { homeDir: dir });
+    const reading = await source.read({ ...time, signal });
+    expect(reading.events.map((event) => event.tokens.input)).toEqual([7]);
+    expect(reading).toMatchObject({ unreadableFiles: 3 });
+    expect((await testDeclarativeSource(def, time, { homeDir: dir })).stats).toMatchObject({
+      filesTooLarge: 1,
+      filesRead: 3,
+      unparseable: 2,
+    });
+  });
+
+  it.each(['json', 'jsonl', 'csv'])('counts %s read errors but ignores vanished files', async (format) => {
+    const path = join(dir, 'usage.' + format);
+    await writeFile(path, '');
+    const source = createDeclarativeSource(definition({ path, format }), { homeDir: dir });
+    vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }));
+    expect(await source.read({ ...time, signal })).toEqual({ events: [], unreadableFiles: 1 });
+    vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'ENOENT' }));
+    expect(await source.read({ ...time, signal })).toEqual({ events: [] });
+  });
+
+  it.each(['', '{"ts":'])('reads JSONL without a file warning for tail %j', async (tail) => {
+    const path = join(dir, 'usage.jsonl');
+    await writeFile(path, line('2026-12-02T03:00:00Z', 7) + '\n' + tail);
+    const reading = await createDeclarativeSource(definition({ path }), { homeDir: dir }).read({ ...time, signal });
+    expect(reading.events).toHaveLength(1);
+    expect(reading).not.toHaveProperty('unreadableFiles');
+  });
+
   it('reads a JSON document with a records path', async () => {
     await writeFile(
       join(dir, 'usage.json'),

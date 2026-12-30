@@ -35,6 +35,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Declarative sources: `collect`, `preview` and `doctor` warn when files exceed the size limit, fail to
+  open or read, or contain invalid JSON documents or missing record arrays. `collect --json` and
+  `status --json` report the count per source in `unreadableFiles`.
 - `tabane status --ledger` drops readings older than 24 hours before merging machines, so an outdated reading
   from another machine no longer raises the current usage or triggers a warning.
 - agy: conversation databases that cannot be read (locked, damaged or an unknown schema) are counted, and

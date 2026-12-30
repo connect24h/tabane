@@ -1184,6 +1184,45 @@ describe('CLI', () => {
     });
   });
 
+  it('reports only the source and count for unreadable declarative files', async () => {
+    await init();
+    const definition = join(home, 'definition.json');
+    await writeFile(
+      definition,
+      JSON.stringify({
+        id: 'sample-tool',
+        path: join(home, 'private-*.json'),
+        format: 'json',
+        fields: { time: 'time', input: 'input' },
+      }),
+    );
+    const file = appConfigPath(ctx);
+    const raw = await readFile(file, 'utf8');
+    await writeFile(
+      file,
+      raw.replace('"timeZone": "UTC",', `"timeZone": "UTC", "customSources": [${JSON.stringify(definition)}],`),
+    );
+    await writeFile(join(home, 'private-log.json'), 'sensitive-content');
+    const warning = 'sample-tool: 1 file could not be read; some usage may be missing\n';
+    const preview = await invoke(['preview']);
+    const collected = await invoke(['collect', '--no-publish']);
+    const doctor = await invoke(['doctor']);
+    const json = await invoke(['collect', '--no-publish', '--json']);
+    const status = await invoke(['status', '--json']);
+    for (const result of [preview, collected, doctor, json, status]) {
+      expect(result.code).toBe(0);
+      expect(result.stdout + result.stderr).not.toMatch(/private-log|sensitive-content/);
+    }
+    expect(preview.stderr).toContain(`Warning: ${warning}`);
+    expect(collected.stderr).toContain(`Warning: ${warning}`);
+    expect(doctor.stdout).toContain(`warn  source ${warning}`);
+    expect(doctor.stdout).not.toContain('ok  sources');
+    for (const result of [json, status]) {
+      expect(result.stderr).toBe('');
+      expect(JSON.parse(result.stdout)).toMatchObject({ failures: [], unreadableFiles: { 'sample-tool': 1 } });
+    }
+  });
+
   it('warns about unreadable agy databases in collect and doctor without identifying them', async () => {
     await init();
     expect((await invoke(['doctor'])).stdout).toContain('ok  sources: all enabled sources read without error');

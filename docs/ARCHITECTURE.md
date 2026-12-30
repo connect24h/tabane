@@ -88,6 +88,7 @@ interface SourceReading {
   readonly limits?: LimitSnapshot;
   readonly droppedEvents?: number; // records discarded for an invalid timestamp
   readonly unreadableDatabases?: number; // databases whose usage may be missing from events
+  readonly unreadableFiles?: number; // declarative files whose usage may be missing from events
 }
 ```
 
@@ -98,6 +99,12 @@ turns each result into a `SourceOutcome` value, reports failures and continues w
 sources, so one broken CLI never stops the daily run or erases its own history. When only some of a
 source's databases fail, the reading keeps the usable events and counts the failed databases in
 `unreadableDatabases`. `collect` and `doctor` show that count without file names, paths or SQLite messages.
+
+Declarative readers keep usable events and count each oversized file, read error, invalid JSON document
+or JSON document missing its record array once in `unreadableFiles`. Files that disappear during the scan
+and malformed JSONL lines (including an incomplete tail) do not contribute to this count. The separate
+`source test` statistics still count individual parse errors. `collect`, `preview` and `doctor` warn with
+the source ID and count only. `collect --json` and `status --json` expose `unreadableFiles` by source ID.
 
 ## Data flow of `tabane collect`
 

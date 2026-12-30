@@ -17,6 +17,8 @@ export interface SourceReading {
   readonly droppedEvents?: number;
   /** Databases that could not be read completely, so some of their usage may be missing from `events`. */
   readonly unreadableDatabases?: number;
+  /** Declarative files that could not be read completely, excluding individual malformed JSONL lines. */
+  readonly unreadableFiles?: number;
 }
 
 export interface Source {
