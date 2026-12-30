@@ -8,7 +8,7 @@ import {
   usageDistance,
 } from '../limit-cycles.ts';
 import type { Id } from '../usage.ts';
-import { evaluateWindow, normalizeWindowName, windowMinutes } from './windows.ts';
+import { evaluateWindow, isUnusedThirdPartyWindow, normalizeWindowName, windowMinutes } from './windows.ts';
 import type { SourceObservation, WindowStatus } from './windows.ts';
 
 export { RESET_TOLERANCE_MS } from '../limit-cycles.ts';
@@ -61,7 +61,11 @@ function observationsOf(months: readonly LedgerMonth[], now: Date): Group {
     Object.values(month.limits).flatMap((sources) =>
       Object.entries(sources).flatMap(([source, observations]) =>
         observations
-          .filter((observation) => Date.parse(observation.observedAt) <= now.getTime())
+          // Ledgers written by older collectors still hold unused third-party buckets.
+          .filter(
+            (observation) =>
+              Date.parse(observation.observedAt) <= now.getTime() && !isUnusedThirdPartyWindow(observation),
+          )
           .map((observation) => ({
             ...observation,
             name: normalizeWindowName(observation.name),

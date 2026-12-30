@@ -28,6 +28,32 @@ function month(env: string, observations: readonly Partial<LimitObservation>[], 
 }
 
 describe('accountWindows', () => {
+  it('ignores never-used third-party buckets recorded by older collectors', () => {
+    const unused = { usedPercent: 0, resetsAt: null, account: 'profile-a' };
+    const windows = accountWindows(
+      [
+        month(
+          'node-a',
+          [
+            { account: 'profile-a' },
+            { ...unused, name: '3p-7d' },
+            { ...unused, name: '3p-5h' },
+            { ...unused, name: '5h' },
+            { name: '3p-5h', usedPercent: 3, resetsAt: null, account: 'profile-a' },
+          ],
+          'agy',
+        ),
+      ],
+      now,
+      90,
+    );
+    expect(windows.map(({ window, usedPercent }) => [window, usedPercent])).toEqual([
+      ['3p-5h', 3],
+      ['5h', 0],
+      ['7d', 40],
+    ]);
+  });
+
   it('evaluates one environment and preserves its observing location', () => {
     expect(accountWindows([month('laptop', [{}])], now, 90)).toMatchObject([
       {

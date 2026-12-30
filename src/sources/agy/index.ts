@@ -4,6 +4,7 @@ import { lstat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { Id, LimitSnapshot, LimitWindow, UsageEvent } from '../../core/usage.ts';
+import { isUnusedThirdPartyWindow } from '../../core/goals/windows.ts';
 import { findFiles, readJsonFile } from '../files.ts';
 import {
   isValidEventTimestamp,
@@ -217,9 +218,13 @@ async function readLimits(
     files.set(
       path,
       new Map(
-        [...agyStatusEntries(json)].filter(
-          ([key, entry]) => key === null || (entry.observedAt !== null && hasRecentAgyWindow(entry, ctx.now)),
-        ),
+        [...agyStatusEntries(json)]
+          .filter(([key, entry]) => key === null || (entry.observedAt !== null && hasRecentAgyWindow(entry, ctx.now)))
+          // The saved snapshot keeps never-used third-party buckets for placeholder checks; the ledger does not.
+          .map(([key, entry]) => [
+            key,
+            { ...entry, windows: entry.windows.filter((window) => !isUnusedThirdPartyWindow(window)) },
+          ]),
       ),
     );
   }

@@ -19,6 +19,18 @@ export function windowMinutes(name: string): number | null {
   return match[2] === 'h' ? amount * 60 : amount * 24 * 60;
 }
 
+/**
+ * A third-party quota bucket that has never been used: agy reports it on every reading as 0% used with no
+ * reset time. It carries no information, and keeping it shows an empty gauge for every account.
+ */
+export function isUnusedThirdPartyWindow(window: {
+  readonly name: string;
+  readonly usedPercent: number | null;
+  readonly resetsAt: string | null;
+}): boolean {
+  return window.name.startsWith('3p-') && window.usedPercent === 0 && window.resetsAt === null;
+}
+
 export interface SourceObservation extends LimitObservation {
   readonly source: Id;
   /** The machine that recorded the observation */

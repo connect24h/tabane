@@ -267,6 +267,26 @@ it('prefers status-line quota snapshots over log-only fallback while preserving 
   expect(result.limits?.notes).toContain('Token counts are estimates read from the record structure');
 });
 
+it('leaves never-used third-party buckets out of the collected limits', async () => {
+  const root = await setup();
+  const snapshotPath = join(root, 'agy-status.json');
+  const quota = (thirdPartyWeek: object) => ({
+    observedAt: '2026-01-03T00:00:00Z',
+    quota: {
+      'gemini-weekly': { remaining_fraction: 0.85, reset_time: '2026-01-08T00:00:00Z' },
+      '3p-5h': { remaining_fraction: 1, reset_time: null },
+      '3p-weekly': thirdPartyWeek,
+    },
+  });
+  const names = async (thirdPartyWeek: object) => {
+    await writeFile(snapshotPath, JSON.stringify(quota(thirdPartyWeek)));
+    const result = await createAgySource({ baseDir: root, snapshotPaths: [snapshotPath] }).read(ctx);
+    return result.limits?.windows.map(({ name }) => name);
+  };
+  expect(await names({ remaining_fraction: 1, reset_time: null })).toEqual(['7d']);
+  expect(await names({ remaining_fraction: 0.5, reset_time: '2026-01-08T00:00:00Z' })).toEqual(['7d', '3p-7d']);
+});
+
 it('labels single-account snapshots and combines multiple named Antigravity profiles', async () => {
   const rootA = await setup();
   const rootB = await setup();
