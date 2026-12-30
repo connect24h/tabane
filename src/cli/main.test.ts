@@ -645,6 +645,62 @@ describe('CLI', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { age: '25 hours', observedAt: '2026-12-02T11:00:00Z', used: 20, code: 0, envs: ['env-a'] },
+    { age: 'just over 24 hours', observedAt: '2026-12-02T11:59:59Z', used: 20, code: 0, envs: ['env-a'] },
+    { age: 'exactly 24 hours', observedAt: '2026-12-02T12:00:00Z', used: 95, code: 2, envs: ['env-a', 'env-b'] },
+  ])(
+    'status --ledger reports $used% when another machine read 95% $age ago',
+    async ({ observedAt, used, code, envs }) => {
+      const ledger = join(home, 'ledger');
+      await mkdir(configDir(ctx.environment), { recursive: true });
+      await writeFile(
+        appConfigPath(ctx),
+        JSON.stringify({
+          env: 'env-a',
+          storage: { type: 'folder', path: ledger },
+          encryption: { enabled: false },
+          goals: { warnPercent: 80 },
+          sources: { claude: { account: 'account-a' } },
+        }),
+        { mode: 0o600 },
+      );
+      const resetsAt = '2026-12-07T00:00:00Z';
+      await invoke(
+        ['hook', 'claude-statusline', '--account', 'account-a'],
+        JSON.stringify({
+          rate_limits: { seven_day: { used_percentage: 20, resets_at: Date.parse(resetsAt) / 1000 } },
+        }),
+      );
+      const dir = join(ledger, 'data', 'env-b');
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, '2026-12.json'),
+        JSON.stringify({
+          version: 1,
+          env: 'env-b',
+          month: '2026-12',
+          updatedAt: observedAt,
+          days: {},
+          limits: {
+            '2026-12-02': { claude: [{ name: '7d', usedPercent: 95, resetsAt, observedAt, account: 'account-a' }] },
+          },
+        }),
+      );
+
+      const result = await invoke(['status', '--ledger', '--json']);
+      expect(result).toMatchObject({ code, stderr: '' });
+      const status = JSON.parse(result.stdout) as { windows: unknown[] };
+      expect(status.windows).toHaveLength(1);
+      expect(status).toMatchObject({
+        ledgerState: 'ok',
+        windows: [{ usedPercent: used, observingEnv: 'env-a', envs }],
+        failures: [],
+        warning: code === 2,
+      });
+    },
+  );
+
   it('numbers distinct local accounts for the same source and normalized window', async () => {
     await init();
     const plugin = join(home, 'limits.mjs');

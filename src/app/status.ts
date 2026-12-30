@@ -26,6 +26,22 @@ export interface LocalStatus {
   readonly warning: boolean;
 }
 
+/** Drops limit readings observed before the given time; a reading exactly at that time stays. */
+function withoutReadingsBefore(month: LedgerMonth, since: Date): LedgerMonth {
+  const limits = Object.fromEntries(
+    Object.entries(month.limits).map(([day, sources]) => [
+      day,
+      Object.fromEntries(
+        Object.entries(sources).map(([source, readings]) => [
+          source,
+          readings.filter((reading) => Date.parse(reading.observedAt) >= since.getTime()),
+        ]),
+      ),
+    ]),
+  );
+  return { ...month, limits };
+}
+
 /** Reads recent local observations and optionally merges in the latest months already on disk. */
 export async function localStatus(
   config: Config,
@@ -92,12 +108,12 @@ export async function localStatus(
       failures.push(errorMessage(error));
     }
   }
+  // Merging takes the highest usage across machines, so outdated readings must be dropped before it.
+  const recent = options.ledger === true ? months.map((month) => withoutReadingsBefore(month, since)) : months;
   // Old ledger windows would make a source with a fresh window look outdated to schedulers.
-  const windows = accountWindows(months, now, config.goals.warnPercent).filter(
+  const windows = accountWindows(recent, now, config.goals.warnPercent).filter(
     (window) =>
-      window.source !== 'openrouter' &&
-      (options.ledger !== true ||
-        (Date.parse(window.observedAt) >= since.getTime() && !(window.stale && window.level === 'reset'))),
+      window.source !== 'openrouter' && (options.ledger !== true || !(window.stale && window.level === 'reset')),
   );
   return {
     ...(ledgerState && { ledgerState }),

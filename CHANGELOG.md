@@ -35,6 +35,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `tabane status --ledger` drops readings older than 24 hours before merging machines, so an outdated reading
+  from another machine no longer raises the current usage or triggers a warning.
 - agy: conversation databases that cannot be read (locked, damaged or an unknown schema) are counted, and
   `collect`, `preview` and `doctor` warn that usage may be missing instead of skipping them silently. Reads
   wait briefly for a lock, and `collect --json` and `status --json` gain `unreadableDatabases`.
