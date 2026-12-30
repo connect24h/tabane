@@ -336,3 +336,26 @@ it('keeps another account named in a dedicated accounts file out of the profile'
     { account: 'gamma', usedPercent: 33 },
   ]);
 });
+
+it('dates a window carried over from an earlier reading by its own observation time', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const snapshot = join(root, 'status.json');
+  const entry = {
+    account: 'alpha',
+    observedAt: '2026-01-02T12:00:00.000Z',
+    rate_limits: {
+      five_hour: { used_percentage: 10, resets_at: '2026-01-03T01:00:00Z' },
+      seven_day: { used_percentage: 60, resets_at: '2026-01-05T00:00:00Z', observedAt: '2026-01-02T08:00:00.000Z' },
+    },
+  };
+  await writeFile(snapshot, JSON.stringify({ ...entry, accounts: { 'acct:alpha': entry } }));
+  const { limits } = await createClaudeSource({ snapshotPaths: [snapshot], account: 'alpha' }).read(ctx);
+  expect(limits).toMatchObject({
+    observedAt: '2026-01-02T12:00:00.000Z',
+    windows: [
+      { name: '5h', usedPercent: 10, observedAt: '2026-01-02T12:00:00.000Z' },
+      { name: '7d', usedPercent: 60, observedAt: '2026-01-02T08:00:00.000Z' },
+    ],
+  });
+});

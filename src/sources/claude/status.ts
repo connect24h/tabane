@@ -4,6 +4,8 @@ import { idSchema, type Id, type LimitSnapshot } from '../../core/usage.ts';
 const windowSchema = z.object({
   used_percentage: z.number().nullish(),
   resets_at: z.union([z.string(), z.number()]).nullish(),
+  /** Written by the hook for a window kept from an earlier reading; absent in Claude Code's own input. */
+  observedAt: z.string().optional().catch(undefined),
 });
 const statusSchema = z.object({
   observedAt: z.string().optional(),
@@ -47,7 +49,14 @@ function parseEntry(json: unknown): ClaudeStatusEntry {
     const window = snapshot.rate_limits?.[key];
     const percentage = window?.used_percentage;
     const usedPercent = percentage != null && percentage >= 0 ? Math.min(100, percentage) : null;
-    return { name, usedPercent, resetsAt: usedPercent === null ? null : toIso(window?.resets_at) };
+    if (usedPercent === null) return { name, usedPercent, resetsAt: null };
+    const observedAt = toIso(window?.observedAt);
+    return {
+      name,
+      usedPercent,
+      resetsAt: toIso(window?.resets_at),
+      ...(observedAt === null ? {} : { observedAt }),
+    };
   });
   return {
     ...(snapshot.account === undefined ? {} : { account: snapshot.account }),

@@ -41,6 +41,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `tabane hook claude-statusline` keeps an active 5-hour or weekly window that a later reading for the same
+  account omits, with its original observation time. Previously the omitted window was erased from the snapshot.
 - Declarative sources: definitions and JSON or JSONL logs saved with a leading UTF-8 byte order mark are read
   like files without one. Previously the definition was refused, a JSON log lost all of its records and a JSONL
   log lost its first record.

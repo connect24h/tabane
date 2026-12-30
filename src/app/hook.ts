@@ -110,10 +110,35 @@ function persistedStatus(entry: ClaudeStatusEntry) {
       const key = CLAUDE_KEYS[w.name];
       return key === undefined || w.usedPercent === null
         ? []
-        : [[key, { used_percentage: w.usedPercent, resets_at: w.resetsAt }]];
+        : [
+            [
+              key,
+              {
+                used_percentage: w.usedPercent,
+                resets_at: w.resetsAt,
+                ...(w.observedAt === undefined ? {} : { observedAt: w.observedAt }),
+              },
+            ],
+          ];
     }),
   );
   return { observedAt: entry.observedAt, account: entry.account, rate_limits: rateLimits };
+}
+
+/**
+ * Claude Code can omit either window, for example once a session's 5h window has expired. Another session may have
+ * reported a newer one, so windows missing from this reading are kept, with their own time, while they are active.
+ */
+function withOmittedWindows(entry: ClaudeStatusEntry, previous: ClaudeStatusEntry, now: Date): ClaudeStatusEntry {
+  const windows = entry.windows.map((window) => {
+    if (window.usedPercent !== null) return window;
+    const earlier = previous.windows.find(({ name }) => name === window.name);
+    const observedAt = earlier?.observedAt ?? previous.observedAt;
+    if (earlier === undefined || earlier.usedPercent === null || observedAt === null) return window;
+    const active = earlier.resetsAt === null || Date.parse(earlier.resetsAt) > now.getTime();
+    return active ? { ...earlier, observedAt } : window;
+  });
+  return { ...entry, windows };
 }
 
 function readSnapshot(path: string, platform: string): Promise<string> {
@@ -171,15 +196,21 @@ export async function saveClaudeStatus(
     idSchema.safeParse(options.account).data ?? idSchema.safeParse(ctx.environment.variables.TABANE_ACCOUNT).data;
   const now = ctx.now();
   const observedAt = now.toISOString();
-  const entry = { ...snapshot, ...(account === undefined ? {} : { account }), observedAt };
+  const reading = { ...snapshot, ...(account === undefined ? {} : { account }), observedAt };
   const path = claudeSnapshotPath(ctx);
   const release = await lockSnapshot(path);
   try {
     const accounts = await previousAccounts(path, ctx.environment.platform, now);
-    const slot = slotFor(entry, accounts, now);
-    const previous = accounts.get(slot)?.observedAt;
-    const retained = [...accounts].filter(([key]) => key !== slot || (previous ?? '') > observedAt);
-    if (hasRecentClaudeWindow(entry, now) && (previous ?? '') <= observedAt) retained.unshift([slot, entry]);
+    const slot = slotFor(reading, accounts, now);
+    const saved = accounts.get(slot);
+    const previous = saved?.observedAt ?? '';
+    // Readings without a known cycle share one slot, so they cannot be assumed to come from one account.
+    const entry =
+      saved === undefined || previous > observedAt || slot === 'cycle:unknown'
+        ? reading
+        : withOmittedWindows(reading, saved, now);
+    const retained = [...accounts].filter(([key]) => key !== slot || previous > observedAt);
+    if (hasRecentClaudeWindow(entry, now) && previous <= observedAt) retained.unshift([slot, entry]);
     const stored = retained
       .sort(([, a], [, b]) => (b.observedAt ?? '').localeCompare(a.observedAt ?? ''))
       .slice(0, MAX_CLAUDE_ACCOUNTS)

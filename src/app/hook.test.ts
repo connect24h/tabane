@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
+import { z } from 'zod';
 import { RESET_TOLERANCE_MS } from '../core/limit-cycles.ts';
 import { parseAgyStatusInput } from '../sources/agy/quota.ts';
 import { claudeStatusFileSchema } from '../sources/claude/status.ts';
@@ -406,6 +407,49 @@ it('serializes concurrent named hooks with private file permissions and a legacy
   if (process.platform !== 'win32') expect((await stat(fixture.path)).mode & 0o777).toBe(0o600);
   expect(await saveClaudeStatus('{}', fixture.ctx)).toBe(false);
   expect(await fixture.read()).toBe(text);
+});
+
+it.each([{ account: 'alpha' }, {}])('keeps an active Claude window that a later payload omits: %j', async (options) => {
+  const fixture = await snapshotFixture();
+  const firstAt = fixture.ctx.now().toISOString();
+  const fiveHour = { used_percentage: 40, resets_at: '2026-12-03T12:01:30.000Z' };
+  const weekly = { used_percentage: 60, resets_at: '2026-12-07T00:00:00.000Z' };
+  const save = (rate_limits: object) => saveClaudeStatus(JSON.stringify({ rate_limits }), fixture.ctx, options);
+  await save({ five_hour: fiveHour, seven_day: weekly });
+
+  fixture.advance();
+  const laterWeekly = { ...weekly, used_percentage: 61 };
+  await save({ seven_day: laterWeekly });
+  const kept = {
+    observedAt: fixture.ctx.now().toISOString(),
+    ...options,
+    rate_limits: { five_hour: { ...fiveHour, observedAt: firstAt }, seven_day: laterWeekly },
+  };
+  const saved = z.looseObject({ accounts: z.record(z.string(), z.unknown()) }).parse(JSON.parse(await fixture.read()));
+  expect(saved).toMatchObject(kept);
+  expect(Object.values(saved.accounts)).toEqual([kept]);
+
+  // The omitted window stays only while it is active.
+  fixture.advance();
+  await save({ seven_day: laterWeekly });
+  expect(await fixture.read()).not.toContain('five_hour');
+});
+
+it('keeps an omitted Claude weekly window for its own account only', async () => {
+  const fixture = await snapshotFixture();
+  const firstAt = fixture.ctx.now().toISOString();
+  await saveClaudeStatus(input(60), fixture.ctx, { account: 'alpha' });
+  const rate_limits = { five_hour: { used_percentage: 5, resets_at: '2026-12-03T17:00:00.000Z' } };
+  for (const account of ['beta', 'alpha']) {
+    fixture.advance();
+    await saveClaudeStatus(JSON.stringify({ rate_limits }), fixture.ctx, { account });
+  }
+  expect(JSON.parse(await fixture.read())).toMatchObject({
+    accounts: {
+      'acct:alpha': { rate_limits: { ...rate_limits, seven_day: { used_percentage: 60, observedAt: firstAt } } },
+    },
+  });
+  expect(JSON.parse(await fixture.read())).not.toHaveProperty('accounts.acct:beta.rate_limits.seven_day');
 });
 
 it('splits usage drops within a reset bucket and picks the compatible slot on the next reading', async () => {

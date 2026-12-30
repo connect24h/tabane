@@ -160,11 +160,14 @@ function combineLimits(entries: readonly ClaudeStatusEntry[]): LimitSnapshot {
         account === undefined
           ? JSON.stringify([window.name, window.usedPercent, window.resetsAt, observedAt])
           : JSON.stringify([window.name, account]);
-      if (windows.has(slot)) continue;
+      // A window kept from an earlier reading is older than the entry that carries it.
+      const at = window.observedAt ?? observedAt;
+      const newest = windows.get(slot);
+      if (newest !== undefined && (newest.observedAt ?? '') >= (at ?? '')) continue;
       windows.set(slot, {
         ...window,
         ...(account === undefined ? {} : { account }),
-        ...(observedAt === null ? {} : { observedAt }),
+        ...(at === null ? {} : { observedAt: at }),
       });
     }
   }
