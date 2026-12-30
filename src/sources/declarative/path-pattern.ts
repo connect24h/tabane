@@ -96,6 +96,7 @@ export function compilePathPattern(pattern: string, homeDir: string, platform = 
 /** Limits that keep a broad pattern such as "~/**" from walking the whole disk. */
 export interface FindLimits {
   readonly maxDepth: number;
+  /** Counts only files modified since the requested time, so old history cannot crowd out recent files */
   readonly maxFiles: number;
 }
 
@@ -104,22 +105,40 @@ export const DEFAULT_FIND_LIMITS: FindLimits = { maxDepth: 12, maxFiles: 10_000 
 /** A file that matched, with what the reader needs to decide whether to open it. */
 export type MatchedFile = WalkFile;
 
+/** The files to read, and what was left out. */
+export interface FoundFiles {
+  /** Matching files modified since the requested time, in path order */
+  readonly files: readonly MatchedFile[];
+  /** Files the pattern matched, including older ones that need no reading */
+  readonly filesMatched: number;
+  /** Whether the search stopped at `maxFiles` with more files left to read */
+  readonly limitReached: boolean;
+}
+
 /**
- * Lists matching regular files in path order. Child symlinks are skipped; a pattern may explicitly
- * name a symlink as its literal root.
+ * Lists matching regular files that may hold records at or after `since`. Child symlinks are skipped;
+ * a pattern may explicitly name a symlink as its literal root.
  */
 export async function findMatchingFiles(
   pattern: PathPattern,
-  signal: AbortSignal,
+  { since, signal }: { readonly since: Date; readonly signal: AbortSignal },
   limits: FindLimits = DEFAULT_FIND_LIMITS,
-): Promise<MatchedFile[]> {
+): Promise<FoundFiles> {
+  let filesMatched = 0;
   const found = await walkFiles(pattern.base, {
-    matches: (path) => pattern.matches(relative(pattern.base, path)),
+    matches: (path) => {
+      const matched = pattern.matches(relative(pattern.base, path));
+      if (matched) filesMatched++;
+      return matched;
+    },
     maxDepth: pattern.recursive ? limits.maxDepth : 0,
-    maxFiles: limits.maxFiles,
+    // One file over the limit shows that something was left out.
+    maxFiles: limits.maxFiles + 1,
+    since,
     sortEntries: false,
     followRootSymlink: true,
     signal,
   });
-  return found.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const files = found.slice(0, limits.maxFiles).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { files, filesMatched, limitReached: found.length > limits.maxFiles };
 }

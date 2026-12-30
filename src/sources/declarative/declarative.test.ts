@@ -479,8 +479,9 @@ describe('reading files', () => {
       await writeFile(join(outside, 'x.jsonl'), line('2026-12-02T01:00:00Z', 10));
       await symlink(outside, join(dir, 'link'));
       await symlink(join(outside, 'x.jsonl'), join(dir, 'file-link.jsonl'));
-      const found = await findMatchingFiles(compilePathPattern(join(dir, '**', '*.jsonl'), dir), signal);
-      expect(found).toEqual([]);
+      const pattern = compilePathPattern(join(dir, '**', '*.jsonl'), dir);
+      const { files } = await findMatchingFiles(pattern, { since: SINCE, signal });
+      expect(files).toEqual([]);
     } finally {
       await rm(outside, { recursive: true, force: true });
     }
@@ -488,11 +489,42 @@ describe('reading files', () => {
 
   it('stops at the file limit', async () => {
     await Promise.all(['a', 'b', 'c'].map((name) => writeFile(join(dir, `${name}.jsonl`), '')));
-    const found = await findMatchingFiles(compilePathPattern(join(dir, '*.jsonl'), dir), signal, {
-      maxDepth: 1,
-      maxFiles: 2,
-    });
-    expect(found).toHaveLength(2);
+    const pattern = compilePathPattern(join(dir, '*.jsonl'), dir);
+    const found = await findMatchingFiles(pattern, { since: SINCE, signal }, { maxDepth: 1, maxFiles: 2 });
+    expect(found.files).toHaveLength(2);
+    expect(found.limitReached).toBe(true);
+  });
+
+  it('reads recent files however many older files the pattern matches', async () => {
+    const old = new Date('2026-11-01T00:00:00Z');
+    for (const name of ['a', 'b', 'c', 'd', 'e', 'g', 'h', 'i']) {
+      const path = join(dir, `${name}.jsonl`);
+      await writeFile(path, line('2026-11-01T00:00:00Z', 1));
+      await utimes(path, old, old);
+    }
+    await writeFile(join(dir, 'f.jsonl'), line('2026-12-02T01:00:00Z', 10));
+    const limits = { maxDepth: 1, maxFiles: 1 };
+    const def = definition({ path: join(dir, '*.jsonl') });
+    const reading = await createDeclarativeSource(def, { homeDir: dir, limits }).read({ ...time, signal });
+    expect(reading.events.map((event) => event.tokens.input)).toEqual([10]);
+    expect(reading).not.toHaveProperty('unreadableFiles');
+    const { stats } = await testDeclarativeSource(def, time, { homeDir: dir, limits });
+    expect(stats).toMatchObject({ filesMatched: 9, filesRead: 1 });
+  });
+
+  it('reports files left out by the file limit', async () => {
+    for (const name of ['a', 'b', 'c']) {
+      await writeFile(join(dir, `${name}.jsonl`), line('2026-12-02T01:00:00Z', 10));
+    }
+    const def = definition({ path: join(dir, '*.jsonl') });
+    const read = (maxFiles: number) =>
+      createDeclarativeSource(def, { homeDir: dir, limits: { maxDepth: 1, maxFiles } }).read({ ...time, signal });
+    const limited = await read(2);
+    expect(limited.events).toHaveLength(2);
+    expect(limited.unreadableFiles).toBe(1);
+    const complete = await read(3);
+    expect(complete.events).toHaveLength(3);
+    expect(complete).not.toHaveProperty('unreadableFiles');
   });
 
   it('honours an aborted signal', async () => {

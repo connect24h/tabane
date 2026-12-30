@@ -43,6 +43,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `tabane hook claude-statusline` keeps an active 5-hour or weekly window that a later reading for the same
   account omits, with its original observation time. Previously the omitted window was erased from the snapshot.
+- Declarative sources: files older than the recount window no longer count towards the 10,000-file limit, which
+  could silently leave out recent files. If more recent files than that match, the reading warns that some usage
+  may be missing.
 - Declarative sources: definitions and JSON or JSONL logs saved with a leading UTF-8 byte order mark are read
   like files without one. Previously the definition was refused, a JSON log lost all of its records and a JSONL
   log lost its first record.

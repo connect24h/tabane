@@ -44,7 +44,12 @@ async function scan(
   onEvent: (event: UsageEvent) => void,
 ): Promise<{ stats: DeclarativeScanStats; unreadableFiles: number }> {
   const pattern = compilePathPattern(definition.path, deps.homeDir);
-  const files = await findMatchingFiles(pattern, signal, deps.limits ?? DEFAULT_FIND_LIMITS);
+  // A file last written before `since` cannot hold newer records, so only later ones are listed.
+  const { files, filesMatched, limitReached } = await findMatchingFiles(
+    pattern,
+    { since: time.since, signal },
+    deps.limits ?? DEFAULT_FIND_LIMITS,
+  );
   const skipped: Record<RecordSkip, number> = { 'no-time': 0, 'before-since': 0, 'no-usage': 0 };
   let filesRead = 0;
   let filesTooLarge = 0;
@@ -65,8 +70,6 @@ async function scan(
 
   for (const file of files) {
     signal.throwIfAborted();
-    // A file last written before `since` cannot hold newer records.
-    if (file.modifiedAt < time.since) continue;
     const limit = definition.format === 'jsonl' ? MAX_STREAMED_BYTES : MAX_WHOLE_FILE_BYTES;
     if (file.size > limit) {
       filesTooLarge++;
@@ -116,8 +119,9 @@ async function scan(
   }
 
   signal.throwIfAborted();
-  const stats = { filesMatched: files.length, filesRead, filesTooLarge, records, unparseable, events, skipped };
-  return { stats, unreadableFiles: filesTooLarge + failedFiles };
+  const stats = { filesMatched, filesRead, filesTooLarge, records, unparseable, events, skipped };
+  // The search stops at the limit, so how many files were left out is unknown; count them as one.
+  return { stats, unreadableFiles: filesTooLarge + failedFiles + Number(limitReached) };
 }
 
 /** Wraps a parsed definition as a Source. The definition is data only; nothing in it is executed. */
