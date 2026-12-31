@@ -11,7 +11,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(async (root) => rm(root, { recursive: true, force: true })));
 });
 
-it('subtracts cached input, filters old turns and skips malformed files', async () => {
+it('subtracts cached input, filters old turns and counts each unreadable file', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tabane-grok-'));
   roots.push(root);
   await mkdir(join(root, 'workspace/session'), { recursive: true });
@@ -27,9 +27,13 @@ it('subtracts cached input, filters old turns and skips malformed files', async 
   );
   await mkdir(join(root, 'bad'));
   await writeFile(join(root, 'bad/usage.json'), '{broken');
+  await mkdir(join(root, 'invalid'));
+  await writeFile(join(root, 'invalid/usage.json'), '{"turns":null}');
   const source = createGrokSource({ sessionsDir: root });
   expect(source.id).toBe('grok');
   const result = await source.read(ctx);
+  expect(result.unreadableFiles).toBe(2);
+  expect(result.droppedEvents).toBe(1);
   expect(result.events).toEqual([
     {
       at: since,
@@ -41,7 +45,18 @@ it('subtracts cached input, filters old turns and skips malformed files', async 
   expect(result.limits?.notes).toEqual(['Plan usage is only shown by /usage in the Grok interactive UI']);
 });
 
-it('rejects invalid token counts and returns empty results for missing directories', async () => {
+it('reports no unreadable files for empty turns or a missing directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-grok-'));
+  roots.push(root);
+  await writeFile(join(root, 'usage.json'), '{"turns":[]}');
+  for (const sessionsDir of [root, join(root, 'missing')]) {
+    const result = await createGrokSource({ sessionsDir }).read(ctx);
+    expect(result.events).toEqual([]);
+    expect(result).not.toHaveProperty('unreadableFiles');
+  }
+});
+
+it('rejects invalid token counts', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tabane-grok-'));
   roots.push(root);
   await writeFile(
@@ -49,7 +64,6 @@ it('rejects invalid token counts and returns empty results for missing directori
     JSON.stringify({ turns: [{ endedAt: since.toISOString(), modelUsage: { invalid: { inputTokens: -5 } } }] }),
   );
   expect((await createGrokSource({ sessionsDir: root }).read(ctx)).events).toEqual([]);
-  expect((await createGrokSource({ sessionsDir: join(root, 'missing') }).read(ctx)).events).toEqual([]);
   expect(grokDefaults({ homeDir: root })).toEqual({ sessionsDir: join(root, '.grok/sessions') });
 });
 

@@ -49,13 +49,18 @@ export function createGrokSource(options: GrokSourceOptions): Source {
     async read(ctx) {
       const events: UsageEvent[] = [];
       let droppedEvents = 0;
+      let unreadableFiles = 0;
       const files = await findFiles(sessionsDir, (name) => name === 'usage.json', ctx.since, {
         maxDepth: 2,
         signal: ctx.signal,
       });
       for (const file of files) {
         const data = await readJsonFile(file, usageSchema, ctx.signal);
-        for (const rawTurn of data?.turns ?? []) {
+        if (data === null) {
+          unreadableFiles++;
+          continue;
+        }
+        for (const rawTurn of data.turns ?? []) {
           const parsed = turnSchema.safeParse(rawTurn);
           if (!parsed.success) continue;
           const turn = parsed.data;
@@ -83,6 +88,7 @@ export function createGrokSource(options: GrokSourceOptions): Source {
       return withDroppedEvents(
         {
           events,
+          ...(unreadableFiles > 0 ? { unreadableFiles } : {}),
           limits: {
             windows: [],
             observedAt: null,

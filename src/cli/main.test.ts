@@ -1275,6 +1275,25 @@ describe('CLI', () => {
     });
   });
 
+  it('reports only the source and count for unreadable Grok files', async () => {
+    await init();
+    const session = join(home, '.grok', 'sessions', 'workspace', 'private-session');
+    await mkdir(session, { recursive: true });
+    const file = join(session, 'usage.json');
+    await writeFile(file, '{"sensitive-content":');
+    await utimes(file, ctx.now(), ctx.now());
+
+    const collected = await invoke(['collect', '--no-publish']);
+    const json = await invoke(['collect', '--no-publish', '--json']);
+    for (const result of [collected, json]) {
+      expect(result.code).toBe(0);
+      expect(result.stdout + result.stderr).not.toMatch(/private-session|usage\.json|sensitive-content/);
+    }
+    expect(collected.stderr).toContain('Warning: grok: 1 file could not be read; some usage may be missing\n');
+    expect(json.stderr).toBe('');
+    expect(JSON.parse(json.stdout)).toMatchObject({ failures: [], unreadableFiles: { grok: 1 } });
+  });
+
   it('reports only the source and count for unreadable declarative files', async () => {
     await init();
     const definition = join(home, 'definition.json');
