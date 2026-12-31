@@ -90,12 +90,16 @@ function deltaTokens(totals: Totals, previous: TokenCounts | null): TokenUsage {
   return { current, delta };
 }
 
+function windowName(minutes: number | null | undefined): string {
+  if (minutes == null) return 'window';
+  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
+  if (minutes % 60 === 0) return `${minutes / 60}h`;
+  return `${minutes}m`;
+}
+
 function toWindow(window: z.infer<typeof windowSchema>): LimitWindow {
-  const minutes = window.window_minutes;
-  const name =
-    minutes == null ? 'window' : minutes % 1440 === 0 ? `${minutes / 1440}d` : `${Math.round(minutes / 60)}h`;
   return {
-    name,
+    name: windowName(window.window_minutes),
     usedPercent: window.used_percent ?? null,
     resetsAt: window.resets_at == null ? null : new Date(window.resets_at * 1000).toISOString(),
   };

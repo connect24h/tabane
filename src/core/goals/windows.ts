@@ -11,11 +11,12 @@ export function normalizeWindowName(name: string): string {
   return Object.hasOwn(LEGACY_NAMES, name) ? (LEGACY_NAMES[name] ?? name) : name;
 }
 
-/** Length of a window in minutes, from names such as "5h" and "7d"; null when unknown. */
+/** Length of a window in minutes, from names such as "15m", "5h" and "7d"; null when unknown. */
 export function windowMinutes(name: string): number | null {
-  const match = /^(?:3p-)?(\d+)([hd])$/.exec(normalizeWindowName(name));
+  const match = /^(?:3p-)?(\d+)([mhd])$/.exec(normalizeWindowName(name));
   if (!match) return null;
   const amount = Number(match[1]);
+  if (match[2] === 'm') return amount;
   return match[2] === 'h' ? amount * 60 : amount * 24 * 60;
 }
 

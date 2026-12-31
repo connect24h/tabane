@@ -151,6 +151,30 @@ it('selects the latest rate limits including secondary-only records', async () =
   ]);
 });
 
+it('keeps untimed 15, 30 and 60 minute limits distinct', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  const record = (timestamp: string, window_minutes: number, used_percent: number) =>
+    JSON.stringify({
+      timestamp,
+      payload: { type: 'token_count', rate_limits: { primary: { window_minutes, used_percent } } },
+    });
+  await writeFile(
+    join(root, 'rollout-limits.jsonl'),
+    [
+      record('2026-01-02T23:59:58Z', 15, 92),
+      record('2026-01-02T23:59:59Z', 30, 40),
+      record(ctx.now.toISOString(), 60, 10),
+    ].join('\n'),
+  );
+  const { limits } = await createCodexSource({ sessionsDir: root }).read(ctx);
+  expect(limits?.windows).toMatchObject([
+    { name: '1h', usedPercent: 10, resetsAt: null },
+    { name: '30m', usedPercent: 40, resetsAt: null },
+    { name: '15m', usedPercent: 92, resetsAt: null },
+  ]);
+});
+
 it.each(['primary', 'secondary'] as const)(
   'preserves token deltas across midnight and keeps the other window when %s is invalid',
   async (invalidWindow) => {

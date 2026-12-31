@@ -18,6 +18,7 @@ describe('window names', () => {
   it('maps legacy names and reads lengths', () => {
     expect(normalizeWindowName('週')).toBe('7d');
     expect(normalizeWindowName('5時間')).toBe('5h');
+    expect(windowMinutes('15m')).toBe(15);
     expect(windowMinutes('5h')).toBe(300);
     expect(windowMinutes('7d')).toBe(10_080);
     expect(windowMinutes('週')).toBe(10_080);
@@ -54,6 +55,15 @@ describe('evaluateWindow', () => {
   it('treats a window whose reset time has passed as reset to zero', () => {
     const status = evaluateWindow(observation({ usedPercent: 95, resetsAt: '2026-12-03T12:59:00.000Z' }), now, 90);
     expect(status).toMatchObject({ level: 'reset', usedPercent: 0, projectedPercent: null });
+  });
+
+  it('keeps a 15-minute warning without a reset time until its window is exceeded', () => {
+    const reading = observation({ name: '15m', usedPercent: 92, resetsAt: null });
+    const observedAt = Date.parse(reading.observedAt);
+    const levelAfter = (seconds: number) => evaluateWindow(reading, new Date(observedAt + seconds * 1000), 90).level;
+    expect(levelAfter(1)).toBe('warning');
+    expect(levelAfter(15 * 60)).toBe('warning');
+    expect(levelAfter(15 * 60 + 1)).toBe('stale');
   });
 
   it('marks an observation older than its window as stale when the reset time is unknown', () => {
