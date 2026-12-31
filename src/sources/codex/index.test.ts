@@ -11,18 +11,20 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(async (root) => rm(root, { recursive: true, force: true })));
 });
 
+function count(input: number, cached: number | undefined, output: number, timestamp = since.toISOString()) {
+  return JSON.stringify({
+    timestamp,
+    type: 'event_msg',
+    payload: {
+      type: 'token_count',
+      info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } },
+    },
+  });
+}
+
 it('converts cumulative totals to deltas, subtracts cached input and handles resets', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
   roots.push(root);
-  const count = (input: number, cached: number, output: number, timestamp = since.toISOString()) =>
-    JSON.stringify({
-      timestamp,
-      type: 'event_msg',
-      payload: {
-        type: 'token_count',
-        info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } },
-      },
-    });
   await writeFile(
     join(root, 'rollout-test.jsonl'),
     [
@@ -45,6 +47,38 @@ it('converts cumulative totals to deltas, subtracts cached input and handles res
     { input: 8, cachedInput: 2, cacheWrite: 0, output: 2 },
   ]);
   expect(result.events.every((event) => event.model === 'synthetic-model' && event.costUsd === null)).toBe(true);
+});
+
+it('keeps the previous cached input total when a cumulative record omits it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  await writeFile(
+    join(root, 'rollout-missing-cache.jsonl'),
+    [count(100, 20, 10), count(120, undefined, 12), count(140, 30, 14)].join('\n'),
+  );
+
+  const { events } = await createCodexSource({ sessionsDir: root }).read(ctx);
+  expect(events.map(({ tokens }) => tokens)).toEqual([
+    { input: 80, cachedInput: 20, cacheWrite: 0, output: 10 },
+    { input: 20, cachedInput: 0, cacheWrite: 0, output: 2 },
+    { input: 10, cachedInput: 10, cacheWrite: 0, output: 2 },
+  ]);
+});
+
+it('clears omitted counters when reported totals reset', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-codex-'));
+  roots.push(root);
+  await writeFile(
+    join(root, 'rollout-reset.jsonl'),
+    [count(100, 20, 10), count(10, undefined, 1), count(20, 5, 2)].join('\n'),
+  );
+
+  const { events } = await createCodexSource({ sessionsDir: root }).read(ctx);
+  expect(events.map(({ tokens }) => tokens)).toEqual([
+    { input: 80, cachedInput: 20, cacheWrite: 0, output: 10 },
+    { input: 10, cachedInput: 0, cacheWrite: 0, output: 1 },
+    { input: 5, cachedInput: 5, cacheWrite: 0, output: 1 },
+  ]);
 });
 
 it('discards Codex usage at invalid timestamps while advancing the cumulative baseline', async () => {

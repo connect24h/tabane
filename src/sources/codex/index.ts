@@ -57,26 +57,37 @@ const lineSchema = z.object({
 });
 type Totals = z.infer<typeof totalsSchema>;
 
-function rawTokens(totals: Totals): TokenCounts {
+function rawTokens(totals: Totals, previous: TokenCounts | null): TokenCounts {
   // Keep input inclusive of cached tokens until deltas and resets have been computed.
+  // An omitted counter contributes no delta until it is reported again.
   return {
-    input: totals.input_tokens ?? 0,
-    cachedInput: totals.cached_input_tokens ?? 0,
-    cacheWrite: totals.cache_write_input_tokens ?? 0,
-    output: totals.output_tokens ?? 0,
+    input: totals.input_tokens ?? previous?.input ?? 0,
+    cachedInput: totals.cached_input_tokens ?? previous?.cachedInput ?? 0,
+    cacheWrite: totals.cache_write_input_tokens ?? previous?.cacheWrite ?? 0,
+    output: totals.output_tokens ?? previous?.output ?? 0,
   };
 }
 
-function deltaTokens(current: TokenCounts, previous: TokenCounts | null): TokenCounts {
-  if (!previous) return current;
+interface TokenUsage {
+  readonly current: TokenCounts;
+  readonly delta: TokenCounts;
+}
+
+function deltaTokens(totals: Totals, previous: TokenCounts | null): TokenUsage {
+  const current = rawTokens(totals, previous);
+  if (!previous) return { current, delta: current };
   const delta = {
     input: current.input - previous.input,
     cachedInput: current.cachedInput - previous.cachedInput,
     cacheWrite: current.cacheWrite - previous.cacheWrite,
     output: current.output - previous.output,
   };
-  // A restarted session can reset its cumulative counters. Its first record is a new baseline.
-  return Object.values(delta).some((value) => value < 0) ? current : delta;
+  // A restarted session must not inherit omitted counters from the old baseline.
+  if (Object.values(delta).some((value) => value < 0)) {
+    const reset = rawTokens(totals, null);
+    return { current: reset, delta: reset };
+  }
+  return { current, delta };
 }
 
 function toWindow(window: z.infer<typeof windowSchema>): LimitWindow {
@@ -145,12 +156,12 @@ async function readSession(file: string, ctx: SourceContext): Promise<SessionRea
     }
     if (line.payload?.type !== 'token_count') continue;
     const totals = line.payload.info?.total_token_usage;
-    const current = totals == null ? null : rawTokens(totals);
-    const delta = current === null ? null : deltaTokens(current, previous);
+    const usage: TokenUsage | null = totals == null ? null : deltaTokens(totals, previous);
     // Advance the baseline even for bad timestamps and pre-window rows. Usage at a bad
     // timestamp is discarded, so it cannot be attributed to the next valid timestamp.
-    previous = current ?? previous;
+    previous = usage?.current ?? previous;
     // Codex includes cached input in input_tokens; split only the resulting usage delta.
+    const delta = usage?.delta ?? null;
     const tokens = delta === null ? null : { ...delta, input: Math.max(0, delta.input - delta.cachedInput) };
     const hasUsage = tokens !== null && Object.values(tokens).some((value) => value > 0);
     const at = parseEventTimestamp(line.timestamp);
