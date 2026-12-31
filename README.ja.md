@@ -1,35 +1,31 @@
 # tabane
 
-**複数の機械で使う AI CLI のトークン使用量を、手持ちの保存先を通して、暗号化した1冊の台帳に束ねる。**
+tabane は、複数の開発環境で使っている AI コーディング CLI のトークン数と利用枠の残量を、1つのダッシュボードに表示します。
+たとえば、ノート PC と開発用 VM で同じアカウントを使っているときに、環境別の使用量とアカウント全体の残量を見比べられます。
 
-tabane は公開ベータ版（0.7）である。台帳の形式は 1.0 までに変わる可能性がある。変更点は [CHANGELOG.md](CHANGELOG.md) にある。
+[English](README.md) · [保存先の選び方と3環境の画面例](docs/SETUP.ja.md)
 
-[English](README.md)
+![架空の2環境での Claude と Codex の残量、作業場所、日別のトークン数](docs/images/dashboard.ja.png)
 
-![2台分のダッシュボード：Claude と Codex の残量、作業場所、日別のトークン（架空のデータ）](docs/images/dashboard.ja.png)
+各環境でログを集計し、月ごとのファイルを非公開の Git リポジトリ、同期フォルダ、または rclone の接続先に保存します。
+専用のサーバーや tabane のアカウントは不要です。
+Claude Code が古い会話ログを削除した後も、集計済みの記録は台帳に残ります。
 
-<sub>画面は、使い捨ての2台に置いた架空のログから作った。</sub>
+台帳には日付、モデル名、トークン数、費用、利用枠の使用率を記録します。
+herdr の集計を有効にすると、作業場所の名前も記録します。
+プロンプト、ログのパス、ホスト名、アカウント ID は保存しません。
+書き込む前に `tabane preview` で変更内容を JSON として確認できます。
 
-tabane（束ね）は、各機械の AI コーディング CLI からトークン使用量と上限の使用率を集める。
-集めた値は、小さな暗号化ファイルとして、git リポジトリ、同期フォルダ（Google ドライブ、OneDrive、Dropbox、Syncthing、NAS）、rclone の接続先のいずれかに置く。
-ダッシュボードは、全機械のファイルをまとめて1画面に表示する。
+既定では、ダッシュボードの公開鍵を使って [age](https://age-encryption.org) でファイルを暗号化します。
+環境名、対象月、ファイルサイズは保存先からも見えます。
 
-- **サーバーを持たない。**
-  tabane のサービスもアカウントも無く、保存先は利用者のものを使う。
-- **既定で暗号化する。**
-  各機械は、ダッシュボードの公開鍵に向けて [age](https://age-encryption.org) で暗号化する。
-  保存先の事業者に見えるのは、機械の名前、月、ファイルの大きさだけである。
-- **履歴が消えない。**
-  Claude Code は古い会話ログを消すが、記録済みの日は台帳に残る。
-- **契約した枠を使い切れる。**
-  上限の枠ごとに、ペースと、今のペースで使い残しが出るかを示し、90% で警告する。
-- **残すデータを最小にする。**
-  日付、モデル名、トークン数、費用、上限の使用率を残す。herdr の集計を有効にすると、作業場所の名前を暗号化台帳に追加する。
-  プロンプト、ログのパス、ホスト名、アカウント ID は残さない。
-  `tabane preview` で台帳に反映する予定の変更を JSON で確認できる。
+現在のバージョンは 0.7（公開ベータ版）です。
+1.0 までに台帳の形式が変わる可能性があります。
+変更点は [CHANGELOG.md](CHANGELOG.md) をご覧ください。
 
-読み取れる対象は、Claude Code、Codex CLI、Antigravity CLI（agy）、Grok Build CLI、OpenRouter である。
-これ以外のツールも、[宣言型の定義](#読み取り対象を足す)かローカルのプラグインで足せる。
+## 対応するツール
+
+表にないツールは[宣言型の定義](#読み取り対象を足す)やローカルのプラグインで追加できます。
 
 | CLI                    | トークン数                                      | 費用                                 | 使用枠の割合                                                              |
 | ---------------------- | ----------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------- |
@@ -39,24 +35,28 @@ tabane（束ね）は、各機械の AI コーディング CLI からトーク�
 | Grok Build CLI         | 入力、出力、キャッシュの読み取りと書き込み      | 取得不可                             | 取得不可                                                                  |
 | OpenRouter             | activity モードで入力、出力、キャッシュ読み取り | 両モードで OpenRouter が報告する実額 | credits モードで API キーの支出上限に対する割合（上限設定時）             |
 
-CLI の読み取り対象は既定で有効で、各 CLI の標準のログフォルダを読む（Claude Code は `CLAUDE_CONFIG_DIR`、Codex は `CODEX_HOME` に従う）。
-無効にするには `sources.<cli>` を `false` に、別のフォルダを読むには `sources.<cli>.dir` を設定する。
-[ファイルの場所](docs/OPERATIONS.ja.md#ファイルの場所)を参照。
+各 CLI のログは、既定の保存場所から読み取ります。
+Claude Code では `CLAUDE_CONFIG_DIR`、Codex では `CODEX_HOME` の設定が優先されます。
+収集を止めるには `sources.<cli>` を `false` にします。
+ログの保存場所を変更した場合は `sources.<cli>.dir` にパスを指定してください。
+詳しくは[ファイルの場所](docs/OPERATIONS.ja.md#ファイルの場所)をご覧ください。
 
 ## 仕組み
 
 ```
 laptop      ─ tabane collect ─┐
-workstation ─ tabane collect ─┼─► data/<機械>/<YYYY-MM>.json.age ─► tabane serve / tabane build
+workstation ─ tabane collect ─┼─► data/<環境>/<YYYY-MM>.json.age ─► tabane serve / tabane build
 server      ─ tabane collect ─┘   (git, 同期フォルダ, rclone)        (ダッシュボードの鍵で復号)
 ```
 
-各機械に異なる環境名を割り当てると、機械ごとに台帳の書き込み先が分かれる。
-詳しくは [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) と [docs/threat-model.md](docs/threat-model.md) にある。
+環境ごとに異なる名前を付けると、同じ保存先でも別々のフォルダに記録できます。
+台帳の構造は[アーキテクチャ](docs/ARCHITECTURE.md)、暗号化の仕組みと制約は[脅威モデル](docs/threat-model.md)にまとめています。
 
 ## インストール
 
-Node.js は 22 系なら 22.13 以上、23 系なら 23.4 以上が必要。24 以降も使える。
+Git、pnpm 10、npm と Node.js を用意してください。
+Node.js は 22 系なら 22.13 以上、23 系なら 23.4 以上が必要です。
+24 以降も使えます。
 
 ```sh
 git clone https://github.com/connect24h/tabane.git
@@ -67,123 +67,127 @@ npm install -g ./tabane.tgz
 tabane --version
 ```
 
-Gitからビルドするにはpnpm 10とnpmが必要です。
-配布アーカイブにはCLIと依存コードが入っており、インストール後は元のチェックアウトの外でも動きます。
-収集とダッシュボードはtabaneだけで使えます。
-タスク管理や残量に応じたワーカー実行には、[tabane-work](https://github.com/connect24h/tabane-work)を追加できます。
+インストール後は、元のリポジトリを削除しても CLI を使えます。
+タスクの管理や、残量に応じたワーカーの割り当てには [tabane-work](https://github.com/connect24h/tabane-work) を追加してください。
 
 ## 使い始める
 
-[保存先を選ぶ手順と3環境の画面例](docs/SETUP.ja.md) · GitHub / Google Drive / OneDrive
+GitHub、Google Drive、OneDrive を使う場合は、[保存先ごとの設定手順](docs/SETUP.ja.md)をご覧ください。
 
-### 1. ダッシュボードを見る機械
+### 1. ダッシュボードを表示する環境を設定する
 
-この例では、参加する全機械に同期される共有フォルダを用意する。
+この例では同期フォルダを使います。
+各環境で同期アプリを設定し、`~/synced-folder` を実際のパスに置き換えてください。
 
 ```sh
 tabane init --env laptop --storage folder --path ~/synced-folder/tabane --time-zone UTC
 ```
 
-この機械の鍵、**ダッシュボードの鍵**、設定ファイルができる。
-既定の設定ファイルは、Linux と macOS では `~/.config/tabane/config.json`、Windows では `%APPDATA%\tabane\config.json` である。
-別のディレクトリに置くには `TABANE_CONFIG_DIR` を指定する。
-保存先のフォルダが無く、その親フォルダがあれば、`init` が権限 700 で作る。
-ダッシュボードの公開鍵（`age1...`）が表示されるので、ほかの機械の設定に使う。
+`init` は、この環境の鍵とダッシュボードの鍵、設定ファイルを作成します。
+保存先の親フォルダがあれば、`tabane` フォルダを権限 `0700` で作成します。
 
-`--env` には、ホスト名ではなく仮名（「laptop」「work-1」など）を付ける。
-環境名は保存先で見える。
+設定ファイルの既定の場所は Linux と macOS では `~/.config/tabane/config.json`、Windows では `%APPDATA%\tabane\config.json` です。
+保存場所を変えるには `TABANE_CONFIG_DIR` を指定します。
 
-### 2. ほかの機械
+`--env` の値は保存先のフォルダ名に使われます。
+ホスト名を公開せずに済むよう、環境ごとに `laptop` や `work-1` などの仮名を付けてください。
 
-同じ共有フォルダを指すローカルパスと、ダッシュボードの公開鍵を指定する。
-日付の区切りを揃えるため、全機械に同じタイムゾーンを設定する。
+### 2. ほかの環境を追加する
+
+先ほど表示されたダッシュボードの公開鍵で、次の例の `age1...` を置き換えます。
+各環境で同じ共有フォルダを指定し、日付の区切りがそろうようにタイムゾーンを統一します。
 
 ```sh
 tabane init --env workstation --storage folder --path ~/synced-folder/tabane --dashboard-key age1... --time-zone UTC
 ```
 
-対話端末では `tabane init` でClaude、Codex、Gemini（`agy`）のアカウント名を入力できる。
-スクリプトでは `--account claude=personal --account agy=work-gemini` のように指定する。
-同じアカウントを収集する機械では名前をそろえる。
-プロファイルを個別に命名する場合は `--source-config` を使う。[初期設定でのアカウント名の登録](docs/OPERATIONS.ja.md#初期設定でアカウント名を登録する)
+端末で `tabane init` を実行すると、Claude、Codex、Gemini（`agy`）のアカウント名を入力できます。
+スクリプトでは `--account claude=personal --account agy=work-gemini` のように指定します。
+同じアカウントを収集元の環境では名前をそろえます。
+プロファイルごとに名前を付ける場合は `--source-config` を使います。
+[初期設定でのアカウント名の登録](docs/OPERATIONS.ja.md#初期設定でアカウント名を登録する)
 
-### 3. 集める
+### 3. 使用量を収集する
 
 ```sh
 tabane preview     # 台帳に反映する予定の変更を JSON で表示する
 tabane collect     # ログを読み、暗号化した月ファイルを保存する
 ```
 
-初回は、CLI が残しているログの全期間を読む。
-使用履歴を記録した後は、直近14日を数え直す。
-`--backfill` を付けると、保持されている全期間のログを読み直す。
+初回は、CLI が残しているログの全期間を読みます。
+使用履歴を記録した後は、直近14日を数え直します。
+`--backfill` を付けると、保持されている全期間のログを読み直します。
 
-`tabane preview` は保存先の同期と月ファイルの書き込みを省く。
-OpenRouter の `credits` モードが有効なら、読み取り時に使用額のローカル状態を更新する。
+`tabane preview` は保存先の同期と月ファイルの書き込みを省きます。
+OpenRouter の `credits` モードが有効なら、読み取り時に使用額のローカル状態を更新します。
 
-使用量に変化がない機械では、収集に成功してから最終収集時刻を更新するまでの間隔を `collect.heartbeatHours`（既定 `12`、設定範囲は0〜2,160時間）で決める。
-決め方は [ハートビート間隔と停止判定の閾値の決め方](docs/OPERATIONS.ja.md#ハートビート間隔と停止判定の閾値の決め方) を参照する。
+使用量に変化がない環境では、収集に成功してから最終収集時刻を更新するまでの間隔を `collect.heartbeatHours`（既定 `12`、設定範囲は0〜2,160時間）で決めます。
+決め方は [ハートビート間隔と停止判定の閾値の決め方](docs/OPERATIONS.ja.md#ハートビート間隔と停止判定の閾値の決め方) をご覧ください。
 
-### 4. 見る
+### 4. ダッシュボードを開く
 
 ```sh
 tabane serve                 # 表示されたローカル URL を開く
 tabane build -o report.html  # 1ファイルの HTML
 ```
 
-初期表示では30日分を作業場所別に集計する。
-カードにはアカウントの残量と使用率を示し、同じアカウントの週次枠と5時間枠をまとめる。
-カードは CLI で絞り込める。
-上限に近い枠、収集の停止、ストレージの問題があれば画面上部に件数を表示する。
-グラフの項目にポインターを合わせるか、フォーカスまたはタップすると詳細を確認できる。
+最初の画面には、直近30日間の使用量が作業場所ごとに表示されます。
+アカウントのカードでは、週と5時間の利用枠を並べて確認できます。
+特定の CLI だけを表示するには、カードの上にある絞り込みボタンを使います。
 
-| ダッシュボード設定項目        | 既定値     | 内容                                                                                                                                 |
-| ----------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `dashboard.lang`              | `"en"`     | 画面と通知の言語（`"en"` または `"ja"`）。日付には設定した `timeZone` を使う。                                                       |
-| `dashboard.defaultTheme`      | `"system"` | 初期配色。 `"system"`、`"dark"`、`"light"` から選ぶ。                                                                                |
-| `dashboard.links`             | `[]`       | 上部のバーに `{ "label": "...", "href": "/..." }` 形式でリンクを最大6件表示する。相対パスと認証情報を含まない HTTP(S) URL が使える。 |
-| `dashboard.identityFile`      | 未設定     | 台帳を復号するダッシュボードの秘密鍵。                                                                                               |
-| `dashboard.staleCollectHours` | `26`       | 収集を停止と判定するまでの時間。設定範囲は1〜2,160時間。                                                                             |
+上限に近い利用枠、収集の停止、保存先の問題は、画面上部の件数から確認できます。
+グラフの詳細は、ポインターを合わせるか、キーボードでフォーカスするか、タップすると表示されます。
 
-CLI ごとに1アカウントなら `sources.claude.account` または `sources.codex.account` に仮名を設定し、複数なら対応する `accounts` を使う。
-Claude のステータスラインでは `tabane hook claude-statusline --account <label>` または環境変数 `TABANE_ACCOUNT` で仮名を指定する。
-詳しくは[複数アカウントの設定](docs/OPERATIONS.ja.md#claude-と-codex-の複数アカウント)を参照する。
+| ダッシュボード設定項目        | 既定値     | 内容                                                                                                                                     |
+| ----------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `dashboard.lang`              | `"en"`     | 画面と通知の言語（`"en"` または `"ja"`）。日付には設定した `timeZone` を使います。                                                       |
+| `dashboard.defaultTheme`      | `"system"` | 初期配色。 `"system"`、`"dark"`、`"light"` から選びます。                                                                                |
+| `dashboard.links`             | `[]`       | 上部のバーに `{ "label": "...", "href": "/..." }` 形式でリンクを最大6件表示します。相対パスと認証情報を含まない HTTP(S) URL が使えます。 |
+| `dashboard.identityFile`      | 未設定     | 台帳を復号するダッシュボードの秘密鍵。                                                                                                   |
+| `dashboard.staleCollectHours` | `26`       | 収集が止まったと判定するまでの時間。1〜2,160時間の範囲で指定します。                                                                     |
 
-作業場所の表には最終収集時刻と収集元のビルドバージョンを表示する。今日の記録がまだ届いていない環境があれば、概要に注記が付く。公開された作業結果は機械をまたいでプロジェクトごとに表示する。
+CLI ごとに1アカウントなら `sources.claude.account` または `sources.codex.account` に仮名を設定し、複数なら対応する `accounts` を使います。
+Claude のステータスラインでは `tabane hook claude-statusline --account <label>` または環境変数 `TABANE_ACCOUNT` で仮名を指定します。
+詳しくは[複数アカウントの設定](docs/OPERATIONS.ja.md#claude-と-codex-の複数アカウント)をご覧ください。
 
-JavaScript を無効にしていても初期表示を閲覧できる。
-画面は外部リソースを読み込まない。
+「作業場所」には、最終収集時刻と収集に使った tabane のバージョンが表示されます。
+当日の記録がまだ届いていない環境があれば、概要に注記が付きます。
+tabane-work から送った実績は、環境別の内訳とプロジェクトごとの合計で確認できます。
+
+初期画面は JavaScript を無効にしていても開けます。
+外部のスクリプトやフォントは読み込みません。
 
 ## 定期実行
 
-全機械で `tabane collect` を1時間ごとに実行する。
-ダッシュボード機械では、HTML を更新する `tabane build` と通知を送る `tabane watch --once --ledger` を15分ごとに実行する。
-WSL 内の AI CLI を対象にする場合は、tabane のインストールと定期実行の設定も WSL 内で行う。
-設定手順とひな型は [運用ガイド](docs/OPERATIONS.ja.md) にある。
+すべての環境で `tabane collect` を1時間ごとに実行します。
+ダッシュボード側では、HTML を更新する `tabane build` と通知を送る `tabane watch --once --ledger` を15分ごとに実行します。
+WSL 内の AI CLI を対象にする場合は、tabane のインストールと定期実行の設定も WSL 内で行います。
+設定手順とひな型は [運用ガイド](docs/OPERATIONS.ja.md) にあります。
 
 ## 保存先
 
-| 保存先                                                             | 設定                                                                                   | 補足                                                                                                                                                                           |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 同期フォルダ（Google ドライブ、OneDrive、Dropbox、Syncthing、NAS） | `{"type": "folder", "path": "~/synced-folder/tabane"}`                                 | tabane はファイルを書くだけで、転送はデスクトップの同期アプリが行う。tabane はクラウドの認証情報を持たない。                                                                   |
-| git（GitHub、GitLab、自前のサーバー）                              | `{"type": "git", "path": "~/tabane-ledger", "branch": "main"}`                         | 非公開のリポジトリと、機械ごとの deploy key を使う。コミットの作者は `tabane-<env>@users.noreply.invalid` になる。                                                             |
-| rclone                                                             | `{"type": "rclone", "path": "~/.local/state/tabane/staging", "remote": "dash:tabane"}` | 同期アプリの無いサーバー向け。Tailscale のような閉じたネットワーク越しに、ダッシュボードの機械へ sftp で送る形を勧める。受け側の鍵は、sftp だけ、1つのフォルダだけに制限する。 |
+| 保存先                                                             | 設定                                                                                   | 補足                                                                                                                                                                                                       |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 同期フォルダ（Google ドライブ、OneDrive、Dropbox、Syncthing、NAS） | `{"type": "folder", "path": "~/synced-folder/tabane"}`                                 | tabane はファイルを書くだけで、転送はデスクトップの同期アプリが行います。tabane はクラウドの認証情報を持ちません。                                                                                         |
+| git（GitHub、GitLab、自前のサーバー）                              | `{"type": "git", "path": "~/tabane-ledger", "branch": "main"}`                         | 非公開のリポジトリと、環境ごとの deploy key を使います。コミットの作者は `tabane-<env>@users.noreply.invalid` になります。                                                                                 |
+| rclone                                                             | `{"type": "rclone", "path": "~/.local/state/tabane/staging", "remote": "dash:tabane"}` | 同期アプリを使えないサーバーでも利用できます。Tailscale などのプライベートネットワーク経由で SFTP を使う場合は、受信側の鍵で利用できるサービスを SFTP に限定し、アクセス先を専用フォルダに絞ってください。 |
 
-SFTP の受け側で直接ファイルを読む場合は `folder` を使う。クラウドからダウンロードする場合は、ダッシュボード側にも `rclone` と同じ接続先を設定する。
+SFTP の受け側で直接ファイルを読む場合は `folder` を使います。
+クラウドからダウンロードする場合は、ダッシュボード側でも `rclone` を選び、同じ接続先を指定します。
 
 ## 目標と警告
 
-払っている分を使い切りつつ、上限に当たらないようにすることを目標にする。
+定額プランでは、利用枠の使用率に加えて、今のペースで使い続けた場合のリセット時の使用率と残量を表示します。
+OpenRouter などの従量課金では、設定した月間予算と使用額を比較できます。
+既定では使用率が 70% に達すると注意、90% に達すると警告を送ります。
 
-- **定額の枠**（Claude の5時間と週、Codex の枠）：使用率、枠の中でのペース、リセット時の見込み、今のペースで使い残す量を示す。
-- **従量課金**（OpenRouter など）：利用者が決めた月の予算に対する使用額を示す。
-- `tabane status` は手元の上限使用率をアカウントごとに表示する。
-  期限内の枠の新しい観測値が警告の閾値に達すると、終了コード 2 を返す。
-  `--ledger` を付けると、同期せずに手元の台帳の当月・前月分を合算する。
-- `tabane watch` は既定で15分間隔で点検し、`--once` を付けると1回で終了する。
-  各アカウントの枠について、リセット周期ごとに通知先ごとに注意と警告をそれぞれ最大1回送る。
-  同じ実行で両方の閾値に初めて達した場合は、警告だけを送る。
-  `--ledger` を付けると、共有台帳にある全機械の枠に加え、収集が止まった機械も通知する。
+- `tabane status` は手元の利用枠の使用率をアカウントごとに表示します。
+  期限内の枠の新しい観測値が警告の閾値に達すると、終了コード 2 を返します。
+  `--ledger` を付けると、同期せずに手元の台帳の当月分と前月分を合算します。
+- `tabane watch` は既定で15分間隔で点検し、`--once` を付けると1回で終了します。
+  同じアカウントの同じ利用枠について、リセットまでに各通知先へ送る注意と警告はそれぞれ1回までです。
+  同じ実行で両方の閾値に初めて達した場合は、警告だけを送ります。
+  `--ledger` を付けると、共有台帳にあるすべての環境の枠に加え、収集が止まった環境も通知します。
 
 ```json
 {
@@ -192,16 +196,16 @@ SFTP の受け側で直接ファイルを読む場合は `folder` を使う。�
 }
 ```
 
-`goals.cautionPercent` は `goals.warnPercent` より小さくする。
-Webhook の URL は権限 600 のファイルに保存し、設定にはファイルのパスを書く。
-Slack Bot には `chat:write` スコープを付け、投稿先のチャンネルへ招待する。
+`goals.cautionPercent` は `goals.warnPercent` より小さくします。
+Webhook の URL は権限 600 のファイルに保存し、設定にはファイルのパスを書きます。
+Slack Bot には `chat:write` スコープを付け、投稿先のチャンネルへ招待します。
 
 | 目標と通知の設定項目        | 既定値  | 内容                                                                                                                                                  |
 | --------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `goals.cautionPercent`      | `70`    | 「注意（caution）」通知を送る上限使用率（%）。                                                                                                        |
-| `goals.warnPercent`         | `90`    | 「警告（critical）」通知を送る上限使用率（%）。`tabane status` が終了コード 2 を返す閾値。                                                            |
-| `notify.agmsg`              | 未設定  | 使用枠の通知を agmsg に送る。`team`、`from`、`to` を指定し、必要に応じて `sendScript` を指定する。                                                    |
-| `notify.herdr`              | 未設定  | 使用枠の通知を herdr に表示する。`true` を指定するか、`bin` に絶対パスを指定する。                                                                    |
+| `goals.cautionPercent`      | `70`    | 「注意（caution）」通知を送る利用枠の使用率（%）。                                                                                                    |
+| `goals.warnPercent`         | `90`    | 「警告（critical）」通知を送る利用枠の使用率（%）。`tabane status` が終了コード 2 を返す閾値。                                                        |
+| `notify.agmsg`              | 未設定  | 使用枠の通知を agmsg に送ります。`team`、`from`、`to` を指定し、必要に応じて `sendScript` を指定します。                                              |
+| `notify.herdr`              | 未設定  | 使用枠の通知を herdr に表示します。`true` を指定するか、`bin` に絶対パスを指定します。                                                                |
 | `notify.desktop`            | `false` | デスクトップ通知を送る（macOS は `osascript`、Linux は `notify-send`）。                                                                              |
 | `notify.webhookUrlFile`     | 未設定  | HTTPS の Incoming Webhook URL（Slack と Discord 互換）を収めた権限 600 のファイル。                                                                   |
 | `notify.slack.botTokenFile` | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を収めた権限 600 のファイル。                                                          |
@@ -210,35 +214,40 @@ Slack Bot には `chat:write` スコープを付け、投稿先のチャンネ�
 
 ### herdr の作業場所別の使用量（実験的）
 
-`sources.herdr.enabled` を `true` にすると、Claude と Codex の使用量を herdr の作業場所ごとに日別で集計し、暗号化台帳に記録する。
-既定は無効。実行ファイルを指定する場合は、`sources.herdr.bin` に絶対パスを書く。
-[設定と保存期間](docs/OPERATIONS.ja.md#herdr-の作業場所別の使用量実験的)を参照。
+`sources.herdr.enabled` を `true` にすると、Claude と Codex の使用量を herdr の作業場所ごとに日別で集計し、暗号化台帳に記録します。
+既定では無効です。
+実行ファイルを指定する場合は、`sources.herdr.bin` に絶対パスを書きます。
+[設定と保存期間](docs/OPERATIONS.ja.md#herdr-の作業場所別の使用量実験的)をご覧ください。
 
 ### ステータスライン
 
-`tabane hook install all` で Claude Code、Antigravity CLI（agy）、Codex のステータスラインを設定する。
-3つの CLI とも、既存設定が同じなら書き込みを行わない。置き換えるには `--force` が必要。置き換える前に権限 `0600` のバックアップを設定ファイルと同じ場所に作り、UTC の時刻を含む保存先を表示する。
-個別に設定するには `claude`、`agy`、`codex` のいずれかを指定する。
-Claude Code と agy には `tabane hook claude-statusline --rich`（agy では `agy-statusline --rich`）を書き込む。Claude Code の設定は、`CLAUDE_CONFIG_DIR` があれば `$CLAUDE_CONFIG_DIR/settings.json` に書く。
-`--print` やオプション無しにしたい場合は、書き込まれたコマンドをあとで編集する。
-Codex には、`~/.codex/config.toml`（`CODEX_HOME` があれば `$CODEX_HOME/config.toml`）の `tui.status_line` に Codex 組み込みの表示項目を設定する。
-Codex の枠はセッションログから読む。
-`--dry-run` で設定の変更内容を確認できる。
-tabane の実行ファイル名やパスを指定するには `--command <bin>` を使う。既定値は `tabane`。
+`tabane hook install all` で Claude Code、Antigravity CLI（agy）、Codex のステータスラインを設定します。
+3つの CLI とも、既存設定が同じなら書き込みを行いません。
+置き換えるには `--force` が必要です。
+置き換える前に権限 `0600` のバックアップを設定ファイルと同じ場所に作り、UTC の時刻を含む保存先を表示します。
+個別に設定するには `claude`、`agy`、`codex` のいずれかを指定します。
+Claude Code と agy には `tabane hook claude-statusline --rich`（agy では `agy-statusline --rich`）を書き込みます。
+Claude Code の設定は、`CLAUDE_CONFIG_DIR` があれば `$CLAUDE_CONFIG_DIR/settings.json` に書きます。
+`--print` やオプション無しにしたい場合は、書き込まれたコマンドをあとで編集します。
+Codex には、`~/.codex/config.toml`（`CODEX_HOME` があれば `$CODEX_HOME/config.toml`）の `tui.status_line` に Codex 組み込みの表示項目を設定します。
+Codex の枠はセッションログから読みます。
+`--dry-run` で設定の変更内容を確認できます。
+tabane の実行ファイル名やパスを指定するには `--command <bin>` を使います。
+既定値は `tabane` です。
 
-Claude Code と agy で `--rich` を付けると、コンテキスト、使用量、セッションの統計を2行で表示する。
-`NO_COLOR` を設定すると ANSI カラーを無効にできる。
-`--print` では枠の使用率だけを表示する。
-どちらのオプションも指定しなければ、何も表示せずに残量を保存する。
+Claude Code と agy で `--rich` を付けると、コンテキスト、使用量、セッションの統計を2行で表示します。
+`NO_COLOR` を設定すると ANSI カラーを無効にできます。
+`--print` では枠の使用率だけを表示します。
+どちらのオプションも指定しなければ、何も表示せずに残量を保存します。
 
-ステータスラインから台帳に入るのは、枠の使用率とリセット時刻だけ。
-表示用の履歴は権限 `0600` のローカルファイルに保存する。
+ステータスラインから台帳に入るのは、枠の使用率とリセット時刻だけです。
+表示用の履歴は権限 `0600` のローカルファイルに保存します。
 
 ## 読み取り対象を足す
 
 ### 宣言型の定義（コードを書かない）
 
-ツールが使用量を書き出す場所と、数値の入った項目を JSON で書く。
+ツールが使用量を書き出す場所と、数値の入った項目を JSON で書きます。
 
 ```json
 {
@@ -258,90 +267,99 @@ Claude Code と agy で `--rich` を付けると、コンテキスト、使用�
 ```
 
 ```sh
-tabane source test my-tool.json   # 手元のファイルに当てて確かめる
+tabane source test my-tool.json   # 手元のファイルに当てて確認する
 ```
 
-確かめたら、設定の `customSources` にファイルを足す。
-定義はコードを実行しないので、人と共有しても安全である。
-形式は `jsonl`、`json`（配列の場所を `records` で指す）、`csv`（項目名は列の見出し）の3つに対応する。
-エディタ向けの JSON Schema は [`schemas/source.schema.json`](schemas/source.schema.json) にある。
+読み取り結果を確認したら、設定の `customSources` に定義ファイルのパスを追加します。
+定義ファイル自体はコードを実行しません。
+共有する前に、個人名や非公開のパスが含まれていないか確認してください。
+形式は `jsonl`、`json`（配列の場所を `records` で指す）、`csv`（項目名は列の見出し）の3つに対応します。
+エディタ向けの JSON Schema は [`schemas/source.schema.json`](schemas/source.schema.json) にあります。
 
 ### プラグイン
 
-既定のエクスポートが `{ id, read(ctx) }` の ES モジュールを、設定の `plugins` に絶対パスで書く。
-プラグインは利用者の権限で動くので、中身を読んで確かめたものだけを入れる。
-共有の保存先の中に置かれたプラグインと定義は、tabane が読み込みを拒否する。
+既定のエクスポートが `{ id, read(ctx) }` の ES モジュールを、設定の `plugins` に絶対パスで書きます。
+プラグインは利用者の権限で動くので、中身を読んで確かめたものだけを入れます。
+共有の保存先の中に置かれたプラグインと定義は、tabane が読み込みを拒否します。
 
 ### OpenRouter
 
-OpenRouter は設定で有効にする。
-次の設定では `credits` モードで有効になる。
+OpenRouter は設定で有効にします。
+次の設定では `credits` モードで有効になります。
 
 ```json
 { "sources": { "openrouter": { "mode": "credits" } } }
 ```
 
-- `credits`（既定）：通常の API キー（`OPENROUTER_API_KEY`）で `GET /api/v1/key` を呼び、日ごとの使用額を記録する。
-- `activity`：`GET /api/v1/activity` で、日ごと、モデルごとのトークン数を取る。**管理用キー**（`OPENROUTER_MANAGEMENT_KEY`）が要る。管理用キーはキーの作成と削除までできるので、ダッシュボードの機械だけで使う。
+- `credits`（既定）：通常の API キー（`OPENROUTER_API_KEY`）で `GET /api/v1/key` を呼び、日ごとの使用額を記録します。
+- `activity`：`GET /api/v1/activity` で、日ごと、モデルごとのトークン数を取ります。**管理用キー**（`OPENROUTER_MANAGEMENT_KEY`）が必要です。
+  管理用キーはキーの作成と削除までできるので、ダッシュボードを表示する環境だけで使います。
 
-OpenRouter は activity を UTC の日単位で報告する。
-`sources.openrouter.activityDay` で、その日を台帳のどの日付に記録するかを選ぶ。
-`credits` モードには影響しない。
+OpenRouter は activity を UTC の日単位で報告します。
+`sources.openrouter.activityDay` で、その日を台帳のどの日付に記録するかを選びます。
+`credits` モードには影響しません。
 
-- `"utc-noon"`（既定）：その日の 12:00 UTC が、台帳のタイムゾーンで属する日付に記録する。UTC-12 から UTC+11 では報告日と同じ日付になり、UTC+12 以東では翌日になる。`Pacific/Auckland` では、12月31日として報告された支出が1月1日に入る。
-- `"reported"`：どのタイムゾーンでも、OpenRouter が報告した日付に記録する。
+- `"utc-noon"`（既定）：その日の 12:00 UTC が、台帳のタイムゾーンで属する日付に記録します。
+  UTC-12 から UTC+11 では報告日と同じ日付になり、UTC+12 以東では翌日になります。
+  `Pacific/Auckland` では、12月31日として報告された支出が1月1日に入ります。
+- `"reported"`：どのタイムゾーンでも、OpenRouter が報告した日付に記録します。
 
 ```json
 { "sources": { "openrouter": { "mode": "activity", "activityDay": "reported" } } }
 ```
 
-できるだけ、最初の `tabane collect` の前に値を決める。
-既存の台帳で値を切り替えても、記録済みの分は移動しない。
-tabane は、再集計する14日間より前の日を書き換えない。
-この期間内でも、再集計でその日の記録が出ない場合と、合計が保存済みの値より小さい場合は、保存済みの OpenRouter の記録を残す。
-そのため、旧日付の記録が残ることがある。切り替えの前後では、同じ支出が2つの日付に入ることも、どちらにも入らないこともある。
-台帳を共有する機械では、同じ値を使う。
+最初の `tabane collect` の前に値を決めておくと、日付の重複や抜けを防げます。
+既存の台帳で値を切り替えても、記録済みの分は移動しません。
+tabane は、再集計する14日間より前の日を書き換えません。
+この期間内でも、再集計でその日の記録が出ない場合と、合計が保存済みの値より小さい場合は、保存済みの OpenRouter の記録を残します。
+そのため、旧日付の記録が残ることがあります。
+切り替えの前後では、同じ支出が2つの日付に入ることも、どちらにも入らないこともあります。
+台帳を共有する環境では、同じ値を使います。
 
-キーを別の環境変数から読むには、`sources.openrouter.keyEnv` にその変数名を書く。
-`sources.openrouter.keyFile` には、キーを収めた権限 600 のファイルを指定できる。
-このファイルは、環境変数が未設定か空のときだけ読む。
+キーを別の環境変数から読むには、`sources.openrouter.keyEnv` にその変数名を書きます。
+`sources.openrouter.keyFile` には、キーを収めた権限 600 のファイルを指定できます。
+このファイルは、環境変数が未設定か空のときだけ読みます。
 
 ## コマンド
 
-| コマンド                                                                                                                                                                                                               | 内容                                                                                                                                                                                                                                                                                       |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `tabane init --env <name> --storage <folder\|git\|rclone> --path <dir> [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>] [--account <source=label> ...] [--source-config <file>]` | この機械の鍵と設定を作る。`--account` で読み取り対象ごとにアカウント名を1つ付け、`--source-config` で名前付きプロファイルを含む `sources` の JSON を取り込む                                                                                                                               |
-| `tabane collect [--backfill] [--no-publish] [--reencrypt] [--json]`                                                                                                                                                    | ログを読み、この機械の月ファイルを書いて送る（宛先の鍵を変えたあとは `--reencrypt` で全月を暗号化し直す）                                                                                                                                                                                  |
-| `tabane preview`                                                                                                                                                                                                       | 台帳に反映する予定の変更を JSON で表示する                                                                                                                                                                                                                                                 |
-| `tabane status [--ledger] [--json]`                                                                                                                                                                                    | 手元の上限の枠をアカウントごとに表示する。同じ CLI と枠に複数のアカウントがあるときは、テキスト出力で `account 1/2` のように番号を付ける。JSON には `account` と `accounts` が含まれる。警告の閾値に達すると終了コード 2 を、閾値に達していなくても読み取りに失敗した対象があれば 1 を返す |
-| `tabane watch [--once] [--ledger] [--interval <minutes>]`                                                                                                                                                              | 注意と警告の閾値で通知する。`--ledger` では全機械の台帳を点検し、収集停止も通知する                                                                                                                                                                                                        |
-| `tabane serve [--port <n>]`                                                                                                                                                                                            | 127.0.0.1 でダッシュボードを表示する                                                                                                                                                                                                                                                       |
-| `tabane build [-o, --output <file>] [--json]`                                                                                                                                                                          | ダッシュボードを1ファイルの HTML にする。`--json` では出力先と問題点を JSON で表示する                                                                                                                                                                                                     |
-| `tabane source test <definition.json> [--days <n>]`                                                                                                                                                                    | 宣言型の定義を試す                                                                                                                                                                                                                                                                         |
-| `tabane hook <claude-statusline\|agy-statusline> [--account <label>] [--print\|--rich]`                                                                                                                                | Claude Code または agy の残量を、指定があればアカウント名を付けて保存し、オプションに応じて表示する                                                                                                                                                                                        |
-| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--force] [--command <bin>]`                                                                                                                                | 指定した CLI のステータスラインを設定する                                                                                                                                                                                                                                                  |
-| `tabane doctor`                                                                                                                                                                                                        | 設定、鍵、通知用の秘密ファイル、保存先、読み取り対象を点検する                                                                                                                                                                                                                             |
+| コマンド                                                                                                                                                                                                               | 内容                                                                                                                                                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tabane init --env <name> --storage <folder\|git\|rclone> --path <dir> [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>] [--account <source=label> ...] [--source-config <file>]` | この環境の鍵と設定を作ります。`--account` で読み取り対象ごとにアカウント名を1つ付け、`--source-config` で名前付きプロファイルを含む `sources` の JSON を取り込みます。                                                                                                                               |
+| `tabane collect [--backfill] [--no-publish] [--reencrypt] [--json]`                                                                                                                                                    | この環境のログを集計し、月別ファイルを送信します。宛先の鍵を変更した場合は `--reencrypt` ですべての月を再暗号化します。                                                                                                                                                                              |
+| `tabane preview`                                                                                                                                                                                                       | 台帳に反映する予定の変更を JSON で表示します。                                                                                                                                                                                                                                                       |
+| `tabane status [--ledger] [--json]`                                                                                                                                                                                    | 手元の利用枠をアカウントごとに表示します。同じ CLI と枠に複数のアカウントがあるときは、テキスト出力で `account 1/2` のように番号を付けます。JSON には `account` と `accounts` が含まれます。警告の閾値に達すると終了コード 2 を、閾値に達していなくても読み取りに失敗した対象があれば 1 を返します。 |
+| `tabane watch [--once] [--ledger] [--interval <minutes>]`                                                                                                                                                              | 注意と警告の閾値で通知します。`--ledger` ではすべての環境の台帳を点検し、収集停止も通知します。                                                                                                                                                                                                      |
+| `tabane serve [--port <n>]`                                                                                                                                                                                            | 127.0.0.1 でダッシュボードを表示します。                                                                                                                                                                                                                                                             |
+| `tabane build [-o, --output <file>] [--json]`                                                                                                                                                                          | ダッシュボードを1ファイルの HTML にします。`--json` では出力先と問題点を JSON で表示します。                                                                                                                                                                                                         |
+| `tabane source test <definition.json> [--days <n>]`                                                                                                                                                                    | 宣言型の定義を試します。                                                                                                                                                                                                                                                                             |
+| `tabane hook <claude-statusline\|agy-statusline> [--account <label>] [--print\|--rich]`                                                                                                                                | Claude Code または agy の残量を、指定があればアカウント名を付けて保存し、オプションに応じて表示します。                                                                                                                                                                                              |
+| `tabane hook install <claude\|agy\|codex\|all> [--dry-run] [--force] [--command <bin>]`                                                                                                                                | 指定した CLI のステータスラインを設定します。                                                                                                                                                                                                                                                        |
+| `tabane doctor`                                                                                                                                                                                                        | 設定、鍵、通知用の秘密ファイル、保存先、読み取り対象を点検します。                                                                                                                                                                                                                                   |
 
 ## プライバシーとセキュリティ
 
-- 通信先は、設定した保存先、有効にした読み取り対象の API、設定した通知先である。
-  利用統計は送らない。
-- 鍵、設定、出力のファイルは権限 600 で作る。ほかの利用者が読める鍵ファイルと Webhook のファイルは、読み込みを拒否する。
-- 暗号化が有効な場合、平文の月ファイルは読み飛ばし、ファイル名を警告に表示する。信頼できる平文の履歴を移行するには、収集前に一時的に `encryption.allowPlaintextMigration` を `true` にし、暗号化できたら設定を削除する。
-- ダッシュボードは外部のものを何も読み込まず、保存先から来た値はすべて無害化して表示する。
-  ローカルのサーバーは、127.0.0.1 と localhost からの接続のうち、起動時に表示した乱数のトークンを含むものにだけ応える。
+- 通信先は、設定した保存先、有効にした読み取り対象の API、設定した通知先です。
+  利用統計は送りません。
+- 鍵、設定、出力のファイルは権限 600 で作ります。
+  ほかの利用者が読める鍵ファイルと Webhook のファイルは、読み込みを拒否します。
+- 暗号化が有効な場合、平文の月ファイルは読み飛ばし、ファイル名を警告に表示します。
+  信頼できる平文の履歴を移行するには、収集前に一時的に `encryption.allowPlaintextMigration` を `true` にし、暗号化できたらこの設定を削除します。
+- ダッシュボードは外部のファイルを読み込まず、台帳の値をエスケープして表示します。
+  ローカルのサーバーは、127.0.0.1 と localhost からの接続のうち、起動時に表示したランダムなトークンを含むリクエストだけを受け付けます。
 
-tabane が**守らない**もの：
+共有先への書き込みは、信頼できる利用者だけに許可してください。
+書き込み権限があれば、別の環境名でファイルを追加したり、既存の台帳を差し替えたりできます。
+大量のデータを追加すると、ダッシュボードの生成時にメモリが不足するおそれもあります。
 
-- 共有の保存先に書き込める人は信頼する前提にしている。その人は、どのマシンの名前でも台帳を足したり差し替えたりできる。ダッシュボードを作る時にメモリを使い切らせることもできる（tabane にコードを実行させることはできない）。
-- `tabane build` が書き出す HTML は復号済みの平文である。人に見られない場所に置く。
+`tabane build` が出力する HTML には復号済みの情報が含まれます。
+閲覧を許可した人だけがアクセスできる場所に保存してください。
 
-脆弱性の報告方法は [SECURITY.md](SECURITY.md)、脅威と対策の一覧は [docs/threat-model.md](docs/threat-model.md) にある。
+脆弱性の報告方法は [SECURITY.md](SECURITY.md)、脅威と対策の一覧は [docs/threat-model.md](docs/threat-model.md) にあります。
 
 ## ドキュメント
 
-- [運用ガイド](docs/OPERATIONS.ja.md)（[English](docs/OPERATIONS.md)）：定期実行、機械の追加、認証付き公開、通知設定、更新と切り戻し、トラブルシューティング
-- [ダッシュボードの見方](docs/DASHBOARD.ja.md)（[English](docs/DASHBOARD.md)）：各セクションの説明、色とペース目盛り、あえて表示しない項目
+- [運用ガイド](docs/OPERATIONS.ja.md)（[English](docs/OPERATIONS.md)）：定期実行、環境の追加、認証付き公開、通知設定、更新と切り戻し、トラブルシューティング
+- [ダッシュボードの見方](docs/DASHBOARD.ja.md)（[English](docs/DASHBOARD.md)）：各セクションの説明、色とペース目盛り、表示しない情報
 - [アーキテクチャ](docs/ARCHITECTURE.md)：層構成、台帳形式、暗号化モデル
 - [脅威モデル](docs/threat-model.md)：保護対象、プライバシー設計、脅威と対策
 - 定期実行のひな型：
@@ -352,9 +370,8 @@ tabane が**守らない**もの：
 
 ## 関連するツール
 
-[ccusage](https://github.com/ccusage/ccusage) と [tokscale](https://github.com/junhoyeo/tokscale) は、1台の機械の中で、tabane よりはるかに多くの CLI を読める。
-tabane は、利用者の保存先を通して複数の機械をまとめること、暗号化、消えない履歴、上限の枠の目標に絞っている。
-これらのツールと併用してかまわない。
+複数の環境で利用枠を管理しながら、個々のセッションの内訳も調べたい場合は、[ccusage](https://github.com/ccusage/ccusage) や [tokscale](https://github.com/junhoyeo/tokscale) を併用できます。
+これらのツールは tabane より多くの CLI に対応しています。
 
 ## 開発
 
@@ -364,7 +381,7 @@ pnpm check   # 型検査、lint、整形検査、生成済みスキーマの検�
 pnpm build   # dist/tabane.mjs
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) を参照。
+[CONTRIBUTING.md](CONTRIBUTING.md) をご覧ください。
 
 ## ライセンス
 

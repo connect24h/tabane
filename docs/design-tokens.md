@@ -1,6 +1,7 @@
 # Dashboard design tokens
 
-The dashboard's colours, type, spacing, radii, shadows and motion are defined once, as CSS custom properties in [`src/dashboard/styles.ts`](../src/dashboard/styles.ts) (`THEME_TOKENS` and `SHARED_TOKENS`). This page lists the same values so that other boards can copy the look. A test fails if this table and the source disagree.
+The dashboard defines its CSS custom properties in [styles.ts](../src/dashboard/styles.ts).
+When changing `THEME_TOKENS` or `SHARED_TOKENS`, update the corresponding table here. The tests compare the two sets of values.
 
 ## Theme selection
 

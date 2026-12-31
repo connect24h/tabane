@@ -1,9 +1,6 @@
 # Changelog
 
-All notable changes to this project are documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
-adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Release notes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
@@ -30,12 +27,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Dashboard: show collector build versions, partial daily totals and configured profiles without quota readings.
 - `collect.heartbeatHours` sets how long an idle `tabane collect` waits before refreshing its collection
   timestamp (default 12 hours), so a `dashboard.staleCollectHours` below 12 hours no longer marks idle
-  machines that collect successfully as stopped.
+  environments that collect successfully as stopped.
 
 ### Changed
 
 - An expired window of unknown length, such as `quota` after a quota hit, is hidden once the same named account has a newer live window.
-- Named accounts merge quota within the current reset cycle. Weekly history reflects per-machine corrections and omits superseded zero-usage cycles.
+- Named accounts merge quota within the current reset cycle. Weekly history reflects per-environment corrections and omits superseded zero-usage cycles.
 - Dashboard: task results are grouped by project, with totals and an environment breakdown.
 - Dashboard: refreshed visual design with one token set for light and dark themes, a neutral ink accent,
   a blue-grey usage scale and clearer empty and attention states.
@@ -54,18 +51,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Declarative sources: `collect`, `preview` and `doctor` warn when files exceed the size limit, fail to
   open or read, or contain invalid JSON documents or missing record arrays. `collect --json` and
   `status --json` report the count per source in `unreadableFiles`.
-- `tabane status --ledger` drops readings older than 24 hours before merging machines, so an outdated reading
-  from another machine no longer raises the current usage or triggers a warning.
+- `tabane status --ledger` drops readings older than 24 hours before merging environments, so an outdated reading
+  from another environment no longer raises the current usage or triggers a warning.
 - agy: conversation databases that cannot be read (locked, damaged or an unknown schema) are counted, and
   `collect`, `preview` and `doctor` warn that usage may be missing instead of skipping them silently. Reads
   wait briefly for a lock, and `collect --json` and `status --json` gain `unreadableDatabases`.
-- `tabane watch --ledger`: a check that started before a machine went stale and finished after the stop was
+- `tabane watch --ledger`: a check that started before an environment went stale and finished after the stop was
   announced no longer erases that notification, so the same stop is not announced again. `watch-state.json`
   gains an optional `observed` map with the time of the announcing observation.
 - Folder and rclone storage: collections that write the ledger, and rclone dashboard downloads, now run one at
-  a time per physical storage directory on one machine, so overlapping runs no longer overwrite each other's
-  updates. Separate machines are not coordinated.
-- `tabane watch`: overlapping checks on one machine lock `watch-state.json.lock` while sending notifications
+  a time per physical storage directory in one environment, so overlapping runs no longer overwrite each other's
+  updates. Separate environments are not coordinated.
+- `tabane watch`: overlapping checks in one environment lock `watch-state.json.lock` while sending notifications
   and updating the state, so they no longer send the same notification twice.
 - Codex: sessions archived with `codex archive` are still counted. Previously they left the recount, so later
   usage on the same day could be missing from the ledger.
@@ -86,7 +83,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `watch` sends at most 20 notifications per run and summarises the rest, and its state no longer grows
   without bound, so a forged ledger cannot flood a channel.
 - One dashboard load (`build`, each `serve` reload, `watch`) reads at most 64 MiB of month files in total,
-  every machine's newest month first, and lists the skipped months under Problems. Previously a storage writer
+  every environment's newest month first, and lists the skipped months under Problems. Previously a storage writer
   could make one load read and decrypt close to 2 GiB.
 - git and rclone run with an allow list of environment variables (paths, locale, ssh agent and askpass, git
   config, `RCLONE_*`, proxy and CA settings, Windows system variables) instead of the whole environment, so API
@@ -128,7 +125,7 @@ First public **beta** release. The ledger format may still change before 1.0.
 - Custom sources: declarative source definitions (`jsonl`, `json`, `csv`) that never run code, tested
   with `tabane source test`, and local ES module plugins listed by absolute path. Plugins and
   definitions stored inside the shared storage folder are refused.
-- Encrypted month ledgers: each machine writes `data/<env>/<YYYY-MM>.json.age`, encrypted with age to
+- Encrypted month ledgers: each environment writes `data/<env>/<YYYY-MM>.json.age`, encrypted with age to
   the dashboard's public key by default. Days already recorded stay in the ledger after a CLI deletes
   its logs.
 - Storage backends: a git repository, a synced folder (Google Drive, OneDrive, Dropbox, Syncthing, a
@@ -147,7 +144,7 @@ First public **beta** release. The ledger format may still change before 1.0.
   (`--dry-run` previews the settings changes). The Claude Code and agy hooks save rate-limit snapshots
   and can show them in the terminal with `--print` or `--rich`.
 - Notifications from `tabane watch`: desktop, HTTPS webhook (Slack- or Discord-compatible), Slack bot,
-  agmsg and herdr. With `--ledger`, it checks all machines in shared storage and alerts when a machine
+  agmsg and herdr. With `--ledger`, it checks all environments in shared storage and alerts when an environment
   stops collecting. Notifications are off by default.
 - herdr workspace attribution (**experimental**, off by default): daily Claude and Codex usage by herdr
   workspace, written only to encrypted month files.
@@ -155,7 +152,7 @@ First public **beta** release. The ledger format may still change before 1.0.
 ### Security
 
 - Git storage stages and commits only month files (`YYYY-MM.json`, `YYYY-MM.json.age`) in the
-  machine's own folder, so a key or other stray file placed there is no longer published.
+  environment's own folder, so a key or other stray file placed there is no longer published.
 - Model names that look like credentials or URLs (for example `sk-…`, `xai-…`, `gh*_…`, `xoxb-…`, `scheme://`)
   are stored as `unknown`.
 - `tabane hook install` writes to the target of a symlinked settings file instead of replacing the

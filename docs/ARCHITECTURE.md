@@ -1,13 +1,12 @@
 # Architecture
 
-tabane collects AI CLI token usage on each of your machines, stores it as small encrypted
-month files in storage you already own, and renders one dashboard from all of them. There is no
-tabane server.
+Each environment writes its own monthly usage files to shared storage.
+The dashboard reads and decrypts those files locally, so there is no central tabane server.
 
 ```
-machine A ─ tabane collect ─┐                         ┌─ tabane serve / build
-machine B ─ tabane collect ─┼─► data/<env>/<YYYY-MM>.json.age ─┤   (decrypts with the
-machine C ─ tabane collect ─┘   (git · sync folder · rclone)   └─  dashboard key)
+env A ─────── tabane collect ─┐                         ┌─ tabane serve / build
+env B ─────── tabane collect ─┼─► data/<env>/<YYYY-MM>.json.age ─┤   (decrypts with the
+env C ─────── tabane collect ─┘   (git · sync folder · rclone)   └─  dashboard key)
 ```
 
 ## Principles
@@ -24,9 +23,9 @@ machine C ─ tabane collect ─┘   (git · sync folder · rclone)   └─  d
    passed in. Nothing in `core` or `app` reads globals, so tests need no mocks of Node itself.
 5. **Privacy by construction.** The ledger type has allow-listed fields for dates, source ids,
    model names, token counts, costs and limit observations. The opt-in herdr integration adds
-   workspace labels and token totals to encrypted months. Native session IDs stay in machine-local
+   workspace labels and token totals to encrypted months. Native session IDs stay in local
    state. `tabane preview` shows planned month changes as plaintext, omitting workspace totals.
-6. **One machine writes one folder.** Assign a distinct `env` to each machine so they write to
+6. **One environment writes one folder.** Assign a distinct `env` to each environment to keep writes in
    separate folders under `data/`.
 7. **Least privilege for secrets.** age identities and webhook URLs come from private files.
    Slack and OpenRouter credentials may also come from named environment variables.
@@ -110,14 +109,14 @@ the source ID and count only. `collect --json` and `status --json` expose `unrea
 ## Data flow of `tabane collect`
 
 1. Load and parse the config.
-2. When publication is enabled, call `store.sync(env)` to pull the git clone or copy this machine's folder with rclone. The folder backend relies on the external sync client.
-3. Read this machine's existing months and decrypt them with the machine's own key.
+2. When publication is enabled, call `store.sync(env)` to pull the git clone or copy this environment's folder with rclone. The folder backend relies on the external sync client.
+3. Read this environment's existing months and decrypt them with the environment's own key.
 4. Read all enabled sources since the start of the recount window (the last 14 days; on the first
    run, everything the logs still hold). With `sources.herdr.enabled`, also refresh the local
    session-to-workspace cache from the herdr 0.9 snapshot. The status-line hooks refresh the same
    cache. An atomic file replace and a local snapshot lock protect concurrent updates.
 5. In `core`, aggregate events into days, merge them into existing months and add a collection timestamp and the injected build version to current-month writes. A writing run also plans an idle heartbeat if the current-month file is missing or its last collection is more than `collect.heartbeatHours` (12 by default) old.
-6. Write the changed months atomically. With encryption enabled, encrypt to the configured recipients and the machine's own key.
+6. Write the changed months atomically. With encryption enabled, encrypt to the configured recipients and the environment's own key.
 7. When publication is enabled, call `store.publish(env)` to commit and push with git or upload with rclone.
 
 Step 5 is pure. The other steps handle input, storage and encryption. A writing collection holds a
@@ -196,9 +195,9 @@ Each month file holds one JSON document. It is stored as `data/<env>/<YYYY-MM>.j
 
 - age with X25519 keys, compatible with the `age` command-line tool.
 - With encryption enabled, tabane skips plaintext month files and names them in warnings, leaving a month that exists only in plaintext untouched. Set `encryption.allowPlaintextMigration` to `true` before collecting to read and encrypt trusted legacy months, then remove the setting after migration.
-- Each machine encrypts to two recipients: the dashboard key and its own key. The dashboard reads
-  everything; a machine can read only its own files, which it needs to merge new days.
-- A stolen machine key exposes that machine's own usage and nothing else. A stolen storage
+- Each environment encrypts to two recipients: the dashboard key and its own key. The dashboard reads
+  everything; an environment can read only its own files, which it needs to merge new days.
+- A stolen local key exposes that environment's own usage and nothing else. A stolen storage
   account exposes only env names, months and file sizes.
 
 ## Dashboard

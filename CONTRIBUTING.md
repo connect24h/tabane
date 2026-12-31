@@ -1,7 +1,7 @@
 # Contributing
 
-Thanks for helping. This page describes how the code is written so that every file reads the
-same way. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first.
+Start with [the architecture guide](docs/ARCHITECTURE.md) to find the layer that owns the change.
+Use synthetic data in examples and tests.
 
 ## Setup
 
@@ -77,4 +77,4 @@ Node.js 22.13+ (22.x) or 23.4+ and pnpm 10 are required.
 ## Security
 
 See [SECURITY.md](SECURITY.md) for reporting vulnerabilities. Changes that touch encryption, key
-handling, plugin loading or anything that leaves the machine need a second reviewer.
+handling, plugin loading or anything that leaves the environment need a second reviewer.

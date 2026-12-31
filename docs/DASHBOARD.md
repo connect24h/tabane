@@ -1,8 +1,9 @@
 # Dashboard guide
 
-The tabane dashboard is a single self-contained HTML page rendered by `tabane build` or served locally by `tabane serve`. It loads no external stylesheets, fonts, or scripts, and all ledger aggregation runs in Node.js before HTML is written.
+Run `tabane serve` to view the dashboard locally or `tabane build` to save it as one HTML file.
+Node.js aggregates the ledger before rendering. Opening the page requires no external stylesheets, fonts or scripts.
 
-The interface language follows `dashboard.lang` (`"en"` or `"ja"`). Dates and day boundaries use `timeZone` from the dashboard machine's config.
+The interface language follows `dashboard.lang` (`"en"` or `"ja"`). Dates and day boundaries use `timeZone` from the dashboard host's config.
 
 ## Dashboard controls
 
@@ -34,7 +35,7 @@ Set `sources.claude.account` or `sources.codex.account` for one account per coll
 
 `accountAliases` maps an environment and source to a confirmed account name. For example, `"accountAliases": { "laptop": { "claude": "primary" }, "desktop": { "claude": "primary" } }` identifies both collectors' unlabelled Claude quotas as `primary`. The dashboard applies this to existing observations when it renders. Add the same entry to each collector's config to include the account name in new ledger observations. Reports that already carry a name keep it. Use this setting when the unlabelled observations for a given environment and source all belong to that account.
 
-For a named account, tabane uses the freshest observation from each machine and prefers live cycles. The newest eligible observation sets the reset time, location and age. The displayed usage is the largest reported percentage among those latest observations with reset times within five minutes of it. When the newest reading has no reset time, its usage is shown directly.
+For a named account, tabane uses the freshest observation from each environment and prefers live cycles. The newest eligible observation sets the reset time, location and age. The displayed usage is the largest reported percentage among those latest observations with reset times within five minutes of it. When the newest reading has no reset time, its usage is shown directly.
 
 For readings without a label, tabane tracks active cycles per work location. It compares the latest readings within the same CLI and window, using reset times within five minutes and compatible usage to infer shared accounts. The heading names the reporting locations and adds a number when it needs to distinguish multiple accounts. When an identical reset time and nearby usage identify one named candidate, the heading labels it as a candidate. Each account keeps its own quota and history. The card footer shows the primary observation's location and age.
 
@@ -55,28 +56,28 @@ Each tile contains a horizontal progress bar (`0%` to `100%`) with two visual cu
   - If projected usage is below `100%`, it shows `On pace to leave <n>% unused`.
 - **`Stale` badge**: shown when the latest observation is older than 6 hours.
 - **`Reset` badge**: shown when the window's `resetsAt` timestamp has passed; the card shows `100% left` and `0% used`.
-- **`Unknown`**: shown when no machine has reported a numeric usage percentage (`The CLI has not reported a value`).
+- **`Unknown`**: shown when no environment has reported a numeric usage percentage (`The CLI has not reported a value`).
 
 ### Monthly budget tiles
 
-Sources listed in `goals.monthlyBudgetUsd` (for example OpenRouter) appear alongside rate-limit tiles. Each budget card leads with the amount left and displays total spend across all machines for the current calendar month (`$spent / $budget`), percentage used, the same fill colour thresholds and elapsed-month pace marker, and projected end-of-month percentage.
+Sources listed in `goals.monthlyBudgetUsd` (for example OpenRouter) appear alongside rate-limit tiles. Each budget card leads with the amount left and displays total spend across all environments for the current calendar month (`$spent / $budget`), percentage used, the same fill colour thresholds and elapsed-month pace marker, and projected end-of-month percentage.
 
 ## Work locations
 
-A matrix table with one row per machine (`env`) found in the ledger:
+A matrix table with one row per environment (`env`) found in the ledger:
 
-- **Environment**: machine pseudonym and its assigned colour dot.
+- **Environment**: environment pseudonym and its assigned colour dot.
 - **Per-CLI columns**: token totals for each source during the selected date range. Non-zero cells use a 4-step heatmap background scaled to the largest cell in the table; zero appears as `–`.
-- **Total**: sum of tokens for that machine in the selected range.
-- **Last day used**: relative date (`Today`, `Yesterday`, or `<n> d ago`) of the machine's most recent recorded activity across all history.
-- **Limit observation**: relative age of the latest rate-limit observation from that machine, marked with a `Stale` badge if older than 6 hours.
-- **Last collection**: the latest `lastCollectedAt` heartbeat, or the latest `updatedAt` if the machine has no heartbeat. The column shows the time in `timeZone` and the collector build version, using `Unknown` for older records without a version. It adds a `stopped` badge when the collection age exceeds `dashboard.staleCollectHours` (default 26, range 1–2,160 hours).
+- **Total**: sum of tokens for that environment in the selected range.
+- **Last day used**: relative date (`Today`, `Yesterday`, or `<n> d ago`) of the environment's most recent recorded activity across all history.
+- **Limit observation**: relative age of the latest rate-limit observation from that environment, marked with a `Stale` badge if older than 6 hours.
+- **Last collection**: the latest `lastCollectedAt` heartbeat, or the latest `updatedAt` if the environment has no heartbeat. The column shows the time in `timeZone` and the collector build version, using `Unknown` for older records without a version. It adds a `stopped` badge when the collection age exceeds `dashboard.staleCollectHours` (default 26, range 1–2,160 hours).
 
 ## herdr workspace usage
 
 When the ledger contains workspace totals, this experimental card shows the selected range's Claude
 and Codex tokens by workspace label. Only matched sessions contribute to these figures, so the card
-can show less usage than the all-machine totals.
+can show less usage than the all-environment totals.
 
 ## KPI cards
 
@@ -84,10 +85,10 @@ Four summary cards for the selected date range, each showing the current value, 
 
 - **Tokens**: sum of all token counts (`input + cachedInput + cacheWrite + output`).
 - **API-equivalent cost**: sum of estimated USD costs for records with known pricing. As noted in the footer, this is an estimate from public API prices and differs from actual subscription charges.
-- **Active environments**: `<active> / <total>` machines that recorded tokens, events, or spend during the selected range.
+- **Active environments**: `<active> / <total>` environments that recorded tokens, events, or spend during the selected range.
 - **Cache ratio**: `cachedInput / (input + cachedInput + cacheWrite)` expressed as a percentage. Cache writes count as input, so sources that report them are not overstated.
 
-A note below the cards lists machines whose last collection was before today in `timeZone` and marks today’s totals as partial.
+A note below the cards lists environments whose last collection was before today in `timeZone` and marks today’s totals as partial.
 
 ## Stacked bars
 
@@ -102,7 +103,7 @@ Shows token volume over time as stacked vertical bars:
 
 ## Weekly-window history
 
-Plots up to the last 12 weekly (`7d`) reset cycles per account. For named accounts, each cycle uses the largest of the latest non-null readings from each machine. For inferred accounts, it uses the largest observation in the cycle. A zero-usage past cycle is omitted if a later reset was reported before that cycle’s reset. Each account has a distinct shade of its CLI colour.
+Plots up to the last 12 weekly (`7d`) reset cycles per account. For named accounts, each cycle uses the largest of the latest non-null readings from each environment. For inferred accounts, it uses the largest observation in the cycle. A zero-usage past cycle is omitted if a later reset was reported before that cycle’s reset. Each account has a distinct shade of its CLI colour.
 
 - Completed cycles are drawn as solid bars; the current in-progress cycle is translucent (`opacity: 0.55`) and labelled `In progress`.
 - Horizontal grid lines mark `0%`, `50%`, and `100%` (dashed).
@@ -136,11 +137,11 @@ The **Problems** card appears at the bottom of the page only when there is at le
 
 Items listed here include:
 
-- **Stopped machines** show as `{env}: no collection for {hours} h (last {at})`. The elapsed hours are rounded down and the last collection time uses `YYYY-MM-DD HH:mm` in `timeZone`.
+- **Stopped environments** show as `{env}: no collection for {hours} h (last {at})`. The elapsed hours are rounded down and the last collection time uses `YYYY-MM-DD HH:mm` in `timeZone`.
 - **Profiles without quota readings**: when multiple profiles are configured for a source, lists each profile with no quota observation in the ledger so you can check its sign-in.
 - **Unreadable month files**: files that failed age decryption, JSON/schema parsing, size checks, or path verification.
 - **Duplicate plaintext files**: stray `<YYYY-MM>.json` files ignored because an encrypted `<YYYY-MM>.json.age` file exists for the same month.
-- **Safety cap notices**: skipped machine folders beyond `100`, months beyond `240` per machine, or month files beyond `64 MiB` read in total for one page. Every machine's newest month is read first, so the oldest history is dropped first; the notice names the first skipped machine and month.
+- **Safety cap notices**: skipped environment folders beyond `100`, months beyond `240` per environment, or month files beyond `64 MiB` read in total for one page. Every environment's newest month is read first, so the oldest history is dropped first; the notice names the first skipped environment and month.
 
 ## What the dashboard deliberately does not show
 
@@ -150,4 +151,4 @@ tabane does not display **per-session data** or identifying metadata:
 - No prompts, responses, tool outputs or paths from session logs. Workspace labels can appear when herdr aggregation was enabled on a collector.
 - No real host names, OS user names, or provider account identifiers.
 
-The ledger and the rendered HTML can reveal activity patterns, tool choices, and costs. The ledger fields are listed in the [architecture guide](ARCHITECTURE.md#ledger-format). If you need per-session inspection on a single machine, run a local log viewer such as `ccusage` or `tokscale` alongside tabane.
+The ledger and the rendered HTML can reveal activity patterns, tool choices, and costs. The ledger fields are listed in the [architecture guide](ARCHITECTURE.md#ledger-format). If you need per-session inspection on a single environment, run a local log viewer such as `ccusage` or `tokscale` alongside tabane.

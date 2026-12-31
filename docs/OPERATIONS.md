@@ -1,16 +1,14 @@
 # Operations
 
-This guide covers day-to-day operation of tabane across multiple machines: scheduling, adding machines, serving the HTML report behind authentication, notifications, upgrades, and troubleshooting.
-
 ## Recommended schedule
 
-Run two different schedules depending on each machine's role:
+Collect usage in each environment. Run the dashboard build and notifications on the host that holds the dashboard key.
 
 | Role              | Command                        | Interval         | Purpose                                                                               |
 | ----------------- | ------------------------------ | ---------------- | ------------------------------------------------------------------------------------- |
-| Every machine     | `tabane collect`               | Every 1 hour     | Read local CLI logs, update this machine's month files, and publish                   |
-| Dashboard machine | `tabane build -o <path>`       | Every 15 minutes | Sync all machines' files and render the static HTML dashboard                         |
-| Dashboard machine | `tabane watch --once --ledger` | Every 15 minutes | Check account windows and monthly budgets; alert on thresholds or stopped collections |
+| Every environment | `tabane collect`               | Hourly           | Read local CLI logs, update this environment's month files, and publish               |
+| Dashboard host    | `tabane build -o <path>`       | Every 15 minutes | Sync all environments' files and render the static HTML dashboard                     |
+| Dashboard host    | `tabane watch --once --ledger` | Every 15 minutes | Check account windows and monthly budgets; alert on thresholds or stopped collections |
 
 Ready-to-edit scheduler templates are in [examples/systemd/tabane-collect.service](../examples/systemd/tabane-collect.service), [examples/cron/crontab.example](../examples/cron/crontab.example), [examples/launchd/tabane-collect.plist](../examples/launchd/tabane-collect.plist), and [examples/windows/register-tabane-collect.ps1](../examples/windows/register-tabane-collect.ps1).
 
@@ -18,10 +16,10 @@ Ready-to-edit scheduler templates are in [examples/systemd/tabane-collect.servic
 
 `tabane collect` and `tabane build` do different work:
 
-- `tabane collect` reads local AI CLI logs, merges the last 14 days into this machine's encrypted month files, and publishes changes (a git commit and push, or an rclone upload).
+- `tabane collect` reads local AI CLI logs, merges the last 14 days into this environment's encrypted month files, and publishes changes (a git commit and push, or an rclone upload).
 - `tabane build` syncs the local storage copy, decrypts the month files with the dashboard key, and renders one HTML file. It reads usage from the ledger.
 
-Running `build` every 15 minutes lets the dashboard pick up pushes from other machines quickly without scanning local logs or creating unnecessary writes on the dashboard machine.
+Running `build` every 15 minutes lets the dashboard pick up pushes from other environments quickly without scanning local logs or creating unnecessary writes on the dashboard host.
 
 Within the recount window, if some logs for a day disappear and new usage on that day brings the recounted total for the source back up to or above the recorded total, `collect` replaces the total and undercounts by the missing usage.
 The ledger stores daily usage totals, so detecting this case requires records for individual log files.
@@ -30,21 +28,21 @@ The ledger stores daily usage totals, so detecting this case requires records fo
 
 For an existing `env`, `collect` keeps using the time zone from its latest month that records one, so retained logs stay on the same days even across a month boundary. When the configured `timeZone` differs, each run reports one warning, also available in `collect --json` under `problems`. An `env` with no saved time zone uses the configuration.
 
-### Heartbeat on idle machines
+### Heartbeat in idle environments
 
 `tabane collect` records `lastCollectedAt` whenever it writes the current month. On idle runs, it writes a heartbeat if that month has no file yet or its last collection timestamp is more than `collect.heartbeatHours` old. The default is 12 hours and the accepted range is 0–2,160 hours; `0` writes a heartbeat on every successful run. For older files without `lastCollectedAt`, the collector uses `updatedAt` to decide when a heartbeat is due.
 
 A run counts as successful when at least one source is read, so a heartbeat can be written even if other sources fail. A run with no enabled sources also writes one, provided every configured source loaded. When no source is read at all (every enabled source fails, or a configured source cannot be loaded and no readable source remains), the run skips the idle heartbeat. That applies only when the run has no other write planned for the current month: a run that rewrites it anyway, such as `--reencrypt` or the migration of a plaintext file to encryption, updates `lastCollectedAt` even though every source failed.
 
-A machine is marked stopped when more than `dashboard.staleCollectHours` have elapsed since its latest heartbeat. The default is 26 hours and the accepted range is 1–2,160 hours. If none of a machine's files has a heartbeat, the dashboard uses the latest `updatedAt`. See [the dashboard guide](DASHBOARD.md#problems) for the exact display.
+An environment is marked stopped when more than `dashboard.staleCollectHours` have elapsed since its latest heartbeat. The default is 26 hours and the accepted range is 1–2,160 hours. If none of an environment's files has a heartbeat, the dashboard uses the latest `updatedAt`. See [the dashboard guide](DASHBOARD.md#problems) for the exact display.
 
 #### Choosing the heartbeat interval and the stopped threshold
 
-`collect.heartbeatHours` is read on each collecting machine and `dashboard.staleCollectHours` on the dashboard machine. On an idle but healthy machine, the timestamp the dashboard sees can be as old as the sum of:
+`collect.heartbeatHours` is read on each collector and `dashboard.staleCollectHours` on the dashboard host. On an idle but healthy environment, the timestamp the dashboard sees can be as old as the sum of:
 
-1. **Heartbeat interval**: `collect.heartbeatHours` on the collecting machine.
+1. **Heartbeat interval**: `collect.heartbeatHours` on the collector.
 2. **Collection schedule**: one `tabane collect` interval, because the first run after the heartbeat interval has elapsed writes the heartbeat.
-3. **Sync delay**: storage propagation plus one `tabane build` or `tabane watch --once --ledger` interval on the dashboard machine.
+3. **Sync delay**: storage propagation plus one `tabane build` or `tabane watch --once --ledger` interval on the dashboard host.
 
 Set `dashboard.staleCollectHours` above that sum, and add at least one more collection interval so a single late or missed run does not raise an alert:
 
@@ -59,7 +57,7 @@ Examples with a 15-minute sync delay and a margin of one collection interval:
 - `collect.heartbeatHours: 0`, hourly collection: 0 + 1 + 0.25 + 1 = 2.25, so use 3 hours or more.
 - `collect.heartbeatHours: 0`, collection every 15 minutes: 0 + 0.25 + 0.25 + 0.25 = 0.75, so the minimum of 1 hour works.
 
-With the default 12-hour heartbeat, a threshold below about 14 hours marks idle machines stopped even though they collect successfully. To use a shorter threshold, lower `collect.heartbeatHours` on every collecting machine first. Each heartbeat rewrites the current month file, and with git storage it adds a commit and a push, so a shorter interval increases storage writes on idle machines.
+With the default 12-hour heartbeat, a threshold below about 14 hours marks idle environments stopped even though they collect successfully. To use a shorter threshold, lower `collect.heartbeatHours` on every collector first. Each heartbeat rewrites the current month file, and with git storage it adds a commit and a push, so a shorter interval increases storage writes in idle environments.
 
 ### Overlapping runs
 
@@ -69,7 +67,7 @@ Runs that would write the same files at the same time take turns by holding a lo
 - **Folder and rclone storage**: a `tabane collect` that writes the ledger holds a lock from before it syncs and reads the ledger until it has finished writing and publishing. Rclone downloads for the dashboard (`tabane build`, the initial sync of `tabane serve`, and `tabane watch --ledger`) and the publishing of work results take the same lock.
 - **Notification state**: `tabane watch` locks `watch-state.json.lock` in the state directory while it sends notifications and updates `watch-state.json`, so overlapping checks do not send the same notification twice.
 
-The folder and rclone lock covers one physical storage directory (`storage.path`) on one machine. Different paths to the same directory share a lock. It does not coordinate separate machines, even when they sync the same folder or use the same rclone remote.
+For folder and rclone storage, the lock covers one physical storage directory (`storage.path`) in one environment. Different paths to the same directory share a lock. It does not coordinate separate environments, even when they sync the same folder or use the same rclone remote.
 
 Folder and rclone runs take two lock files, both named after the storage directory's device and inode numbers:
 
@@ -84,35 +82,35 @@ Because the wait is shorter than the takeover age, a run that starts soon after 
 
 ### How fast changes appear
 
-End-to-end delay from using an AI CLI on one machine to seeing it on the dashboard is the sum of three steps:
+End-to-end delay from using an AI CLI in one environment to seeing it on the dashboard is the sum of three steps:
 
-1. **Collection**: up to 1 hour until the hourly `tabane collect` runs on that machine (or immediately if you run `tabane collect` manually).
+1. **Collection**: up to 1 hour until the hourly `tabane collect` runs on that environment (or immediately if you run `tabane collect` manually).
 2. **Storage propagation**: immediate for git push and rclone copy; a few seconds to a few minutes for a desktop sync folder client (Google Drive, OneDrive, Dropbox, Syncthing).
-3. **Rendering**: up to 15 minutes until `tabane build` runs on the dashboard machine. `tabane build` pulls from git or rclone before rendering.
+3. **Rendering**: up to 15 minutes until `tabane build` runs on the dashboard host. `tabane build` pulls from git or rclone before rendering.
 
 If you use `tabane serve` instead of `tabane build`, `tabane serve` pulls storage once at startup and re-reads local files on each browser reload. With a synced folder, reloading the page shows newly synced files right away. With git or rclone, run a pull or restart `tabane serve` to fetch remote updates.
 
 ### Publishing task results
 
-On each machine that runs `tabane-work`, run this command after `tabane collect` in the same scheduled job:
+On each environment that runs `tabane-work`, run this command after `tabane collect` in the same scheduled job:
 
 ```sh
 tabane-work results --json | tabane work-results publish
 ```
 
-Publication requires tabane's encryption to be enabled. The command replaces `work/<env>.json.age`
+Enable encryption before publishing. To omit recent task titles, use `tabane-work results --json --counts-only`. Both formats include project IDs. The command replaces `work/<env>.json.age`
 in the shared ledger using the same recipients as the month files. Use `--file <path>` to read a
 saved JSON result instead of stdin. The dashboard groups the latest snapshots by project,
 shows the original day span for each environment and marks snapshots stale after 26 hours.
 
-## Adding another machine
+## Adding another environment
 
-You need the dashboard machine's public key (`age1...`). It was printed when you ran `tabane init` on the dashboard machine, and it is also stored in the header comment of `dashboard.key` and in `encryption.recipients` in the dashboard machine's `config.json`.
+You need the dashboard host's public key (`age1...`). It was printed when you ran `tabane init` on the dashboard host, and it is also stored in the header comment of `dashboard.key` and in `encryption.recipients` in the dashboard host's `config.json`.
 
-1. Install tabane on the new machine with Node.js 22.13+ (22.x) or 23.4+. Follow the [Git installation steps](../README.md#install), or install a verified package archive built from the same revision.
+1. Install tabane in the new environment with Node.js 22.13+ (22.x) or 23.4+. Follow the [Git installation steps](../README.md#install), or install a verified package archive built from the same revision.
 
-2. Prepare the shared storage on the new machine:
-   - **git**: clone the private ledger repository locally and configure a deploy key (or SSH key) for this machine. `tabane init` does not create this directory.
+2. Prepare the shared storage in the new environment:
+   - **git**: clone the private ledger repository locally and configure a deploy key (or SSH key) for this environment. `tabane init` does not create this directory.
    - **folder**: verify the synced folder is present locally. If the tabane folder inside it is missing, `tabane init` creates it with mode 700; it never creates the synced folder itself.
    - **rclone**: configure the rclone remote (for example, an SFTP remote restricted to one directory over a private network). `tabane init` creates the local staging directory.
 
@@ -124,7 +122,7 @@ You need the dashboard machine's public key (`age1...`). It was printed when you
    tabane init --env workstation --storage git --path ~/tabane-ledger --dashboard-key age1... --time-zone UTC
    ```
 
-   Use a pseudonym (such as `laptop`, `workstation`, or `server-1`), not a real host name: the `--env` name appears in storage folder paths. Set the same IANA `--time-zone` on every machine that shares a ledger so daily boundaries match.
+   Use a pseudonym (such as `laptop`, `workstation`, or `server-1`), not a real host name: the `--env` name appears in storage folder paths. Set the same IANA `--time-zone` in every environment that shares a ledger so daily boundaries match.
 
 4. Verify configuration, permissions, storage, and local sources:
 
@@ -133,13 +131,13 @@ You need the dashboard machine's public key (`age1...`). It was printed when you
    tabane preview
    ```
 
-5. Run the first collection. Because this machine has no ledger history yet, the first run reads all logs your AI CLIs still retain:
+5. Run the first collection. Because this environment has no ledger history yet, the first run reads all logs your AI CLIs still retain:
 
    ```sh
    tabane collect
    ```
 
-6. If you use Claude Code on this machine and want rate-limit windows recorded, add the status-line hook to Claude Code's settings:
+6. If you use Claude Code in this environment and want rate-limit windows recorded, add the status-line hook to Claude Code's settings:
 
    ```json
    { "statusLine": { "type": "command", "command": "tabane hook claude-statusline --print" } }
@@ -316,8 +314,8 @@ The watcher records successful deliveries in `watch-state.json` in tabane's stat
 
 ### Ledger and local checks
 
-- **`tabane watch --ledger`** syncs shared storage and reads all machines' month files. It uses `dashboard.identityFile` for the encrypted ledger and checks shared rate limits per inferred account. It also alerts once per machine when the machine exceeds `dashboard.staleCollectHours` without collecting. After the machine collects again, a subsequent stoppage can trigger a new alert. For each source in `goals.monthlyBudgetUsd`, it sends one critical alert per notification channel per calendar month (in the configured `timeZone`) once spend across all machines reaches `goals.warnPercent` of the budget. Budgets have no caution alert, and the alert is not repeated in the same month even if spend drops below the threshold and reaches it again. Run this on the dashboard machine, typically with `tabane watch --once --ledger` every 15 minutes.
-- **`tabane watch`** checks the accounts reported by this machine's local CLI sources. Use it for a single-machine setup or workstation desktop notifications. It does not check monthly budgets.
+- **`tabane watch --ledger`** syncs shared storage and reads all environments' month files. It uses `dashboard.identityFile` for the encrypted ledger and checks shared rate limits per inferred account. It also alerts once per environment when the environment exceeds `dashboard.staleCollectHours` without collecting. After the environment collects again, a subsequent stoppage can trigger a new alert. For each source in `goals.monthlyBudgetUsd`, it sends one critical alert per notification channel per calendar month (in the configured `timeZone`) once spend across all environments reaches `goals.warnPercent` of the budget. Budgets have no caution alert, and the alert is not repeated in the same month even if spend drops below the threshold and reaches it again. Run this on the dashboard host, typically with `tabane watch --once --ledger` every 15 minutes.
+- **`tabane watch`** checks the accounts reported by this environment's local CLI sources. Use it for a single-environment setup or workstation desktop notifications. It does not check monthly budgets.
 
 Without `--once`, the watcher stays resident. When a check fails on storage, such as a sync that cannot reach the remote or a lock that times out, it prints the error and a warning to stderr and checks again after the normal interval. Other errors, and invalid configuration or options at startup, end the command with exit code 1. With `--once`, every failed check exits with code 1 so the scheduler can report it.
 
@@ -445,7 +443,7 @@ files and omitted from `tabane preview` and plaintext month files.
 
 ### Upgrading
 
-1. Build the intended Git revision following the [installation steps](../README.md#install) and install its archive on each machine:
+1. Build the intended Git revision following the [installation steps](../README.md#install) and install its archive in each environment:
 
    ```sh
    npm install -g ./tabane.tgz
@@ -458,7 +456,7 @@ files and omitted from `tabane preview` and plaintext month files.
    tabane preview
    ```
 
-3. Run a collection and rebuild the dashboard on the dashboard machine:
+3. Run a collection and rebuild the dashboard on the dashboard host:
 
    ```sh
    tabane collect
@@ -498,34 +496,34 @@ Exit code is `0` when config, keys, and storage pass (even if a notification sec
 
 `tabane status` exits with `2` when a window with a fresh reading reaches `goals.warnPercent`, otherwise with `1` when a source cannot be read. Other commands exit with `1` on an error. Set `TABANE_DEBUG=1` to print the stack trace after an error message.
 
-### Check quota across machines
+### Check quota across environments
 
 Run `tabane status --ledger --json` to combine local quota with the current and previous ledger months already on disk. It leaves out readings older than 24 hours and windows that have reset since a reading more than six hours old. The command skips OpenRouter, performs no storage sync or writes, and includes ledger read failures in `failures` while still returning local windows. If the dashboard reports a profile without quota readings, check that profile’s sign-in on the collector.
 
-### A machine is shown as stopped
+### An environment is shown as stopped
 
 Look for the `stopped` badge in **Last collection** in the **Work locations** table and `{env}: no collection for {hours} h (last {at})` under **Problems**. Both appear once the latest collection is older than `dashboard.staleCollectHours` (26 hours by default).
 
 The same column shows the collector build version. The summary can report partial totals before the stopped badge appears when collections for the current day are still missing.
 
-Start with the affected machine's scheduler.
+Start with the affected environment's scheduler.
 
 1. **Scheduler state**:
    - Linux systemd: `systemctl --user list-timers tabane-collect.timer` and `journalctl --user -u tabane-collect.service -n 50`.
    - Linux headless servers: confirm `loginctl enable-linger "$USER"` is enabled so user timers run while logged out.
    - macOS launchd: `launchctl list | grep tabane`.
    - Windows: check Task Scheduler's Last Run Result for the `tabane-collect` task.
-2. **Power or network state**: if the machine was shut down or offline, run `tabane collect` and rebuild the dashboard after the new collection timestamp reaches shared storage.
+2. **Power or network state**: if the environment was shut down or offline, run `tabane collect` and rebuild the dashboard after the new collection timestamp reaches shared storage.
 3. **Manual run**: run `tabane collect` interactively to see storage push errors, SSH key issues, or missing `PATH` entries (common when Node.js is installed via a version manager that systemd or cron does not load).
-4. **Threshold tuning**: if a machine is intentionally powered on less often, raise `dashboard.staleCollectHours` in the dashboard machine's `config.json`. If an idle machine that collects successfully is marked stopped, the threshold is too short for its `collect.heartbeatHours`; see [choosing the heartbeat interval and the stopped threshold](#choosing-the-heartbeat-interval-and-the-stopped-threshold).
+4. **Threshold tuning**: if you only start the host occasionally, raise `dashboard.staleCollectHours` in the dashboard host's `config.json`. If an idle environment that collects successfully is marked stopped, the threshold is too short for its `collect.heartbeatHours`; see [choosing the heartbeat interval and the stopped threshold](#choosing-the-heartbeat-interval-and-the-stopped-threshold).
 
 ### Nothing appears after a push
 
 1. Confirm `tabane collect` reported `Published: yes` (for git or rclone) and check that `data/<env>/<YYYY-MM>.json.age` exists in the remote repository or synced folder.
-2. Verify `storage.branch` matches on both the collecting machine and the dashboard machine (default `main`).
+2. Verify `storage.branch` matches on both the collector and the dashboard host (default `main`).
 3. Wait for the next 15-minute `tabane build`, or run `tabane build` manually. If you use `tabane serve`, pull the git repo or restart `tabane serve` and reload the browser.
 4. Check the **Problems** section at the bottom of the dashboard. Files that fail decryption, schema parsing, or path verification are omitted from charts and listed there.
-5. If usage appears under an adjacent day, check that `timeZone` in `config.json` matches across all machines.
+5. If usage appears under an adjacent day, check that `timeZone` in `config.json` matches across all environments.
 
 ### Decrypt failures
 
@@ -533,9 +531,9 @@ When a month file cannot be decrypted, `tabane build` omits that month and lists
 
 Common causes and fixes:
 
-1. **Missing or wrong `dashboard.identityFile`**: on the dashboard machine, confirm `dashboard.identityFile` points to the private key whose public key (`age1...`) is listed in `encryption.recipients` on every collecting machine.
+1. **Missing or wrong `dashboard.identityFile`**: on the dashboard host, confirm `dashboard.identityFile` points to the private key whose public key (`age1...`) is listed in `encryption.recipients` on every collector.
 2. **Key permissions too open**: on POSIX systems, tabane refuses key files accessible by group or others. Run `chmod 600 ~/.config/tabane/*.key`.
-3. **Collecting machine used the wrong recipient**: fix `encryption.recipients` in that machine's `config.json` to include the dashboard's public key, then re-encrypt all of its months using its own machine key:
+3. **Collector used the wrong recipient**: fix `encryption.recipients` in that environment's `config.json` to include the dashboard's public key, then re-encrypt all of its months using its own local key:
 
    ```sh
    tabane collect --reencrypt

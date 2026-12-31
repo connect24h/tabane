@@ -1,32 +1,29 @@
 # tabane
 
-**Bundle your AI CLI token usage from every machine into one encrypted ledger — through storage you
-already own.**
+tabane shows token usage and remaining quota across your development environments.
+If you use one account on a laptop and a development VM, you can compare usage by environment and see how much quota the account has left.
 
-tabane is in public beta (0.7). The ledger format may still change before 1.0. See [CHANGELOG.md](CHANGELOG.md).
+[日本語](README.ja.md) · [Storage setup and sample dashboard](docs/SETUP.md)
 
-[日本語](README.ja.md)
+![Claude and Codex quotas, work locations and daily tokens for two sample environments](docs/images/dashboard.png)
 
-![tabane dashboard with two machines: Claude and Codex quota cards, work locations and daily tokens (fictitious data)](docs/images/dashboard.png)
+Each environment collects usage from local logs and writes monthly files to a private Git repository, a synced folder or an rclone remote.
+You don't need a tabane account or a dedicated server.
+If Claude Code deletes older conversations, the daily totals already in the ledger remain available.
 
-<sub>Screenshot generated from fictitious logs on two throwaway machines.</sub>
+The ledger records dates, models, token counts, costs and quota percentages.
+Optional herdr aggregation adds workspace labels.
+The collector omits prompts, log paths, host names and provider account IDs.
+Run `tabane preview` to inspect pending changes as JSON.
 
-tabane (束ね, "to bundle") collects token usage and rate-limit usage from AI coding CLIs on each of your
-machines, keeps it as small encrypted files in a git repository, a synced folder (Google Drive, OneDrive,
-Dropbox, Syncthing, a NAS) or an rclone remote, and renders one dashboard from all of them.
+By default, tabane encrypts files with [age](https://age-encryption.org) using the dashboard's public key.
+The storage provider can still see environment names, months and file sizes.
 
-- **No server.** There is no tabane service and no account. Storage is yours.
-- **Encrypted by default.** Each machine encrypts with [age](https://age-encryption.org) to the
-  dashboard's public key. Your storage provider sees machine names, months and file sizes, nothing else.
-- **History survives.** Claude Code deletes old logs; days already recorded stay in the ledger.
-- **Use your plan fully.** See each rate-limit window's pace and whether you are on track to leave quota
-  unused, with a warning at 90%.
-- **Minimal data.** Dates, model names, token counts, costs and rate-limit percentages. Never prompts,
-  log paths, host names or account ids. Optional herdr aggregation adds workspace labels to encrypted
-  months. `tabane preview` displays planned ledger changes as JSON.
+Version 0.7 is a public beta. The ledger format may change before 1.0. See [CHANGELOG.md](CHANGELOG.md).
 
-Supported sources: Claude Code, Codex CLI, Antigravity CLI (agy), Grok Build CLI, OpenRouter, and anything
-you describe with a [declarative source definition](#add-your-own-sources) or a local plugin.
+## Supported tools
+
+To add a tool missing from the table, use a [declarative source definition](#add-your-own-sources) or a local plugin.
 
 | CLI                   | Token counts                                   | Cost                                              | Quota used (%)                                                                       |
 | --------------------- | ---------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -43,11 +40,11 @@ Set `sources.<cli>` to `false` to turn one off, or `sources.<cli>.dir` to read a
 
 ```
 laptop      ─ tabane collect ─┐
-workstation ─ tabane collect ─┼─► data/<machine>/<YYYY-MM>.json.age ─► tabane serve / tabane build
+workstation ─ tabane collect ─┼─► data/<environment>/<YYYY-MM>.json.age ─► tabane serve / tabane build
 server      ─ tabane collect ─┘   (git · synced folder · rclone)        (decrypts with the dashboard key)
 ```
 
-Give each machine a distinct environment name so it writes to its own folder. Details are in
+Give each environment a unique name so it writes to its own folder. Details are in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/threat-model.md](docs/threat-model.md).
 
 ## Install
@@ -68,32 +65,32 @@ Use tabane by itself for collection and dashboards, or add [tabane-work](https:/
 
 ## Quick start
 
-[Choose storage and see three machines on one dashboard](docs/SETUP.md) · GitHub / Google Drive / OneDrive
+[Choose storage and see three environments on one dashboard](docs/SETUP.md) · GitHub / Google Drive / OneDrive
 
-### 1. The dashboard machine
+### 1. Set up the dashboard
 
-Pick the machine where you will look at the dashboard. For this example, prepare a shared folder
-that syncs to all participating machines.
+This example uses a folder that syncs across your environments.
+Set up the sync client first and replace `~/synced-folder` with its local path.
 
 ```sh
 tabane init --env laptop --storage folder --path ~/synced-folder/tabane --time-zone UTC
 ```
 
-This creates this machine's key, the **dashboard key**, and the config file (`~/.config/tabane/config.json` by default on Linux and macOS, `%APPDATA%\tabane\config.json` on Windows; `TABANE_CONFIG_DIR` selects another directory). It prints the
-dashboard's public key (`age1...`); the other machines need it. If the storage folder is missing but its parent exists, `init` creates it with mode 700.
+`init` creates a local key, the **dashboard key** and the configuration file (`~/.config/tabane/config.json` by default on Linux and macOS, `%APPDATA%\tabane\config.json` on Windows; `TABANE_CONFIG_DIR` selects another directory). It prints the
+dashboard's public key (`age1...`); the other environments need it. If the storage folder is missing but its parent exists, `init` creates it with mode 700.
 
 Use a pseudonym for `--env` ("laptop", "work-1"), not a host name: env names are visible in storage.
 
-### 2. Every other machine
+### 2. Add the other environments
 
-Point each machine at its local copy of the same shared folder and supply the dashboard public key.
-Set the same time zone on all machines to align day boundaries.
+Point each environment at its local copy of the same shared folder and supply the dashboard public key.
+Set the same time zone in all environments to align day boundaries.
 
 ```sh
 tabane init --env workstation --storage folder --path ~/synced-folder/tabane --dashboard-key age1... --time-zone UTC
 ```
 
-In a terminal, `tabane init` asks for Claude, Codex and Gemini (`agy`) account labels. In scripts, use `--account claude=personal --account agy=work-gemini`. Reuse the same label on machines that share an account. Use `--source-config` to name profiles individually. [Account setup](docs/OPERATIONS.md#register-account-labels-at-setup)
+In a terminal, `tabane init` asks for Claude, Codex and Gemini (`agy`) account labels. In scripts, use `--account claude=personal --account agy=work-gemini`. Reuse the same label in environments that share an account. Use `--source-config` to name profiles individually. [Account setup](docs/OPERATIONS.md#register-account-labels-at-setup)
 
 ### 3. Collect
 
@@ -107,9 +104,9 @@ The first run reads everything your CLIs still keep. After usage history exists,
 `tabane preview` skips storage sync and ledger writes. If OpenRouter `credits` mode is enabled,
 reading that source still updates its local credits state.
 
-On idle machines, `collect.heartbeatHours` (default `12`, range 0–2,160 hours) sets how long a successful collect waits before refreshing its collection timestamp. See [choosing the heartbeat interval and the stopped threshold](docs/OPERATIONS.md#choosing-the-heartbeat-interval-and-the-stopped-threshold).
+In idle environments, `collect.heartbeatHours` (default `12`, range 0–2,160 hours) sets how long a successful collect waits before refreshing its collection timestamp. See [choosing the heartbeat interval and the stopped threshold](docs/OPERATIONS.md#choosing-the-heartbeat-interval-and-the-stopped-threshold).
 
-### 4. Look
+### 4. Open the dashboard
 
 ```sh
 tabane serve                 # open the localhost URL printed by the command
@@ -128,29 +125,29 @@ The dashboard starts with 30 days grouped by work location. Account cards show r
 
 Use `sources.claude.account` and `sources.codex.account` to label one account per collector, or their `accounts` lists for multiple profiles. Set Claude's label with `tabane hook claude-statusline --account <label>` or `TABANE_ACCOUNT`. See [multi-account setup](docs/OPERATIONS.md#multiple-claude-or-codex-accounts).
 
-Work locations show the collector build beside the last collection. The summary flags partial totals when a machine has yet to collect today. Published task results appear by project across machines.
+Work locations show the collector build beside the last collection. The summary flags partial totals when an environment has yet to collect today. Published task results appear by project across environments.
 
 The default view works with JavaScript disabled. The page loads no external resources.
 
 ## Schedule regular runs
 
-Run `tabane collect` hourly on every machine. On the dashboard machine, run `tabane build` to refresh
+Run `tabane collect` hourly in every environment. On the dashboard host, run `tabane build` to refresh
 the HTML and `tabane watch --once --ledger` to send notifications, both every 15 minutes. If you use
 the AI CLIs inside WSL, install and schedule tabane inside WSL. See the [operations guide](docs/OPERATIONS.md) for scheduler templates.
 
 ## Storage
 
-| Storage                                                         | Config                                                                                 | Notes                                                                                                                                                                              |
-| --------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Synced folder (Google Drive, OneDrive, Dropbox, Syncthing, NAS) | `{"type": "folder", "path": "~/synced-folder/tabane"}`                                 | tabane only writes files; the desktop client syncs them. tabane never holds cloud credentials.                                                                                     |
-| Git (GitHub, GitLab, self-hosted)                               | `{"type": "git", "path": "~/tabane-ledger", "branch": "main"}`                         | Use a private repository and a deploy key per machine. Commits are made as `tabane-<env>@users.noreply.invalid`.                                                                   |
-| rclone                                                          | `{"type": "rclone", "path": "~/.local/state/tabane/staging", "remote": "dash:tabane"}` | For servers without a sync client. We recommend an sftp remote to the dashboard machine over a private network such as Tailscale, with a key restricted to sftp and to one folder. |
+| Storage                                                         | Config                                                                                 | Notes                                                                                                                                                                           |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Synced folder (Google Drive, OneDrive, Dropbox, Syncthing, NAS) | `{"type": "folder", "path": "~/synced-folder/tabane"}`                                 | tabane only writes files; the desktop client syncs them. tabane never holds cloud credentials.                                                                                  |
+| Git (GitHub, GitLab, self-hosted)                               | `{"type": "git", "path": "~/tabane-ledger", "branch": "main"}`                         | Use a private repository and a deploy key per environment. Commits are made as `tabane-<env>@users.noreply.invalid`.                                                            |
+| rclone                                                          | `{"type": "rclone", "path": "~/.local/state/tabane/staging", "remote": "dash:tabane"}` | For servers without a sync client. We recommend an sftp remote to the dashboard host over a private network such as Tailscale, with a key restricted to sftp and to one folder. |
 
-Use `folder` on an SFTP destination that reads the files locally. For cloud downloads, use `rclone` on the dashboard machine with the same remote folder.
+Use `folder` on an SFTP destination that reads the files locally. For cloud downloads, use `rclone` on the dashboard host with the same remote folder.
 
 ## Goals and warnings
 
-The aim is to use what you pay for, without hitting the wall.
+Use the projected usage at reset to decide whether to start more work or wait for the next quota window.
 
 - **Subscription windows** (Claude 5h / 7d, Codex windows): used %, the pace within the window, the usage
   projected at reset, and how much would go unused at the current pace.
@@ -161,7 +158,7 @@ The aim is to use what you pay for, without hitting the wall.
 - `tabane watch` checks every 15 minutes by default. Use `--once` for a single check from a timer.
   Each notification channel sends caution and critical alerts at most once per account window
   per reset cycle. If both thresholds are first reached in the same check, it sends only critical.
-  With `--ledger`, it checks all machines in shared storage and also alerts when a machine stops collecting.
+  With `--ledger`, it checks all environments in shared storage and also alerts when an environment stops collecting.
 
 ```json
 {
@@ -236,7 +233,7 @@ Describe where a tool writes usage records and which fields hold the numbers:
 tabane source test my-tool.json   # try it against your files
 ```
 
-Then list the file in `customSources`. Definitions never run code, so they are safe to share. Formats:
+Then list the file in `customSources`. Definitions do not execute code. Check for private paths before sharing a definition. Supported formats include
 `jsonl`, `json` (with `records` pointing at the array) and `csv` (fields are column headers). A JSON Schema
 for editors is in [`schemas/source.schema.json`](schemas/source.schema.json).
 
@@ -256,7 +253,7 @@ OpenRouter is opt-in. This configuration enables it in `credits` mode.
 
 - `credits` (default): daily spend from `GET /api/v1/key` with a normal API key (`OPENROUTER_API_KEY`).
 - `activity`: daily tokens per model from `GET /api/v1/activity`. This needs a **management key**
-  (`OPENROUTER_MANAGEMENT_KEY`), which can create and delete keys — enable it on the dashboard machine
+  (`OPENROUTER_MANAGEMENT_KEY`), which can create and delete keys — enable it on the dashboard host
   only.
 
 OpenRouter reports activity per UTC day. `sources.openrouter.activityDay` chooses the ledger date of such a
@@ -284,11 +281,11 @@ points at a mode-600 file holding the key; it is read only when the environment 
 
 | Command                                                                                                                                                                                                                |                                                                                                                                                                                                                                                                                                 |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tabane init --env <name> --storage <folder\|git\|rclone> --path <dir> [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>] [--account <source=label> ...] [--source-config <file>]` | Create keys and config for this machine. `--account` names one account per source; `--source-config` imports a JSON `sources` object with named profiles                                                                                                                                        |
-| `tabane collect [--backfill] [--no-publish] [--reencrypt] [--json]`                                                                                                                                                    | Read logs, write and publish this machine's months (`--reencrypt` after changing recipients)                                                                                                                                                                                                    |
+| `tabane init --env <name> --storage <folder\|git\|rclone> --path <dir> [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>] [--account <source=label> ...] [--source-config <file>]` | Create keys and config for this environment. `--account` names one account per source; `--source-config` imports a JSON `sources` object with named profiles                                                                                                                                    |
+| `tabane collect [--backfill] [--no-publish] [--reencrypt] [--json]`                                                                                                                                                    | Read logs, write and publish this environment's months (`--reencrypt` after changing recipients)                                                                                                                                                                                                |
 | `tabane preview`                                                                                                                                                                                                       | Print planned ledger changes as JSON without writing month files                                                                                                                                                                                                                                |
 | `tabane status [--ledger] [--json]`                                                                                                                                                                                    | Show local rate-limit windows by account. Text output numbers multiple accounts for the same CLI window as `account 1/2` and so on. JSON includes `account` and `accounts` fields. Exit with code 2 at the warning threshold, otherwise 1 when a source or requested ledger file cannot be read |
-| `tabane watch [--once] [--ledger] [--interval <minutes>]`                                                                                                                                                              | Notify at caution and critical thresholds. With `--ledger`, check all machines and alert on stopped collections                                                                                                                                                                                 |
+| `tabane watch [--once] [--ledger] [--interval <minutes>]`                                                                                                                                                              | Notify at caution and critical thresholds. With `--ledger`, check all environments and alert on stopped collections                                                                                                                                                                             |
 | `tabane serve [--port <n>]`                                                                                                                                                                                            | Dashboard on 127.0.0.1                                                                                                                                                                                                                                                                          |
 | `tabane build [-o, --output <file>] [--json]`                                                                                                                                                                          | Dashboard as one HTML file. `--json` prints the output path and problems as JSON                                                                                                                                                                                                                |
 | `tabane source test <definition.json> [--days <n>]`                                                                                                                                                                    | Try a declarative source definition                                                                                                                                                                                                                                                             |
@@ -305,17 +302,15 @@ points at a mode-600 file holding the key; it is read only when the environment 
 - The dashboard loads nothing external and escapes every value from storage. The local server only
   answers 127.0.0.1 / localhost requests that carry the random token it printed at start.
 
-What tabane does **not** protect against:
+Restrict write access to the ledger. Anyone with write access can add or replace files under any environment name. They can also exhaust memory during a dashboard build.
 
-- Anyone who can write to the shared storage is trusted. They can add or replace ledger files under
-  any machine name, or make a dashboard build run out of memory (they cannot make tabane run code).
-- The HTML that `tabane build` writes is decrypted plaintext. Keep it private.
+The HTML file written by `tabane build` contains decrypted data. Keep it private.
 
 See [SECURITY.md](SECURITY.md) to report a vulnerability, and [docs/threat-model.md](docs/threat-model.md).
 
 ## Documentation
 
-- [Operations guide](docs/OPERATIONS.md) ([日本語](docs/OPERATIONS.ja.md)) — scheduling, adding machines, authenticated web hosting, notifications, upgrades, and troubleshooting
+- [Operations guide](docs/OPERATIONS.md) ([日本語](docs/OPERATIONS.ja.md)) — scheduling, adding environments, authenticated web hosting, notifications, upgrades, and troubleshooting
 - [Dashboard guide](docs/DASHBOARD.md) ([日本語](docs/DASHBOARD.ja.md)) — sections, limit colours, pace markers, and what is omitted
 - [Architecture](docs/ARCHITECTURE.md) — layers, ledger format, and encryption model
 - [Threat model](docs/threat-model.md) — assets, privacy guarantees, and mitigations
@@ -327,9 +322,8 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability, and [docs/threat-model
 
 ## Related tools
 
-[ccusage](https://github.com/ccusage/ccusage) and [tokscale](https://github.com/junhoyeo/tokscale) read
-far more CLIs on one machine. tabane focuses on combining many machines through storage you own, with
-encryption, durable history and rate-limit goals. Using them side by side is fine.
+For a session breakdown on a single host, use [ccusage](https://github.com/ccusage/ccusage) or [tokscale](https://github.com/junhoyeo/tokscale) alongside tabane.
+Both support more CLIs than tabane.
 
 ## Development
 
