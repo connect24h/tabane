@@ -1,7 +1,7 @@
 // Claude Code session usage is recorded on assistant lines in <projects>/**/*.jsonl.
 // Status-line hooks receive rate_limits on stdin and may persist that object as a snapshot.
 // Origin: Claude Code sessions and status-line input observed in local logs, checked 2026-12-03.
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { idSchema, modelNameSchema, sessionIdSchema } from '../../core/usage.ts';
 import type { Id, LimitSnapshot, LimitWindow, UsageEvent } from '../../core/usage.ts';
@@ -26,6 +26,7 @@ const lineSchema = z.object({
   timestamp: z.unknown().optional(),
   requestId: z.string().min(1).optional().catch(undefined),
   uuid: z.string().min(1).optional().catch(undefined),
+  sessionId: sessionIdSchema.optional().catch(undefined),
   message: z
     .object({
       id: z.string().min(1).optional().catch(undefined),
@@ -69,6 +70,15 @@ export function claudeDefaults(options: {
   };
 }
 
+/** The nearest directory below the projects root that is named after a session. */
+function ancestorSessionId(projectsDir: string, file: string): string | undefined {
+  for (const name of relative(projectsDir, dirname(file)).split(sep).toReversed()) {
+    const sessionId = sessionIdSchema.safeParse(name).data;
+    if (sessionId !== undefined) return sessionId;
+  }
+  return undefined;
+}
+
 async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): Promise<SourceReading> {
   const invalidIds = new Set<string>();
   const byId = new Map<string, UsageEvent>();
@@ -78,7 +88,10 @@ async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): 
     for (const file of files) {
       if (seen.has(file)) continue;
       seen.add(file);
-      const sessionId = sessionIdSchema.safeParse(basename(file, '.jsonl')).data;
+      // Subagent transcripts live in <session>/subagents/agent-<id>.jsonl. Their usage belongs
+      // to the session that started them, named by each line or by the session directory.
+      const fileSessionId = sessionIdSchema.safeParse(basename(file, '.jsonl')).data;
+      const parentSessionId = fileSessionId === undefined ? ancestorSessionId(dir, file) : undefined;
       let lineNumber = 0;
       for await (const line of readJsonLines(file, lineSchema, ctx.signal)) {
         lineNumber++;
@@ -93,6 +106,7 @@ async function readEvents(projectsDirs: readonly string[], ctx: SourceContext): 
         invalidIds.delete(key);
         const model = message.model ?? 'unknown';
         const usage = message.usage;
+        const sessionId = fileSessionId ?? line.sessionId ?? parentSessionId;
         // One response spans multiple content blocks with the same message.id. Only its last
         // line carries the final output count; summing the blocks would count the response twice.
         byId.set(key, {

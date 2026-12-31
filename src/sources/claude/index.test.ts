@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -88,6 +88,68 @@ it.each([
   expect(events.map(({ tokens }) => tokens)).toEqual([
     { input: 10, cachedInput: 20, cacheWrite: 5, output: 9, ...expected },
   ]);
+});
+
+it('attributes subagent usage to the session that started it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const parent = '11111111-2222-4333-8444-555555555555';
+  const named = 'AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE';
+  const other = '99999999-8888-4777-8666-555555555555';
+  const line = (id: string, output_tokens: number, sessionId?: unknown) =>
+    JSON.stringify({
+      timestamp: since.toISOString(),
+      sessionId,
+      message: { id, role: 'assistant', model: 'claude-sonnet-5', usage: { input_tokens: 1, output_tokens } },
+    });
+  const subagents = join(root, 'project', parent, 'subagents');
+  await mkdir(subagents, { recursive: true });
+  await mkdir(join(root, 'project', 'notes'), { recursive: true });
+  await writeFile(join(root, 'project', `${parent}.jsonl`), [line('top', 1, other), line('shared', 2)].join('\n'));
+  await writeFile(
+    join(subagents, 'agent-x.jsonl'),
+    [line('directory', 4), line('invalid', 8, 'agent-x'), line('non-string', 16, 7), line('named', 32, named)].join(
+      '\n',
+    ),
+  );
+  await writeFile(join(root, 'project', 'notes', 'agent-y.jsonl'), line('orphan', 64));
+  await writeFile(join(root, 'project', 'loose.jsonl'), line('loose', 128, named));
+
+  const result = await createClaudeSource({ projectsDirs: [root] }).read(ctx);
+  const sessionByOutput = new Map(result.events.map((event) => [event.tokens.output, event.sessionId]));
+  expect(sessionByOutput).toEqual(
+    new Map([
+      // A session file keeps the ID in its name whatever its lines say.
+      [1, parent],
+      [2, parent],
+      [4, parent],
+      [8, parent],
+      [16, parent],
+      [32, named.toLowerCase()],
+      [64, undefined],
+      [128, named.toLowerCase()],
+    ]),
+  );
+  expect(result.events.reduce((sum, { tokens }) => sum + tokens.input + tokens.output, 0)).toBe(255 + 8);
+  expect(result.droppedEvents).toBeUndefined();
+});
+
+it('ignores a session-like directory name outside the projects root', async () => {
+  const outer = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(outer);
+  const root = join(outer, '11111111-2222-4333-8444-555555555555', 'projects');
+  await mkdir(join(root, 'project'), { recursive: true });
+  await writeFile(
+    join(root, 'project', 'agent-x.jsonl'),
+    JSON.stringify({
+      timestamp: since.toISOString(),
+      message: { id: 'outside', role: 'assistant', usage: { output_tokens: 3 } },
+    }),
+  );
+
+  const result = await createClaudeSource({ projectsDirs: [root] }).read(ctx);
+  expect(result.events).toHaveLength(1);
+  expect(result.events[0]).not.toHaveProperty('sessionId');
 });
 
 it('counts each omitted Claude message once and keeps messages with a valid copy', async () => {
