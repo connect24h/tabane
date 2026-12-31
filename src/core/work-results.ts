@@ -43,7 +43,23 @@ export interface EnvironmentWorkResults {
   readonly results: WorkResults;
 }
 
-/** Parses one strict v1 document without exposing its contents in errors. */
+/** Raised for a snapshot that lists one project more than once, so readers can report it specifically. */
+export class DuplicateWorkProjectError extends TabaneError {
+  constructor(index: number) {
+    super('CONFIG_INVALID', `Invalid work results: duplicate project ID at ${formatPath(['projects', index])}`);
+  }
+}
+
+/** Returns the position of the first project whose ID already appeared earlier in the snapshot. */
+function duplicateProjectIndex(projects: WorkResults['projects']): number {
+  const seen = new Set<string>();
+  return projects.findIndex(({ id }) => seen.size === seen.add(id).size);
+}
+
+/**
+ * Parses one strict v1 document without exposing its contents in errors. A project ID may appear
+ * once per snapshot: counts for a repeated ID would otherwise be added twice for one environment.
+ */
 export function parseWorkResults(text: string): WorkResults {
   if (Buffer.byteLength(text, 'utf8') > MAX_WORK_RESULTS_BYTES) {
     throw new TabaneError('CONFIG_INVALID', 'Invalid work results: document exceeds 4 MiB');
@@ -63,5 +79,7 @@ export function parseWorkResults(text: string): WorkResults {
         : `unexpected or missing data at ${formatPath(issue?.path ?? [])}`;
     throw new TabaneError('CONFIG_INVALID', `Invalid work results: ${detail}`);
   }
+  const duplicate = duplicateProjectIndex(parsed.data.projects);
+  if (duplicate !== -1) throw new DuplicateWorkProjectError(duplicate);
   return parsed.data;
 }

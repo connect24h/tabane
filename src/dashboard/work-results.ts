@@ -38,10 +38,18 @@ function sumCounts(a: readonly number[], b: readonly number[]): readonly number[
   return a.map((count, i) => count + (b[i] ?? 0));
 }
 
+/**
+ * Adds counts across environments only. Stored snapshots with a repeated project ID are rejected
+ * when read; for any other caller the first entry stands and later ones are left out, so one
+ * environment is never counted twice.
+ */
 function byProject(snapshots: NonNullable<DashboardInput['workResults']>): ReadonlyMap<string, ProjectResults> {
   const projects = new Map<string, ProjectResults>();
   for (const { env, results } of snapshots) {
+    const seen = new Set<string>();
     for (const project of results.projects) {
+      if (seen.has(project.id)) continue;
+      seen.add(project.id);
       const group: ProjectResults = projects.get(project.id) ?? { envs: new Map(), recent: [] };
       const counts = countsOf(project);
       const previous = group.envs.get(env);

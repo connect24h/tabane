@@ -130,6 +130,56 @@ describe('work results in a folder ledger', () => {
     await expect(readdir(join(ledger, 'work'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it('rejects a snapshot that repeats a project ID before writing, without echoing the ID', async () => {
+    const project = results.projects[0];
+    if (project === undefined) throw new Error('Expected a fixture project');
+    const other = { ...project, id: 'other-project' };
+    const repeated = { ...results, projects: [project, other, { ...project, done: 3 }] };
+    const result = await invoke(['work-results', 'publish'], JSON.stringify(repeated));
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('Invalid work results: duplicate project ID at projects[2]');
+    expect(result.stderr).not.toContain(project.id);
+    await expect(readdir(join(ledger, 'work'))).rejects.toMatchObject({ code: 'ENOENT' });
+
+    const distinct = { ...results, projects: [project, other] };
+    expect(await invoke(['work-results', 'publish'], JSON.stringify(distinct))).toMatchObject({ code: 0, stderr: '' });
+  });
+
+  it('leaves a stored snapshot with a repeated project ID out of the totals and reports it', async () => {
+    const project = results.projects[0];
+    if (project === undefined) throw new Error('Expected a fixture project');
+    const completed = {
+      ...project,
+      done: 3,
+      failed: 0,
+      rejected: 0,
+      waiting: { merge: 0, proposals: 0, attention: 0 },
+    };
+    const { recipient } = await dashboardIdentity();
+    expect(
+      (await invoke(['work-results', 'publish'], JSON.stringify({ ...results, projects: [completed] }))).code,
+    ).toBe(0);
+    const work = join(ledger, 'work');
+    const repeated = { ...results, projects: [completed, completed] };
+    await writeFile(join(work, 'desktop.json.age'), await encrypt(JSON.stringify(repeated), [recipient]));
+    await writeFile(
+      join(work, 'server.json.age'),
+      await encrypt(JSON.stringify({ ...results, projects: [completed] }), [recipient]),
+    );
+
+    const output = join(home, 'report.html');
+    const result = await invoke(['build', '-o', output]);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toMatch(/Warning: .*list a project ID more than once: work\/desktop\.json\.age/);
+    expect(result.stderr).not.toMatch(/work\/(?:laptop|server)\.json\.age/);
+    const section = /<section id="work-results"[\s\S]*?<\/section>/.exec(await readFile(output, 'utf8'))?.[0] ?? '';
+    expect(section).not.toContain('>desktop<');
+    // laptop and server each report 3; the repeated desktop entries add nothing.
+    expect(section.match(/<td class="n num">3<\/td>/g)).toHaveLength(2);
+    expect(section.match(/<td class="n num">6<\/td>/g)).toHaveLength(1);
+    expect(section).not.toMatch(/<td class="n num">(?:9|12)<\/td>/);
+  });
+
   it('requires an encrypted ledger before publishing work results', async () => {
     const path = join(home, 'config', 'config.json');
     await writeFile(

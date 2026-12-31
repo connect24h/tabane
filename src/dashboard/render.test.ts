@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { accountWindows } from '../core/goals/accounts.ts';
+import type { EnvironmentWorkResults } from '../core/work-results.ts';
 import { renderDashboard } from './render.ts';
 import { dashboardInput, ledger, usage } from './test-fixtures.ts';
 
@@ -56,6 +57,35 @@ describe('redesigned dashboard', () => {
     expect(html).toContain('直近7日間');
     expect(html.match(/class="badge stale"/g)).toHaveLength(1);
     expect(html).toMatch(/<th scope="row">env-b<\/th>(?:(?!<\/tr>)[\s\S])*?class="badge stale"/);
+  });
+
+  it('counts a project repeated inside one snapshot once and still adds it across environments', () => {
+    const project = {
+      id: 'project-a',
+      done: 3,
+      failed: 0,
+      rejected: 0,
+      waiting: { merge: 0, proposals: 0, attention: 0 },
+      recent: [{ id: 1, title: 'task-a', status: 'done' as const, finishedAt: '2026-12-03T11:00:00Z' }],
+    };
+    const snapshot = { schema: 'tabane-work-results/v1' as const, generatedAt: '2026-12-03T12:00:00Z', days: 7 };
+    function doneCells(workResults: readonly EnvironmentWorkResults[]) {
+      const html = renderDashboard(dashboardInput({ workResults }));
+      const section = /<section id="work-results"[\s\S]*?<\/section>/.exec(html)?.[0] ?? '';
+      const tables = [...section.matchAll(/<tbody>[\s\S]*?<\/tbody>/g)].map((body) =>
+        [...body[0].matchAll(/<tr>(?:(?!<\/tr>)[\s\S])*?<td class="n num">(\d+)<\/td>/g)].map((row) => row[1]),
+      );
+      return { tables, tasks: section.match(/>task-a</g)?.length ?? 0 };
+    }
+
+    const repeated = { ...snapshot, projects: [project, project] };
+    expect(doneCells([{ env: 'env-a', results: repeated }])).toEqual({ tables: [['3'], ['3']], tasks: 1 });
+    expect(
+      doneCells([
+        { env: 'env-a', results: repeated },
+        { env: 'env-b', results: { ...snapshot, projects: [project] } },
+      ]),
+    ).toEqual({ tables: [['6'], ['3', '3']], tasks: 2 });
   });
 
   it('merges recent project tasks newest first with their env and shows each snapshot’s day span', () => {

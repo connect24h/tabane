@@ -2,7 +2,12 @@ import { lstat, mkdir, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { TabaneError } from '../core/errors.ts';
 import { idSchema } from '../core/usage.ts';
-import { MAX_WORK_RESULTS_BYTES, parseWorkResults, type EnvironmentWorkResults } from '../core/work-results.ts';
+import {
+  DuplicateWorkProjectError,
+  MAX_WORK_RESULTS_BYTES,
+  parseWorkResults,
+  type EnvironmentWorkResults,
+} from '../core/work-results.ts';
 import { ReadBudgetExceededError, readBoundedFile, writePrivateFile } from '../io/files.ts';
 import type { ReadBudget } from './month-files.ts';
 
@@ -87,7 +92,11 @@ export async function readWorkFiles(
           problems.push(`Skipped work results over the total read limit, starting with work/${entry.name}`);
           break;
         }
-        problems.push(`Cannot read or validate work results: work/${entry.name}`);
+        problems.push(
+          error instanceof DuplicateWorkProjectError
+            ? `Ignored work results that list a project ID more than once: work/${entry.name}`
+            : `Cannot read or validate work results: work/${entry.name}`,
+        );
       }
     }
   } catch (error) {
