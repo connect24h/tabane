@@ -35,6 +35,7 @@ async function watchFixture(
     webhook?: boolean;
     notify?: Record<string, unknown>;
     problems?: readonly string[];
+    budgetUsd?: number;
     lang?: 'en' | 'ja';
     timeZone?: string;
   } = {},
@@ -87,7 +88,9 @@ async function watchFixture(
     checkBudget(spentUsd: number, now = NOW, ledgerMode = true) {
       const at = new Date(now);
       const { timeZone, goals } = config;
-      const budgets = [evaluateBudget('openrouter', spentUsd, 30, at, timeZone, goals.warnPercent)];
+      const budgets = [
+        evaluateBudget('openrouter', spentUsd, options.budgetUsd ?? 30, at, timeZone, goals.warnPercent),
+      ];
       vi.mocked(loadDashboardInput).mockResolvedValue(dashboardInput({ budgets, problems: options.problems ?? [] }));
       return watchOnce(config, { ...ctx, now: () => at }, { ledger: ledgerMode });
     },
@@ -575,6 +578,16 @@ it('sends one budget alert per channel per calendar month and keeps it across ch
   const january = await savedKeys();
   expect(january).toContain('slack|critical|openrouter|budget|2027-01');
   expect(january.join()).not.toContain('2026-12');
+});
+
+it('sends a single monthly alert when fractional spend reaches exactly 90% of the budget', async () => {
+  const watch = await watchFixture({ budgetUsd: 9 });
+  expect((await watch.checkBudget(8.0999)).sent).toEqual([]);
+  expect((await watch.checkBudget(8.1)).sent).toEqual([
+    'tabane: openrouter monthly budget 90% (critical, $8.10 / $9.00)',
+  ]);
+  expect((await watch.checkBudget(8.1)).sent).toEqual([]);
+  expect(watch.fetch).toHaveBeenCalledTimes(1);
 });
 
 it('retries a budget alert only on the channel that failed', async () => {

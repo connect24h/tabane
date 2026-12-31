@@ -125,6 +125,14 @@ describe('budgets', () => {
     expect(budgetAt(new Date('2026-12-16T15:00:00Z'))).toMatchObject({ spentUsd: 50, level: 'warning' });
   });
 
+  it('warns at exactly 90% of a $9 budget and preserves sub-cent differences below it', () => {
+    const now = new Date('2026-12-16T00:00:00Z');
+    const below = evaluateBudget('openrouter', 8.0999, 9, now, 'UTC', 90);
+    expect(below.usedPercent).toBeLessThan(90);
+    expect(below.level).toBe('ok');
+    expect(evaluateBudget('openrouter', 8.1, 9, now, 'UTC', 90)).toMatchObject({ usedPercent: 90, level: 'warning' });
+  });
+
   it('warns at the threshold and projects to the end of the month', () => {
     const now = new Date('2026-12-16T15:00:00Z'); // Dec 17 00:00 in Tokyo: 16 of 31 days passed
     const status = evaluateBudget('openrouter', 45, 50, now, 'Asia/Tokyo', 90);

@@ -51,7 +51,8 @@ export function evaluateBudget(
   timeZone: string,
   warnPercent: number,
 ): BudgetStatus {
-  const usedPercent = (spentUsd / budgetUsd) * 100;
+  // Drop floating-point noise at the threshold (e.g. $8.10 of $9 gives 89.99999999999999%).
+  const usedPercent = Number(((spentUsd / budgetUsd) * 100).toPrecision(15));
   const elapsed = monthElapsed(now, timeZone);
   return {
     source,
