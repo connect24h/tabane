@@ -30,8 +30,8 @@ const lineSchema = z.object({
     .object({
       id: z.string().min(1).optional().catch(undefined),
       role: z.string().optional(),
-      model: modelNameSchema.optional(),
-      usage: claudeUsageSchema.optional(),
+      model: modelNameSchema.optional().catch(undefined),
+      usage: claudeUsageSchema.optional().catch(undefined),
     })
     .optional(),
 });

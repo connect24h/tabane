@@ -4,19 +4,22 @@
 import { z } from 'zod';
 import { tokenCount } from '../../core/usage.ts';
 
+const optionalTokenCount = tokenCount.optional().catch(undefined);
+
 /** The allow-listed message.usage fields in Claude Code session logs. */
 export const claudeUsageSchema = z
   .object({
-    input_tokens: tokenCount.optional(),
-    output_tokens: tokenCount.optional(),
-    cache_read_input_tokens: tokenCount.optional(),
-    cache_creation_input_tokens: tokenCount.optional(),
+    input_tokens: optionalTokenCount,
+    output_tokens: optionalTokenCount,
+    cache_read_input_tokens: optionalTokenCount,
+    cache_creation_input_tokens: optionalTokenCount,
     cache_creation: z
       .object({
-        ephemeral_5m_input_tokens: tokenCount.optional(),
-        ephemeral_1h_input_tokens: tokenCount.optional(),
+        ephemeral_5m_input_tokens: optionalTokenCount,
+        ephemeral_1h_input_tokens: optionalTokenCount,
       })
-      .optional(),
+      .optional()
+      .catch(undefined),
   })
   .readonly();
 

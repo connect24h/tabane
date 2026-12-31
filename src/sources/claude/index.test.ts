@@ -49,6 +49,47 @@ it('deduplicates assistant messages across files with the last valid line winnin
   expect(result.events[1]?.costUsd).toBeNull();
 });
 
+it('keeps usage under unknown for null, empty and overlong model names', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const lines = [null, '', 'm'.repeat(201)].map((model, index) =>
+    JSON.stringify({
+      timestamp: since.toISOString(),
+      message: { id: `msg-${index}`, role: 'assistant', model, usage: { input_tokens: 10, output_tokens: 2 } },
+    }),
+  );
+  await writeFile(join(root, 'a.jsonl'), lines.join('\n'));
+
+  const { events } = await createClaudeSource({ projectsDirs: [root] }).read(ctx);
+  expect(events).toHaveLength(3);
+  for (const event of events) {
+    expect(event).toMatchObject({ model: 'unknown', tokens: { input: 10, output: 2 }, costUsd: null });
+  }
+});
+
+it.each([
+  { field: 'input_tokens', value: null, expected: { input: 0 } },
+  { field: 'output_tokens', value: 1.5, expected: { output: 0 } },
+  { field: 'cache_read_input_tokens', value: -1, expected: { cachedInput: 0 } },
+  { field: 'cache_creation_input_tokens', value: null, expected: { cacheWrite: 0 } },
+  { field: 'cache_creation', value: null, expected: {} },
+])('keeps the final counts for a repeated message with malformed $field', async ({ field, value, expected }) => {
+  const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
+  roots.push(root);
+  const line = (usage: Record<string, unknown>) =>
+    JSON.stringify({
+      timestamp: since.toISOString(),
+      message: { id: 'same', role: 'assistant', model: 'claude-sonnet-5', usage },
+    });
+  const final = { input_tokens: 10, cache_read_input_tokens: 20, cache_creation_input_tokens: 5, output_tokens: 9 };
+  await writeFile(join(root, 'a.jsonl'), [line({ output_tokens: 1 }), line({ ...final, [field]: value })].join('\n'));
+
+  const { events } = await createClaudeSource({ projectsDirs: [root] }).read(ctx);
+  expect(events.map(({ tokens }) => tokens)).toEqual([
+    { input: 10, cachedInput: 20, cacheWrite: 5, output: 9, ...expected },
+  ]);
+});
+
 it('counts each omitted Claude message once and keeps messages with a valid copy', async () => {
   const root = await mkdtemp(join(tmpdir(), 'tabane-claude-'));
   roots.push(root);
