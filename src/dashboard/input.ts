@@ -1,3 +1,4 @@
+import type { SessionTrace } from '../core/session-trace.ts';
 import type { BudgetStatus } from '../core/goals/budgets.ts';
 import type { AccountWindow } from '../core/goals/accounts.ts';
 import type { CollectionHealth } from '../core/goals/collection.ts';
@@ -20,6 +21,7 @@ export interface DashboardInput {
   readonly warnPercent: number;
   /** All machines, all months */
   readonly months: readonly LedgerMonth[];
+  readonly sessionTrace?: SessionTrace;
   readonly workResults?: readonly EnvironmentWorkResults[];
   readonly collection: readonly CollectionHealth[];
   readonly windows: readonly AccountWindow[];

@@ -17,6 +17,7 @@ import { DASHBOARD_STYLES } from './styles.ts';
 import type { CalendarView } from './types.ts';
 import { RANGE_DAYS } from './types.ts';
 import { buildDashboardView } from './view.ts';
+import { renderSessionTrace } from './session-trace.ts';
 import { renderWorkResults } from './work-results.ts';
 
 /** Three CLI-coloured strands tied by one band: the bundle the name refers to. */
@@ -123,6 +124,9 @@ function header(input: DashboardInput): ViewNode {
     h('button', { type: 'button', 'data-range': days, 'aria-pressed': String(days === 30) }, t[`range${days}`]),
   );
   const links = input.links?.filter(({ href }) => isSafeDashboardHref(href)) ?? [];
+  if (input.sessionTrace && !links.some(({ label }) => label === 'Stratum')) {
+    links.push({ label: 'Stratum', href: '#session-trace' });
+  }
   const themeIcon = h('svg', { viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': 'true' }, [
     h('circle', { cx: 8, cy: 8, r: 6.5, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5 }),
     h('path', { d: 'M8 1.5a6.5 6.5 0 0 1 0 13z', fill: 'currentColor' }),
@@ -350,6 +354,7 @@ export function renderDashboard(input: DashboardInput): string {
     ...attention(input, limits.alerts, stopped.length),
     h('div', { class: 'panels', id: 'panels' }, panels),
     ...renderWorkResults(input),
+    ...renderSessionTrace(input),
     ...problemsSection(input, stopped),
     ...layoutAnnouncer(input),
   ];

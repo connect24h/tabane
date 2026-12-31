@@ -1,14 +1,16 @@
 import { z } from 'zod';
+import { loadDashboardInput } from '../../app/dashboard-data.ts';
 import { loadAppConfig } from '../../app/config.ts';
 import { publishWorkResults, readWorkResultsInput } from '../../app/work-results.ts';
 import { TabaneError } from '../../core/errors.ts';
-import { MAX_WORK_RESULTS_BYTES, parseWorkResults } from '../../core/work-results.ts';
+import { MAX_WORK_RESULTS_BYTES, attachTrace, parseWorkResults } from '../../core/work-results.ts';
 import { parseInput, parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
 
-const USAGE = 'Usage: tabane work-results publish [--file <path>]';
+const USAGE =
+  'Usage: tabane work-results publish [--file <path>] [--trace-file <path>]\n       tabane work-results export';
 
-async function readStdin(stdin: CliIO['stdin']): Promise<Uint8Array> {
+export async function readStdin(stdin: CliIO['stdin']): Promise<Uint8Array> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of stdin) {
@@ -32,9 +34,31 @@ function decodeInput(bytes: Uint8Array): string {
 
 /** Publishes the summary produced by tabane-work from stdin or a file. */
 export async function workResultsCommand(args: readonly string[], io: CliIO): Promise<number> {
-  const { values, positionals } = parseOptions(args, { file: { type: 'string' } }, true);
+  const { values, positionals } = parseOptions(
+    args,
+    { file: { type: 'string' }, 'trace-file': { type: 'string' } },
+    true,
+  );
   if (values.help) {
     io.stdout.write(`${USAGE}\nRead work results JSON from stdin unless a file is supplied.\n`);
+    return 0;
+  }
+  if (
+    positionals.length === 1 &&
+    positionals[0] === 'export' &&
+    values.file === undefined &&
+    values['trace-file'] === undefined
+  ) {
+    const config = await loadAppConfig(io.context);
+    const input = await loadDashboardInput(config, io.context, {
+      sync: true,
+      warnWork: (message) => io.stderr.write(message + '\n'),
+    });
+    const snapshots = (input.workResults ?? []).map(({ env, results }) => ({
+      env,
+      results: { ...results, projects: results.projects.map((p) => ({ ...p, recent: [] })) },
+    }));
+    io.stdout.write(JSON.stringify({ local: config.env, snapshots }) + '\n');
     return 0;
   }
   if (positionals.length !== 1 || positionals[0] !== 'publish') throw new TabaneError('CONFIG_INVALID', USAGE);
@@ -50,7 +74,12 @@ export async function workResultsCommand(args: readonly string[], io: CliIO): Pr
   );
   const bytes =
     file === undefined ? await readStdin(io.stdin) : await readWorkResultsInput(file, io.context.environment.platform);
-  const results = parseWorkResults(decodeInput(bytes));
+  const base = parseWorkResults(decodeInput(bytes));
+  const path = parseInput(z.string().min(1).optional(), values['trace-file']);
+  const results =
+    path === undefined
+      ? base
+      : attachTrace(base, decodeInput(await readWorkResultsInput(path, io.context.environment.platform)));
   const published = await publishWorkResults(await loadAppConfig(io.context), io.context, results);
   io.stdout.write(published ? 'Work results published.\n' : 'Work results saved.\n');
   return 0;
