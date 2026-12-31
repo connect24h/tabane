@@ -36,9 +36,9 @@ export const activityRowSchema = z.looseObject({
   /** USD */
   usage: amount.nullish().transform((value) => value ?? 0),
 });
-export type ActivityRow = z.output<typeof activityRowSchema>;
 
-export const activityResponseSchema = z.looseObject({ data: z.array(activityRowSchema).max(100_000) });
+// Bound the full response before readActivity parses each row independently.
+export const activityResponseSchema = z.looseObject({ data: z.array(z.unknown()).max(100_000) });
 
 /** GET /key: the calling key's spend and limit. */
 export const keyInfoSchema = z.looseObject({

@@ -1266,7 +1266,7 @@ describe('CLI', () => {
     const result = await invoke(['collect', '--no-publish', ...(json ? ['--json'] : [])]);
     expect(result.code, result.stderr).toBe(0);
     if (json) expect(JSON.parse(result.stdout)).toMatchObject({ droppedEvents: { claude: 5 } });
-    else expect(result.stderr).toContain('Warning: claude: dropped 5 events with invalid timestamps');
+    else expect(result.stderr).toContain('Warning: claude: dropped 5 invalid usage records');
     const { months } = await loadDashboardInput(await loadAppConfig(ctx), ctx);
     expect(months.flatMap((month) => Object.keys(month.days))).toEqual(['2026-12-03']);
     expect(months[0]?.days['2026-12-03']).toMatchObject({

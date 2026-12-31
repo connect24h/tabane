@@ -13,7 +13,7 @@ export interface SourceContext {
 export interface SourceReading {
   readonly events: readonly UsageEvent[];
   readonly limits?: LimitSnapshot;
-  /** Usage records discarded because their timestamp could not be accepted. */
+  /** Invalid usage records reported by the reader, including records with invalid timestamps. */
   readonly droppedEvents?: number;
   /** Databases that could not be read completely, so some of their usage may be missing from `events`. */
   readonly unreadableDatabases?: number;
@@ -53,7 +53,7 @@ export function isValidEventTimestamp(at: Date, now: Date): boolean {
   return time >= EARLIEST_EVENT_MS && time < FIRST_EXTENDED_YEAR_MS && time <= now.getTime() + FUTURE_TOLERANCE_MS;
 }
 
-/** Adds a rejection count when a source encountered bad timestamps. */
+/** Adds the number of invalid usage records discarded by the reader. */
 export function withDroppedEvents(reading: SourceReading, count: number): SourceReading {
   return count === 0 ? reading : { ...reading, droppedEvents: count };
 }

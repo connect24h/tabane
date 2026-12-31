@@ -67,7 +67,7 @@ export function createGrokSource(options: GrokSourceOptions): Source {
           const at = parseEventTimestamp(turn.endedAt);
           const models = validModelEntries(turn.modelUsage ?? {});
           if (!isValidEventTimestamp(at, ctx.now)) {
-            // droppedEvents reports invalid timestamps only, so malformed entries are not counted.
+            // Grok counts one dropped record per usable model entry in a turn with an invalid timestamp.
             droppedEvents += models.length;
             continue;
           }

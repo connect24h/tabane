@@ -85,7 +85,7 @@ interface SourceContext {
 interface SourceReading {
   readonly events: readonly UsageEvent[];
   readonly limits?: LimitSnapshot;
-  readonly droppedEvents?: number; // records discarded for an invalid timestamp
+  readonly droppedEvents?: number; // invalid usage records discarded and counted by the reader
   readonly unreadableDatabases?: number; // databases whose usage may be missing from events
   readonly unreadableFiles?: number; // declarative files whose usage may be missing from events
 }
@@ -98,6 +98,9 @@ turns each result into a `SourceOutcome` value, reports failures and continues w
 sources, so one broken CLI never stops the daily run or erases its own history. When only some of a
 source's databases fail, the reading keeps the usable events and counts the failed databases in
 `unreadableDatabases`. `collect` and `doctor` show that count without file names, paths or SQLite messages.
+
+OpenRouter counts each invalid activity row once in `droppedEvents`, including rows with an invalid
+model, usage amount or date. Declarative readers count only usage rows with invalid timestamps in this field.
 
 Declarative readers keep usable events and count each oversized file, read error, invalid JSON document
 or JSON document missing its record array once in `unreadableFiles`. A pattern that matches more than 10,000

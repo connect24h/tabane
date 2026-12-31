@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readActivity } from './activity.ts';
-import { activityRowSchema, getJson, keyResponseSchema, OPENROUTER_API } from './api.ts';
+import { activityResponseSchema, activityRowSchema, getJson, keyResponseSchema, OPENROUTER_API } from './api.ts';
 import { readCredential, redact } from './credential.ts';
 import { creditEvents, keyLimit, readCreditsState, recordCredits, writeCreditsState } from './credits.ts';
 import { createOpenRouterSource, type OpenRouterOptions } from './source.ts';
@@ -409,6 +409,41 @@ describe('createOpenRouterSource', () => {
     expect(calls[0]?.url).toBe(`${OPENROUTER_API}/activity`);
     expect(reading.events).toHaveLength(1);
     expect(JSON.stringify(reading)).not.toContain(KEY);
+  });
+
+  function readActivityResponse(data: unknown) {
+    const { fetch } = fakeFetch(() => json({ data }));
+    const source = createOpenRouterSource(options({ mode: 'activity' }), {
+      fetch,
+      variables: { OPENROUTER_MANAGEMENT_KEY: KEY },
+      platform: 'linux',
+    });
+    return source.read(ctx);
+  }
+
+  it('sums valid activity rows and counts each malformed row once', async () => {
+    const valid = { date: '2026-12-02', model: 'vendor/m', prompt_tokens: 5, usage: 0.25 };
+    const data = [
+      valid,
+      { ...valid, model: '' },
+      { ...valid, model: 'x'.repeat(201) },
+      { ...valid, usage: -1 },
+      null,
+      { ...valid, prompt_tokens: 7 },
+    ];
+    await expect(readActivityResponse(data)).resolves.toMatchObject({
+      events: [{ model: 'vendor/m', tokens: { input: 12 }, costUsd: 0.5 }],
+      droppedEvents: 4,
+    });
+  });
+
+  it('rejects non-array activity data', async () => {
+    await expect(readActivityResponse({})).rejects.toThrow('unexpected shape at data');
+  });
+
+  it('counts malformed rows toward the activity response limit', async () => {
+    expect(activityResponseSchema.safeParse({ data: Array<null>(100_000).fill(null) }).success).toBe(true);
+    await expect(readActivityResponse(Array<null>(100_001).fill(null))).rejects.toThrow('unexpected shape at data');
   });
 
   it('activity mode files days by the configured placement in the ledger zone', async () => {

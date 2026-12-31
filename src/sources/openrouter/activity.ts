@@ -11,7 +11,7 @@ import {
   type SourceContext,
   type SourceReading,
 } from '../source.ts';
-import type { ActivityRow } from './api.ts';
+import { activityRowSchema } from './api.ts';
 
 /**
  * Which ledger day a UTC day reported by OpenRouter is filed under.
@@ -57,7 +57,7 @@ function placeDay(utcNoon: Date, date: string, since: Date, placement: ActivityP
  * already includes reasoning tokens.
  */
 export function readActivity(
-  rows: readonly ActivityRow[],
+  rows: readonly unknown[],
   { since, now }: Pick<SourceContext, 'since' | 'now'>,
   placement: ActivityPlacement = DEFAULT_PLACEMENT,
 ): SourceReading {
@@ -66,7 +66,13 @@ export function readActivity(
     string,
     { at: Date; model: string; input: number; cached: number; output: number; cost: number; requests: number }
   >();
-  for (const row of rows) {
+  for (const raw of rows) {
+    const result = activityRowSchema.safeParse(raw);
+    if (!result.success) {
+      droppedEvents++;
+      continue;
+    }
+    const row = result.data;
     const utcNoon = parseEventTimestamp(`${row.date}T12:00:00Z`);
     if (!isValidEventTimestamp(utcNoon, now)) {
       droppedEvents++;

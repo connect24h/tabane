@@ -19,7 +19,7 @@ export function incompleteReadWarnings(
 export function printCollectionWarnings(result: CollectResult, io: CliIO): void {
   for (const failure of result.failures) io.stderr.write(`Warning: ${failure.id}: ${failure.error}\n`);
   for (const [id, count] of Object.entries(result.droppedEvents)) {
-    io.stderr.write(`Warning: ${id}: dropped ${count} events with invalid timestamps\n`);
+    io.stderr.write(`Warning: ${id}: dropped ${count} invalid usage record${count === 1 ? '' : 's'}\n`);
   }
   for (const warning of incompleteReadWarnings(result)) {
     io.stderr.write(`Warning: ${warning}\n`);
