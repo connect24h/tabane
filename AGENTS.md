@@ -13,3 +13,11 @@ These rules apply to people and coding agents, including Codex, Claude Code (Opu
 - Report security issues privately using [SECURITY.md](SECURITY.md). Keep sensitive diagnostics and operational details out of public issues.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for layer boundaries and tests. Preserve encrypted-by-default storage, private file permissions and local server authentication.
+
+## First run for operators and AI assistants
+
+- Read [storage setup](docs/SETUP.md) before configuring a machine. Use a separate private ledger. Never use either project's source repository as the ledger.
+- Check `tabane --version`, `tabane init --help` and existing configuration first. Do not reinitialize an existing installation. Ask which storage and dashboard machine to use if unspecified.
+- Start with `tabane doctor` and `tabane preview`. Do not print account details, private paths, tokens or raw logs. Doctor checks local access only. A successful preview does not prove remote write access.
+- Only publish with authorization. Share the dashboard public recipient with other machines, never the private keys, reports or task DB. Use a unique environment alias and a common time zone.
+- To verify a source build offline on Linux with Git and rclone installed, run `pnpm build` and `node scripts/smoke-storage.mjs`. This uses disposable local remotes.

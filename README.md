@@ -68,6 +68,8 @@ Use tabane by itself for collection and dashboards, or add [tabane-work](https:/
 
 ## Quick start
 
+[Choose storage and see three machines on one dashboard](docs/SETUP.md) · GitHub / Google Drive / OneDrive
+
 ### 1. The dashboard machine
 
 Pick the machine where you will look at the dashboard. For this example, prepare a shared folder
@@ -144,8 +146,7 @@ the AI CLIs inside WSL, install and schedule tabane inside WSL. See the [operati
 | Git (GitHub, GitLab, self-hosted)                               | `{"type": "git", "path": "~/tabane-ledger", "branch": "main"}`                         | Use a private repository and a deploy key per machine. Commits are made as `tabane-<env>@users.noreply.invalid`.                                                                   |
 | rclone                                                          | `{"type": "rclone", "path": "~/.local/state/tabane/staging", "remote": "dash:tabane"}` | For servers without a sync client. We recommend an sftp remote to the dashboard machine over a private network such as Tailscale, with a key restricted to sftp and to one folder. |
 
-On the dashboard machine of an rclone setup, use `folder` storage pointing at the directory the other
-machines upload to.
+Use `folder` on an SFTP destination that reads the files locally. For cloud downloads, use `rclone` on the dashboard machine with the same remote folder.
 
 ## Goals and warnings
 

@@ -74,6 +74,8 @@ Gitからビルドするにはpnpm 10とnpmが必要です。
 
 ## 使い始める
 
+[保存先を選ぶ手順と3環境の画面例](docs/SETUP.ja.md) · GitHub / Google Drive / OneDrive
+
 ### 1. ダッシュボードを見る機械
 
 この例では、参加する全機械に同期される共有フォルダを用意する。
@@ -167,7 +169,7 @@ WSL 内の AI CLI を対象にする場合は、tabane のインストールと�
 | git（GitHub、GitLab、自前のサーバー）                              | `{"type": "git", "path": "~/tabane-ledger", "branch": "main"}`                         | 非公開のリポジトリと、機械ごとの deploy key を使う。コミットの作者は `tabane-<env>@users.noreply.invalid` になる。                                                             |
 | rclone                                                             | `{"type": "rclone", "path": "~/.local/state/tabane/staging", "remote": "dash:tabane"}` | 同期アプリの無いサーバー向け。Tailscale のような閉じたネットワーク越しに、ダッシュボードの機械へ sftp で送る形を勧める。受け側の鍵は、sftp だけ、1つのフォルダだけに制限する。 |
 
-rclone を使う構成では、ダッシュボードの機械は、ほかの機械が送り込むフォルダを `folder` の保存先として指定する。
+SFTP の受け側で直接ファイルを読む場合は `folder` を使う。クラウドからダウンロードする場合は、ダッシュボード側にも `rclone` と同じ接続先を設定する。
 
 ## 目標と警告
 

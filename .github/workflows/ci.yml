@@ -40,3 +40,8 @@ jobs:
       - run: node scripts/smoke-package.mjs dist/smoke/node_modules/tabane/dist/tabane.mjs
       - if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: pnpm audit --audit-level high
+      - if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rclone
+          node scripts/smoke-storage.mjs dist/smoke/node_modules/tabane/dist/tabane.mjs

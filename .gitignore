@@ -11,3 +11,10 @@ coverage/
 !src/config/secrets.ts
 !src/io/secrets.ts
 !src/io/secrets.test.ts
+*.age
+*.pem
+*.key
+*.db
+*.db-wal
+*.db-shm
+tabane-report.html
