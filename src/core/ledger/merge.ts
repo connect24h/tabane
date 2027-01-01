@@ -122,6 +122,24 @@ function compareSlots(a: LimitObservation, b: LimitObservation): number {
   );
 }
 
+function retainSlots(slots: LimitObservation[]): LimitObservation[] {
+  if (slots.length <= MAX_LIMIT_WINDOWS) return slots;
+
+  // Reserve the newest reading for each named window before filling spare space with older cycles.
+  const seen = new Set<string>();
+  const current: LimitObservation[] = [];
+  const history: LimitObservation[] = [];
+  for (const slot of slots.sort((a, b) => newestReading(a, b) || compareSlots(a, b))) {
+    const key = JSON.stringify([slot.account, normalizeWindowName(slot.name)]);
+    if (slot.account !== undefined && seen.has(key)) history.push(slot);
+    else {
+      seen.add(key);
+      current.push(slot);
+    }
+  }
+  return [...current, ...history].slice(0, MAX_LIMIT_WINDOWS);
+}
+
 function mergeSlots(
   previous: readonly LimitObservation[],
   incoming: readonly LimitObservation[],
@@ -152,10 +170,7 @@ function mergeSlots(
     if (match === undefined) slots.push(observation);
     else if (newestReading(match.slot, observation) > 0) slots[match.index] = observation;
   }
-  return slots
-    .sort((a, b) => newestReading(a, b) || compareSlots(a, b))
-    .slice(0, MAX_LIMIT_WINDOWS)
-    .sort(compareSlots);
+  return retainSlots(slots).sort(compareSlots);
 }
 
 /**

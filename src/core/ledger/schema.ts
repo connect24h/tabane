@@ -10,8 +10,8 @@ import { RESERVED_OBJECT_KEYS } from '../rules.ts';
 export const LEDGER_VERSION = 1;
 
 const MAX_MODELS_PER_SOURCE_DAY = 500;
-/** Upper bound for rate-limit windows stored per source and day. */
-export const MAX_LIMIT_WINDOWS = 40;
+/** Per source and day, allow all four quota windows for each of 20 agy profiles. */
+export const MAX_LIMIT_WINDOWS = 80;
 
 /** A real calendar day, "YYYY-MM-DD" (2026-02-31 is rejected). */
 export const daySchema = z

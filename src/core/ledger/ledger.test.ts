@@ -420,7 +420,40 @@ describe('mergeLedger', () => {
     expect(merge({ existing: result.months, limits: afterReset }).changed).toEqual([]);
   });
 
-  it('retains the newest 40 windows before sorting the stored slots', () => {
+  const agyWindows = Array.from({ length: 20 }, (_, i) => `profile-${i}`).flatMap((account) =>
+    ['5h', '7d', '3p-5h', '3p-7d'].map((name) => ({
+      account,
+      name,
+      usedPercent: 25,
+      resetsAt: null,
+      observedAt: '2026-12-03T10:00:00.000Z',
+    })),
+  );
+  const agyLimits = (windows: readonly LimitWindow[]) => new Map([['agy', { observedAt: null, notes: [], windows }]]);
+
+  it('round-trips all four simultaneous windows for each of 20 agy profiles', () => {
+    const result = merge({ limits: agyLimits(agyWindows) });
+    const month = ledgerMonthSchema.parse(JSON.parse(serializeMonth(result.months['2026-12']!)));
+    const stored = month.limits['2026-12-03']?.agy;
+    expect(stored).toHaveLength(80);
+    expect(stored).toEqual(expect.arrayContaining(agyWindows));
+  });
+
+  it('keeps the latest reading for every agy profile and window when weekly cycles overflow', () => {
+    const first = merge({ limits: agyLimits(agyWindows) });
+    const weekly = { account: 'profile-0', name: '7d', resetsAt: '2026-12-10T12:00:00.000Z', usedPercent: 10 };
+    const latest = { ...weekly, observedAt: '2026-12-03T13:00:00.000Z' };
+    const older = { ...weekly, observedAt: '2026-12-03T12:00:00.000Z', resetsAt: '2026-12-03T12:00:00.000Z' };
+    const result = merge({ existing: first.months, limits: agyLimits([latest, older]) });
+    const stored = result.months['2026-12']?.limits['2026-12-03']?.agy;
+    expect(stored).toHaveLength(80);
+    const expected = agyWindows.map((window) =>
+      window.account === weekly.account && window.name === weekly.name ? latest : window,
+    );
+    expect(stored).toEqual(expect.arrayContaining(expected));
+  });
+
+  it('retains the newest windows up to the limit before sorting the stored slots', () => {
     const windows = Array.from({ length: MAX_LIMIT_WINDOWS + 3 }, (_, i): LimitWindow => ({
       name: '7d',
       resetsAt: null,
@@ -430,9 +463,9 @@ describe('mergeLedger', () => {
     }));
     const result = merge({ limits: new Map([['claude', { observedAt: null, notes: [], windows }]]) });
     const stored = result.months['2026-12']?.limits['2026-12-03']?.claude ?? [];
-    expect(stored).toHaveLength(40);
+    expect(stored).toHaveLength(MAX_LIMIT_WINDOWS);
     expect(stored.at(0)?.account).toBe('slot-00');
-    expect(stored.at(-1)?.account).toBe('slot-39');
+    expect(stored.at(-1)?.account).toBe(`slot-${MAX_LIMIT_WINDOWS - 1}`);
   });
 
   it('rejects a limit observation that would produce an invalid month', () => {
