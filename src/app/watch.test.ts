@@ -406,20 +406,68 @@ it('caps all deliveries in one check and deduplicates 600 warning windows on the
   expect(watch.fetch).toHaveBeenCalledTimes(20);
 });
 
-it('drops notification state more than 45 days ahead even when the ledger reports problems', async () => {
+it('sends a window that resets more than 45 days ahead once per channel, level and reset cycle', async () => {
+  const watch = await watchFixture({ webhook: true });
+  const reading = { env: 'machine-a', name: '90d', usedPercent: 95 };
+  const first = { ...reading, resetsAt: '2027-02-01T07:00:00.000Z' };
+  const next = { ...reading, resetsAt: '2027-05-02T07:00:00.000Z' };
+
+  expect((await watch.check([first])).sent).toHaveLength(1);
+  expect(watch.fetch).toHaveBeenCalledTimes(2);
+  expect((await watch.check([first], '2026-12-05T07:15:00Z')).sent).toEqual([]);
+  // The usage can fall below the threshold and return within the same cycle.
+  expect((await watch.check([{ ...first, usedPercent: 10 }], '2026-12-05T07:30:00Z')).sent).toEqual([]);
+  expect((await watch.check([first], '2027-01-25T07:00:00Z')).sent).toEqual([]);
+  expect(watch.fetch).toHaveBeenCalledTimes(2);
+
+  expect((await watch.check([next], '2027-02-01T07:15:00Z')).sent).toHaveLength(1);
+  expect((await watch.check([next], '2027-02-01T07:30:00Z')).sent).toEqual([]);
+  expect(watch.fetch).toHaveBeenCalledTimes(4);
+});
+
+it('keeps a distant reset announced through a check that cannot see its window', async () => {
+  const watch = await watchFixture({ problems: ['Ignored synthetic plaintext month'] });
+  const reading = { env: 'machine-a', name: '90d', usedPercent: 95, resetsAt: '2027-02-01T07:00:00.000Z' };
+
+  expect((await watch.check([reading])).sent).toHaveLength(1);
+  expect((await watch.check([], '2026-12-05T07:15:00Z')).sent).toEqual([]);
+  expect((await watch.check([reading], '2026-12-05T07:30:00Z')).sent).toEqual([]);
+});
+
+it('drops unreported notification state more than 45 days ahead even when the ledger reports problems', async () => {
   const watch = await watchFixture({ problems: ['Ignored synthetic plaintext month'] });
   const farReset = '2027-02-01T07:00:00.000Z';
-  const farTarget = `claude|far|${farReset}`;
-  const nearTarget = 'claude|near|2027-01-19T07:00:00.000Z';
-  const notified = [nearTarget, farTarget].map((target) => `slack|critical|${target}`);
-  await watch.writeState({ notified, resetTimes: {} });
+  const edgeTarget = 'claude|edge|2027-01-19T07:00:00.000Z';
+  const pastEdgeTarget = 'claude|past-edge|2027-01-19T07:00:00.001Z';
+  const reportedTarget = `claude|reported|${farReset}`;
+  const targets = [edgeTarget, pastEdgeTarget, `claude|missing|${farReset}`, reportedTarget];
+  await watch.writeState({ notified: targets.map((target) => `slack|critical|${target}`), resetTimes: {} });
 
-  await watch.check([{ env: 'machine-a', name: 'far', resetsAt: farReset }]);
+  const result = await watch.check([{ env: 'machine-a', name: 'reported', resetsAt: farReset }]);
 
+  expect(result.sent).toEqual([]);
   expect(savedState.parse(JSON.parse(await watch.readState()))).toEqual({
-    notified: [`slack|critical|${nearTarget}`],
-    resetTimes: { [nearTarget]: Date.parse('2027-01-19T07:00:00Z') },
+    notified: [edgeTarget, reportedTarget].map((target) => `slack|critical|${target}`),
+    resetTimes: { [edgeTarget]: Date.parse('2027-01-19T07:00:00Z'), [reportedTarget]: Date.parse(farReset) },
   });
+});
+
+it('drops an unreported distant reset 45 days after the check that announced it', async () => {
+  const watch = await watchFixture({ problems: ['Ignored synthetic plaintext month'] });
+  const target = 'claude|365d|2027-12-01T07:00:00.000Z';
+  const state = (announcedAt: string) => ({
+    notified: [`slack|critical|${target}`],
+    resetTimes: { [target]: Date.parse('2027-12-01T07:00:00Z') },
+    observed: { [target]: Date.parse(announcedAt) },
+  });
+
+  await watch.writeState(state('2026-10-21T07:00:00.000Z'));
+  await watch.check([]);
+  expect(savedState.parse(JSON.parse(await watch.readState())).notified).toEqual([`slack|critical|${target}`]);
+
+  await watch.writeState(state('2026-10-21T06:59:59.999Z'));
+  await watch.check([]);
+  expect(savedState.parse(JSON.parse(await watch.readState())).notified).toEqual([]);
 });
 
 it('keeps at most 5000 notifications and drops the farthest reset first when the ledger reports problems', async () => {

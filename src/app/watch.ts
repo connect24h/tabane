@@ -122,7 +122,7 @@ function restoreState(saved: z.output<typeof stateSchema>): WatchState {
 function compactState(
   state: WatchState,
   { now, config }: AlertSettings,
-  retention?: { readonly present?: ReadonlySet<string> },
+  retention?: { readonly present?: ReadonlySet<string>; readonly current: ReadonlySet<string> },
 ): WatchState {
   const time = now.getTime();
   const oldestDay = dayIn(new Date(time - ACCOUNT_STALE_MS), config.timeZone);
@@ -143,7 +143,13 @@ function compactState(
     // Allow a late reset correction to match before expiring the old cycle on disk.
     if (reset !== undefined) {
       const unexpired = reset > time || (retention === undefined && reset >= time - RESET_TOLERANCE_MS);
-      return unexpired && reset <= time + STATE_HORIZON_MS ? [entry] : [];
+      if (!unexpired) return [];
+      // Loaded state keeps distant resets so that this check can match them to its windows.
+      if (retention === undefined || reset <= time + STATE_HORIZON_MS) return [entry];
+      // A cycle that resets beyond the horizon stays announced while its window is still reported.
+      // Without the window, it lasts only as long as the horizon after the check that announced it.
+      const announced = state.observed.get(target) ?? -Infinity;
+      return retention.current.has(target) || announced >= time - STATE_HORIZON_MS ? [entry] : [];
     }
     const cycle = target.slice(target.lastIndexOf('|') + 1);
     const day = cycle.slice(0, 10);
@@ -620,10 +626,11 @@ export async function watchOnce(
         const advanced = delivered.has(target) && (seen ?? -Infinity) < now.getTime();
         if (advanced || (announced && seen === undefined)) observed.set(target, now.getTime());
       }
+      const current = new Set(targets.values());
       const compact = compactState(
         { notified, resetTimes, observed },
         settings,
-        present === undefined ? {} : { present },
+        present === undefined ? { current } : { present, current },
       );
       const updated = `${JSON.stringify({
         notified: [...compact.notified],
