@@ -2,7 +2,7 @@
 
 Each environment runs its own tasks. Use the [storage guide](SETUP.md) to connect a private Git ledger, synced folder or rclone remote. Use a unique environment alias, the same time zone and the dashboard public recipient on each writer. Keep private keys and task databases local.
 
-Install the [tabane-work integration](https://github.com/connect24h/tabane-work/blob/feat/stratum-environments/docs/STRATUM.md). Upgrade readers before enabling traces. Older readers reject the optional trace field.
+Install the [tabane-work integration](https://github.com/connect24h/tabane-work/blob/main/docs/STRATUM.md). Upgrade readers before enabling traces. Older readers reject the optional trace field.
 
 For project counts, review project IDs first, then run the pipeline in Bash.
 
@@ -26,3 +26,11 @@ The encrypted snapshot includes task IDs, agent and review identifiers, timestam
 On the dashboard host, run `tabane-stratum-sync dashboard`. The three private pages default to `~/.local/state/tabane/views` and respect XDG_STATE_HOME or TABANE_VIEW_DIR. Authenticate all pages. Never commit plaintext exports or generated HTML. The index shows local trace totals and shared project counts. The board provides read-only comparisons and local controls. The explorer separates identical task numbers by environment.
 
 Use `tabane work-results export` to sync and decrypt summaries to stdout. Pipe it into a trusted local consumer. Verify the recipient, storage, sync warnings and last publication if a writer is missing. A second counts-only timer can overwrite session data. The reader accepts up to 64 environment files of 4 MiB each.
+
+## Example dashboard
+
+The screenshots use synthetic data. Project totals span environments. The session summary covers the local environment.
+
+![Project totals](images/results.ja.png)
+
+![Local session counts](images/stratum-summary.ja.png)

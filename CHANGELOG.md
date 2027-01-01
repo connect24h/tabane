@@ -6,6 +6,8 @@ Release notes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Added
 
+- Read and publish encrypted session metrics with work results. Add local Stratum totals to HTML reports with `build --trace-stdin`.
+
 - Claude Opus 5.6 and Claude Sonnet 5.6 are in the API-equivalent price table, so their usage gets a cost
   estimate instead of none.
 - `sources.openrouter.activityDay` chooses the ledger date of a day reported in OpenRouter `activity` mode.

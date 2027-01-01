@@ -15,7 +15,7 @@
    秘密鍵はコピーしません。
 3. 各環境で `tabane doctor` と `tabane preview` を実行します。
    設定済みの場合は初期化を繰り返さず、既存の台帳を使います。
-4. [tabane-work の一括導入手順](https://github.com/connect24h/tabane-work/blob/feat/stratum-environments/docs/STRATUM.ja.md)に従って、集計を送る側と画面を作る側に必要なコマンドを用意します。
+4. [tabane-work の一括導入手順](https://github.com/connect24h/tabane-work/blob/main/docs/STRATUM.ja.md)に従って、集計を送る側と画面を作る側に必要なコマンドを用意します。
 
 ## 共有範囲を選ぶ
 
@@ -72,3 +72,12 @@ tabane work-results export | jq '.snapshots[] | [.env, .results.generatedAt, (.r
 環境名がない場合は、台帳の保存先、公開鍵、送信元の最終実行結果、同期時の警告を確認してください。
 件数だけが表示される場合は、送信元で解析できるログがあるか、別の定期処理が件数だけの集計で上書きしていないかを確認します。
 1環境のファイル上限は 4 MiB、読み込む環境数の上限は64です。
+
+## 集計画面の例
+
+架空のデータで作成した画面です。
+プロジェクトの集計は環境別に表示し、セッションの集計にはこの環境の値を使います。
+
+![環境別のタスク集計](images/results.ja.png)
+
+![この環境のセッション数とツールエラー](images/stratum-summary.ja.png)
