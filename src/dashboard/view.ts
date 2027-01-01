@@ -297,7 +297,9 @@ function calendar(ctx: Context): CalendarView {
   const start = addDays(ctx.today, -(52 * 7 + weekday));
   const days = Array.from({ length: 52 * 7 + weekday + 1 }, (_, i) => {
     const day = addDays(start, i);
-    return { day, tokens: ctx.daily.get(day)?.tokens ?? 0 };
+    const summary = ctx.daily.get(day);
+    // Spend-only sources record zero tokens, so activity follows the same rule as the active-environment count.
+    return { day, tokens: summary?.tokens ?? 0, active: (summary?.activeEnvs ?? 0) > 0 };
   });
   const positive = days
     .map((day) => day.tokens)
@@ -307,16 +309,16 @@ function calendar(ctx: Context): CalendarView {
   let run = 0,
     longestStreak = 0;
   for (const day of days) {
-    run = day.tokens > 0 ? run + 1 : 0;
+    run = day.active ? run + 1 : 0;
     longestStreak = Math.max(run, longestStreak);
   }
   return {
     start,
     days: days.map((day) => ({
       ...day,
-      level: day.tokens === 0 ? 0 : 1 + cuts.filter((cut) => day.tokens > cut).length,
+      level: day.tokens > 0 ? 1 + cuts.filter((cut) => day.tokens > cut).length : day.active ? 1 : 0,
     })),
-    daysUsed: positive.length,
+    daysUsed: days.filter((day) => day.active).length,
     currentStreak: run,
     longestStreak,
   };

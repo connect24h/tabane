@@ -185,4 +185,36 @@ describe('dashboard range view', () => {
     expect(calendar.days.find((day) => day.day === '2026-11-01')?.level).toBe(4);
     expect(new Date(`${calendar.start}T00:00:00Z`).getUTCDay()).toBe(0);
   });
+
+  it('counts spend-only days as used and breaks the streak only on days with no activity', () => {
+    const spendOnly = { input: 0, cachedInput: 0, cacheWrite: 0, output: 0, events: 0, costUsd: 2.25 };
+    const nothing = { ...spendOnly, costUsd: 0 };
+    const spendDay = (day: string, model: typeof spendOnly) =>
+      ledger({ env: 'desktop', days: { [day]: { openrouter: { spend: model } } } });
+    const view = buildDashboardView(
+      dashboardInput({ months: [oneDay('2026-12-02'), spendDay('2026-12-03', spendOnly)] }),
+    );
+    expect(view.calendar.daysUsed).toBe(2);
+    expect(view.calendar.currentStreak).toBe(2);
+    expect(view.calendar.longestStreak).toBe(2);
+    expect(view.calendar.days.at(-1)).toEqual({ day: '2026-12-03', tokens: 0, active: true, level: 1 });
+    expect(view.ranges[7].kpis.activeEnvs.series.slice(-2)).toEqual([1, 1]);
+
+    const broken = buildDashboardView(
+      dashboardInput({
+        months: [oneDay('2026-12-01'), spendDay('2026-12-02', nothing), spendDay('2026-12-03', spendOnly)],
+      }),
+    ).calendar;
+    expect(broken.days.at(-2)).toEqual({ day: '2026-12-02', tokens: 0, active: false, level: 0 });
+    expect(broken.daysUsed).toBe(2);
+    expect(broken.currentStreak).toBe(1);
+    expect(broken.longestStreak).toBe(1);
+
+    const idleToday = buildDashboardView(
+      dashboardInput({ months: [oneDay('2026-12-02'), spendDay('2026-12-03', nothing)] }),
+    ).calendar;
+    expect(idleToday.daysUsed).toBe(1);
+    expect(idleToday.currentStreak).toBe(0);
+    expect(idleToday.longestStreak).toBe(1);
+  });
 });

@@ -3,7 +3,7 @@ import { barChart, calendarChart, historyChart, historyLegend } from './charts.t
 import { renderNode } from './nodes.ts';
 import { renderDashboard } from './render.ts';
 import { sourceLabel } from './i18n.ts';
-import { syntheticDashboardInput } from './test-fixtures.ts';
+import { dashboardInput, ledger, syntheticDashboardInput } from './test-fixtures.ts';
 import { buildDashboardView } from './view.ts';
 
 it('formats weekly history reset timestamps in the selected zone and shows cycle labels', () => {
@@ -105,4 +105,14 @@ it('rounds only the top segment of each stacked bar and scales the calendar to t
   const calendar = calendarChart(view.calendar, 'en');
   expect(calendar.attrs).toMatchObject({ viewBox: '0 0 766 116', width: '100%' });
   expect(calendar.attrs).not.toHaveProperty('height');
+});
+
+it('labels a spend-only calendar day as used instead of as a day without data', () => {
+  const day = { input: 0, cachedInput: 0, cacheWrite: 0, output: 0, events: 0, costUsd: 2.25 };
+  const months = [ledger({ days: { '2026-12-03': { openrouter: { spend: day } } } })];
+  const view = buildDashboardView(dashboardInput({ months }));
+  const html = renderNode(calendarChart(view.calendar, 'en'));
+  expect(html).toContain('2026-12-03: Used (no token count)');
+  expect(html).toContain('2026-12-02: No data');
+  expect(html.match(/var\(--h1\)/g)).toHaveLength(1);
 });

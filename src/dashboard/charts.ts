@@ -223,6 +223,8 @@ export function calendarChart(calendar: CalendarView, lang: Lang): ViewNode {
     nodes.push(h('text', { x: 0, y: 27 + row * 14 }, text));
   let lastMonth = '',
     lastLabelColumn = -9;
+  const detail = (day: CalendarView['days'][number]): string =>
+    day.tokens > 0 ? `${formatNumber(day.tokens)} ${t.tokens}` : day.active ? t.usedNoTokens : t.noData;
   calendar.days.forEach((day, index) => {
     const column = Math.floor(index / 7),
       row = index % 7,
@@ -240,7 +242,7 @@ export function calendarChart(calendar: CalendarView, lang: Lang): ViewNode {
       h(
         'rect',
         { ...tip, x: 24 + column * 14, y: 18 + row * 14, width: 11, height: 11, rx: 2.5, fill: `var(--h${day.level})` },
-        [h('title', {}, `${day.day}: ${day.tokens > 0 ? `${formatNumber(day.tokens)} ${t.tokens}` : t.noData}`)],
+        [h('title', {}, `${day.day}: ${detail(day)}`)],
       ),
     );
   });

@@ -67,7 +67,13 @@ export interface RangeView {
 /** The 53-week calendar and its activity statistics. */
 export interface CalendarView {
   readonly start: string;
-  readonly days: readonly { readonly day: string; readonly tokens: number; readonly level: number }[];
+  readonly days: readonly {
+    readonly day: string;
+    readonly tokens: number;
+    /** True when the day has tokens, events or spend; spend-only days have zero tokens. */
+    readonly active: boolean;
+    readonly level: number;
+  }[];
   readonly daysUsed: number;
   readonly currentStreak: number;
   readonly longestStreak: number;
