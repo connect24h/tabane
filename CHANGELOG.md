@@ -68,6 +68,23 @@ Release notes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
   and updating the state, so they no longer send the same notification twice.
 - Codex: sessions archived with `codex archive` are still counted. Previously they left the recount, so later
   usage on the same day could be missing from the ledger.
+- `tabane init` creates a missing folder storage directory (mode 700, inside an existing parent) and the
+  local rclone staging directory, so the next step, `tabane doctor`, no longer fails on the storage check.
+- Requires Node.js 22.13 or later in 22.x, or 23.4 or later (the releases where `node:sqlite` needs no
+  flag), and says so on start instead of failing with a module error.
+- `dashboard.links` accepts HTTP(S) URLs; URLs with credentials, or with token, key, secret, signature or
+  password parameters, are still rejected.
+- Events with timestamps that cannot be represented, or that lie before 2000 or more than two days ahead,
+  are discarded at the source and counted in the collect output, instead of stopping every source.
+- agy usage is counted on the date of each step rather than the conversation's start date, so a
+  conversation that spans days is no longer counted twice, and additions to old conversations are counted.
+- Changing `timeZone` after data has been recorded no longer counts boundary days twice: an environment
+  keeps the time zone of its recorded months, and collect warns about the difference.
+- On Windows, the git storage lock treats `EPERM` and `EACCES` from a lock file being deleted as busy and
+  retries.
+- `tabane hook install codex` writes to `$CODEX_HOME/config.toml` when `CODEX_HOME` is set, matching the folder the Codex source reads.
+- `hook install claude` writes to `$CLAUDE_CONFIG_DIR/settings.json` when `CLAUDE_CONFIG_DIR` is set, matching where Claude Code and the Claude source read from.
+- The npm package includes `dist/THIRD_PARTY_NOTICES.md` with the licences of the bundled packages.
 
 ### Security
 
@@ -94,26 +111,6 @@ Release notes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
   `GH_TOKEN` from the environment must use its own store instead.
 - Unexpected error messages (and `TABANE_DEBUG=1` stacks) are printed without terminal control characters,
   so text such as a crafted file name cannot inject escape sequences into the terminal.
-
-### Fixed
-
-- `tabane init` creates a missing folder storage directory (mode 700, inside an existing parent) and the
-  local rclone staging directory, so the next step, `tabane doctor`, no longer fails on the storage check.
-- Requires Node.js 22.13 or later in 22.x, or 23.4 or later (the releases where `node:sqlite` needs no
-  flag), and says so on start instead of failing with a module error.
-- `dashboard.links` accepts HTTPS URLs; URLs with credentials, or with token, key, secret, signature or
-  password parameters, are still rejected.
-- Events with timestamps that cannot be represented, or that lie before 2000 or more than two days ahead,
-  are discarded at the source and counted in the collect output, instead of stopping every source.
-- agy usage is counted on the date of each step rather than the conversation's start date, so a
-  conversation that spans days is no longer counted twice, and additions to old conversations are counted.
-- Changing `timeZone` after data has been recorded no longer counts boundary days twice: an environment
-  keeps the time zone of its recorded months, and collect warns about the difference.
-- On Windows, the git storage lock treats `EPERM` and `EACCES` from a lock file being deleted as busy and
-  retries.
-- `tabane hook install codex` writes to `$CODEX_HOME/config.toml` when `CODEX_HOME` is set, matching the folder the Codex source reads.
-- `hook install claude` writes to `$CLAUDE_CONFIG_DIR/settings.json` when `CLAUDE_CONFIG_DIR` is set, matching where Claude Code and the Claude source read from.
-- The npm package includes `dist/THIRD_PARTY_NOTICES.md` with the licences of the bundled packages.
 
 ## [0.7.0] - 2026-12-08
 

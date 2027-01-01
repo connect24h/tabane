@@ -17,7 +17,7 @@
 
 `tabane collect` と `tabane build` では、処理の対象と副作用が異なります。
 
-- `tabane collect` は手元の AI CLI ログを読み、直近14日分をこの環境の暗号化月ファイルへ反映し、保存先へ送る（git なら commit と push、rclone なら転送）。
+- `tabane collect` は手元の AI CLI ログを読み、直近14日分をこの環境の暗号化月ファイルへ反映して保存先へ送ります（git なら commit と push、rclone なら転送）。
 - `tabane build` は保存先からすべての環境の月ファイルを同期し、ダッシュボードの鍵で復号して1ファイルの HTML を出力します。
 
 収集を1時間ごと、画面の更新を15分ごとにすると、手元のログを読み直す回数を増やさずに、ほかの環境の更新を15分間隔で確認できます。
@@ -121,12 +121,12 @@ dashboard.staleCollectHours > collect.heartbeatHours + 収集周期 + 同期遅�
 AI CLI を使ってから画面に使用量が反映されるまでには、収集、同期、画面の更新にかかる時間を見込んでください。
 
 1. **収集**：1時間ごとの `tabane collect` が動くまで最大1時間（手動で `tabane collect` を実行すれば即時）。
-2. **保存先の同期**：git の push や rclone の転送はほぼ即時、同期フォルダ（Google ドライブ、OneDrive、Dropbox、Syncthing）は同期アプリの同期間隔による数秒から数分。
+2. **保存先の同期**：git の push や rclone の転送はほぼ即時、同期フォルダ（Google Drive、OneDrive、Dropbox、Syncthing）は同期アプリの同期間隔による数秒から数分。
 3. **描画**：ダッシュボード側の `tabane build` が動くまで最大15分。
    `tabane build` は描画前に git や rclone から最新を取り込みます。
 
-`tabane build` の代わりに `tabane serve` を使う場合、`tabane serve` は起動時に1回だけ保存先を同期し、以降はブラウザを再読み込みするたびにローカルのファイルを読み直します。
-同期フォルダ構成なら再読み込みだけで反映されるが、git や rclone 構成では手元へ取り込み直すか `tabane serve` を再起動する必要があります。
+`tabane build` の代わりに `tabane serve` を使う場合、`tabane serve` は起動時に1回だけ保存先を同期し、以降はブラウザーを再読み込みするたびにローカルのファイルを読み直します。
+同期フォルダ構成なら再読み込みだけで反映されますが、git や rclone 構成では手元へ取り込み直すか `tabane serve` を再起動する必要があります。
 
 ### 作業結果を台帳に送る
 
@@ -149,15 +149,15 @@ tabane-work results --json | tabane work-results publish
 新しい環境には、ダッシュボードの公開鍵（`age1...`）を渡します。
 公開鍵はダッシュボード側で `tabane init` を実行したときに表示され、`dashboard.key` のコメント行やダッシュボード側の `config.json` にある `encryption.recipients` からも確認できます。
 
-1. 新しい環境に Node.js 22.13 以降の 22 系、または 23.4 以降を用意し、[Gitからのインストール手順](../README.ja.md#インストール)に従います。
+1. 新しい環境に Node.js 22.13 以降の 22 系、または 23.4 以降を用意し、[Git からのインストール手順](../README.ja.md#インストール)に従います。
 
 2. 共有の保存先を用意します。
    - **git**：非公開の台帳リポジトリを clone し、この環境用の deploy key（または SSH 鍵）を設定します。
      `tabane init` はこのディレクトリを作りません。
    - **folder**：同期フォルダがこの環境に同期されていることを確認します。
-     同期フォルダの中の tabane 用フォルダが無ければ、`tabane init` が権限 700 で作ります。
+     同期フォルダの中の tabane 用フォルダがなければ、`tabane init` が権限 700 で作ります。
      同期フォルダそのものは作りません。
-   - **rclone**：rclone の接続先を設定する（閉じたネットワーク越しに1フォルダへ制限した SFTP 接続を勧める）。
+   - **rclone**：rclone の接続先を設定します（閉じたネットワーク越しに1フォルダへ制限した SFTP 接続を勧めます）。
      手元の一時保存用ディレクトリは `tabane init` が作ります。
 
    tabane は git と rclone に、動作に要る環境変数だけを渡します。
@@ -183,7 +183,7 @@ tabane-work results --json | tabane work-results publish
    ```
 
 5. 初回の収集を実行します。
-   履歴がまだ無い環境では、初回のみ各 CLI が保持している全期間のログを読み込みます。
+   履歴がまだない環境では、初回のみ各 CLI が保持している全期間のログを読み込みます。
 
    ```sh
    tabane collect
@@ -199,11 +199,11 @@ tabane-work results --json | tabane work-results publish
 
 ## 初期設定でアカウント名を登録する
 
-CLIごとにログイン中のアカウントを確認して仮名を決めます。
+CLI ごとにログイン中のアカウントを確認して仮名を決めます。
 同じアカウントを複数の環境で使うときは、仮名をそろえます。
 対話端末で `tabane init` を実行すると、Claude、Codex、Gemini（`agy`）の名前を入力できます。
-使わないCLIはEnterで飛ばせます。
-スクリプトやほかのCLIには、収集元ごとに `--account <source=label>` を指定します。
+使わない CLI は Enter で飛ばせます。
+スクリプトやほかの CLI には、収集元ごとに `--account <source=label>` を指定します。
 
 ```sh
 tabane init --env workstation --storage folder --path ~/ledger \
@@ -250,10 +250,10 @@ Claude のプロファイルでは `snapshot` に専用のスナップショッ�
 初期セットアップでプロファイルを登録するには、例の `sources` の中身を `sources.json` に保存し、`tabane init` に `--source-config sources.json` を付けます。
 収集元の環境で `tabane status --json` を実行し、プロファイルごとの名前を確認します。
 
-### Geminiの複数プロファイル
+### Gemini の複数プロファイル
 
-Geminiの複数アカウントは、同じ `sources.json` の `agy.accounts` に定義します。
-各プロファイルに `name` を付け、専用のAntigravityディレクトリを `dir` に、専用の残量スナップショットを `snapshot` に指定できます。
+Gemini の複数アカウントは、同じ `sources.json` の `agy.accounts` に定義します。
+各プロファイルに `name` を付け、専用の Antigravity ディレクトリを `dir` に、専用の残量スナップショットを `snapshot` に指定できます。
 `agy.accounts` を使う場合は、各プロファイルにパスを設定します。
 親の `agy.dir` と `agy.snapshot` は併用できません。
 ステータスラインの保存先を共有する場合は、プロファイルごとに `tabane hook agy-statusline --account <name>` で名前を記録します。
@@ -276,8 +276,8 @@ Geminiの複数アカウントは、同じ `sources.json` の `agy.accounts` に
 
 | 読み取り対象           | 既定のフォルダ                                                                                                           | 設定キー         |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------- |
-| Claude Code            | `CLAUDE_CONFIG_DIR` があれば `$CLAUDE_CONFIG_DIR/projects`、無ければ `~/.config/claude/projects` と `~/.claude/projects` | `sources.claude` |
-| Codex CLI              | `CODEX_HOME` があれば `$CODEX_HOME/sessions`、無ければ `~/.codex/sessions`                                               | `sources.codex`  |
+| Claude Code            | `CLAUDE_CONFIG_DIR` があれば `$CLAUDE_CONFIG_DIR/projects`、なければ `~/.config/claude/projects` と `~/.claude/projects` | `sources.claude` |
+| Codex CLI              | `CODEX_HOME` があれば `$CODEX_HOME/sessions`、なければ `~/.codex/sessions`                                               | `sources.codex`  |
 | Antigravity CLI（agy） | `~/.gemini/antigravity-cli`                                                                                              | `sources.agy`    |
 | Grok Build CLI         | `~/.grok/sessions`                                                                                                       | `sources.grok`   |
 
@@ -301,7 +301,7 @@ OpenRouter と herdr の作業場所別の使用量は、有効にするまで�
 初期表示ではすべてのアカウントを表示し、上限に近い枠や収集の停止、ストレージの問題があれば画面上部に件数を表示します。
 
 `tabane build -o <出力先>` が生成する HTML は外部通信を一切行わない1ファイル構成です。
-別の端末から閲覧する場合は、HTTPS と認証を備えた Web サーバーで静的配信し、ブラウザやプロキシへ古い画面が残らないよう `Cache-Control: no-store` を返します。
+別の端末から閲覧する場合は、HTTPS と認証を備えた Web サーバーで静的配信し、ブラウザーやプロキシへ古い画面が残らないよう `Cache-Control: no-store` を返します。
 
 ### ファイル権限の扱い
 
@@ -512,7 +512,7 @@ Incoming Webhook の代わりに Slack アプリの Bot トークンを使う構
 ```
 
 - **macOS**：`osascript` の `display notification` を使います。
-- **Linux**：`notify-send` を使う（通知デーモンと `DBUS_SESSION_BUS_ADDRESS` などのセッションバスが必要）。
+- **Linux**：`notify-send` を使います（通知デーモンと `DBUS_SESSION_BUS_ADDRESS` などのセッションバスが必要です）。
 - **Windows**：デスクトップ通知には対応していないため、Webhook か Slack Bot を使います。
 
 ### agmsg への通知
@@ -521,17 +521,14 @@ Incoming Webhook の代わりに Slack アプリの Bot トークンを使う構
 各名前は半角英数字で始め、半角英数字、ピリオド、アンダースコア、ハイフンを使って64文字以内で指定します。
 設定を省くと無効になります。
 
-tabane は Bash で agmsg の送信スクリプトを実行し、使用枠の通知を送ります。
-既定のスクリプトは
-`~/.agents/skills/agmsg/scripts/send.sh` です。
-別の場所にあるスクリプトを使うには、
-`notify.agmsg.sendScript` に絶対パスか `~/` で始まるパスを指定します。
+tabane は Bash で agmsg の送信スクリプトを実行し、利用枠の通知を送ります。
+既定のスクリプトは `~/.agents/skills/agmsg/scripts/send.sh` です。
+別の場所にあるスクリプトを使うには、`notify.agmsg.sendScript` に絶対パスか `~/` で始まるパスを指定します。
 収集停止の通知は従来の経路で送ります。
 
 ### herdr への通知
 
-`config.json` に `"notify": { "herdr": true }` を設定すると、herdr に使用枠の通知が表示され、
-リクエスト音が鳴ります。
+`config.json` に `"notify": { "herdr": true }` を設定すると、herdr に利用枠の通知が表示され、リクエスト音が鳴ります。
 既定ではコマンドの検索パスから `herdr` を探します。
 別の実行ファイルを使うには、`notify.herdr` をオブジェクトにして `bin` に絶対パスを指定します。
 収集停止の通知は従来の経路で送ります。
@@ -547,10 +544,10 @@ tabane は Bash で agmsg の送信スクリプトを実行し、使用枠の通
 
 tabane はコマンドの検索パスから `herdr` を探します。
 別の実行ファイルを使う場合は、`bin` に絶対パスを指定します。
-`collect` と Claude・Antigravity のステータスラインフックは、`herdr api snapshot` を1秒のタイムアウトで実行します。
+`collect` と Claude や Antigravity のステータスラインフックは、`herdr api snapshot` を1秒のタイムアウトで実行します。
 取得に失敗した場合は、保存済みの対応表を使います。
 権限 600 のローカル状態ファイル `herdr-workspaces.json` は、最終観測から90日以内の対応を最大5,000件保持します。
-このファイルは台帳の同期対象外となります。
+このファイルは台帳の同期対象外です。
 
 セッション ID を照合できた Claude と Codex のログを作業場所ごとに集計します。
 通常の合計にはすべてのログを含めます。
@@ -564,7 +561,7 @@ tabane はコマンドの検索パスから `herdr` を探します。
 
 ### 更新手順
 
-1. [インストール手順](../README.ja.md#インストール)に沿って更新するGitリビジョンをビルドし、各環境にそのアーカイブを入れます。
+1. [インストール手順](../README.ja.md#インストール)に沿って更新する Git リビジョンをビルドし、各環境にそのアーカイブを入れます。
 
    ```sh
    npm install -g ./tabane.tgz
@@ -588,7 +585,7 @@ tabane はコマンドの検索パスから `herdr` を探します。
 
 ### 切り戻し手順
 
-1. 動作を確認済みのGitリビジョンから作ったアーカイブを入れ直します。
+1. 動作を確認済みの Git リビジョンから作ったアーカイブを入れ直します。
 
    ```sh
    npm install -g ./tabane-previous.tgz
@@ -609,15 +606,15 @@ tabane doctor
 
 `tabane doctor` は次の5項目を順に検査し、`ok`、`warn`、`fail` のいずれかを表示します。
 
-1. **設定**：`config.json` を読み込み、スキーマ違反が無いか確認します。
+1. **設定**：`config.json` を読み込み、スキーマ違反がないか確認します。
 2. **鍵**：`encryption.identityFile` と（設定されていれば）`dashboard.identityFile` が通常ファイルであり、POSIX 環境では所有者以外の権限が付いていないか（`chmod 600` または `400`）確認します。
-3. **通知用の秘密ファイル**：`notify.webhookUrlFile` または `notify.slack.botTokenFile` が設定されていれば、ファイルが無い場合とグループや他人がアクセスできる場合に警告します。
+3. **通知用の秘密ファイル**：`notify.webhookUrlFile` または `notify.slack.botTokenFile` が設定されていれば、ファイルがない場合とグループや他人がアクセスできる場合に警告します。
    影響するのは `tabane watch` だけなので、`fail` ではなく `warn` にします。
 4. **保存先**：`storage.path` が存在するディレクトリで書き込み可能か確認します。
 5. **読み取り対象**：OpenRouter を除く有効な読み取り対象を試し、個別の失敗を警告として表示します。
    agy では、過去24時間に更新された会話データベースのうち読み取れなかったもの（ロック中、破損、未知のスキーマ）の件数も警告します。
    `tabane collect` も、再集計する期間について同じ警告を表示します。
-   OpenRouter が有効なら、API を呼び出さずに鍵だけを点検し、鍵が無い場合、形式が正しくない場合、鍵ファイルにグループや他人がアクセスできる場合に警告します。
+   OpenRouter が有効なら、API を呼び出さずに鍵だけを点検し、鍵がない場合、形式が正しくない場合、鍵ファイルにグループや他人がアクセスできる場合に警告します。
    `tabane collect` と同じく、環境変数（`keyEnv`、未設定ならモードごとの既定の変数）を `keyFile` より優先します。
    鍵が `ok` でも、OpenRouter がその鍵を受け付けるとは限りません。
 
@@ -628,13 +625,13 @@ tabane doctor
 ほかのコマンドは、エラーで終わると `1` を返します。
 エラーメッセージのあとにスタックトレースを表示するには、`TABANE_DEBUG=1` を設定します。
 
-### 複数の環境で使用枠を確認する
+### 複数の環境で利用枠を確認する
 
-`tabane status --ledger --json` は、手元で観測した使用枠を、ディスクにある台帳の当月・前月分と合わせて表示します。
+`tabane status --ledger --json` は、手元で観測した利用枠を、ディスクにある台帳の当月分と前月分と合わせて表示します。
 24時間より前の観測と、6時間より前に観測してリセット済みの枠は出しません。
-OpenRouter は対象外で、ストレージの同期や書き込みは行いません。
+OpenRouter は対象外で、保存先の同期や書き込みは行いません。
 台帳の読み取りに失敗しても手元の枠を返し、失敗の詳細は `failures` に入ります。
-ダッシュボードに使用枠の記録がないプロファイルが表示されたら、収集元でそのプロファイルのサインインを確認します。
+ダッシュボードに利用枠の記録がないプロファイルが表示されたら、収集元でそのプロファイルのサインインを確認します。
 
 ### 環境が「停止」と表示される
 
@@ -663,7 +660,7 @@ OpenRouter は対象外で、ストレージの同期や書き込みは行いま
 1. 収集元の環境で `tabane collect` が `Published: yes` を返しているか確認し、リモートリポジトリや同期フォルダに `data/<env>/<YYYY-MM>.json.age` が存在するか確認します。
 2. 収集元とダッシュボード側の `storage.branch`（既定 `main`）が一致しているか確認します。
 3. 15分ごとの `tabane build` を待つか、手動で `tabane build` を実行します。
-   `tabane serve` を使っている場合は、git pull を行うか `tabane serve` を再起動してからブラウザを再読み込みます。
+   `tabane serve` を使っている場合は、git pull を行うか `tabane serve` を再起動してからブラウザーを再読み込みします。
 4. ダッシュボード下部の「問題」欄を確認します。
    復号失敗、スキーマ不正、パス不整合のあるファイルは集計から除かれ、ここへ表示されます。
 5. 使用量が前後の日にずれて表示される場合は、すべての環境の `config.json` で `timeZone` が揃っているか確認します。

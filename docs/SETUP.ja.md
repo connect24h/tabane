@@ -57,7 +57,7 @@ test -d "$SYNC" && tabane init --env studio --storage folder --path "$SYNC/taban
 ### 同期アプリのない VM で Google Drive または OneDrive を使う場合
 
 `rclone config` で [Google Drive](https://rclone.org/drive/) の `drive` または [OneDrive](https://rclone.org/onedrive/) の `onedrive` を選び、接続名を `cloud` とします。
-[ブラウザが使えない場合の認証手順](https://rclone.org/remote_setup/)も参照してください。
+[ブラウザーが使えない場合の認証手順](https://rclone.org/remote_setup/)も参照してください。
 クラウド上の同じフォルダを各環境で指定してください。
 手元の作業用ディレクトリは同期対象から外します。
 

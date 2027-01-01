@@ -8,7 +8,7 @@
 
 1. [保存先の設定](SETUP.ja.md)に沿って、ダッシュボードを作る環境で台帳を準備します。
    GitHub を使う場合はソースコードとは別の非公開リポジトリを用意します。
-   Google ドライブと OneDrive でも、同じ台帳を同期できます。
+   Google Drive と OneDrive でも、同じ台帳を同期できます。
 2. ほかの環境でも同じ台帳を設定します。
    環境名は重複させず、タイムゾーンをそろえます。
    初期設定の `--dashboard-key` にはダッシュボード側の公開鍵を指定します。
@@ -35,6 +35,15 @@ tabane-work results --json --counts-only | tabane work-results publish
 tabane-stratum-sync publish
 ```
 
+このコマンドは、非公開の一時ディレクトリで次の処理相当を実行し、完了後に一時ファイルを削除します。
+
+```bash
+umask 077
+set -o pipefail
+tabane-stratum --share metrics.json > report.json
+tabane-work results --json --counts-only | tabane work-results publish --trace-file metrics.json
+```
+
 実行履歴にはタスク番号、エージェント名、レビュー番号、開始時刻、所要時間、イベント数、ツールの使用回数とエラー数、トークン数、異常の種類と件数が含まれます。
 タスク名、説明文、プロンプト、ログ本文はこの送信手順に含めません。
 台帳には暗号化した `work/<環境名>.json.age` を保存します。
@@ -53,11 +62,11 @@ tabane-stratum-sync dashboard
 出力先を変更する場合は `TABANE_VIEW_DIR` を指定します。
 HTML と復号後の JSON は台帳に置かず、Web で配信する場合は3ページとも認証を必須にしてください。
 
-- **index.html** で環境別の利用量とプロジェクト別の作業結果を確認できます。
+- **`index.html`**：環境別の利用量とプロジェクト別の作業結果を確認できます。
   末尾の Stratum 集計は画面を作った環境の値です。
-- **work.html** の環境別集計を切り替えると、ほかの環境の件数を確認できます。
+- **`work.html`**：環境別集計を切り替えると、ほかの環境の件数を確認できます。
   承認や却下は画面を作った環境のタスクだけが対象です。
-- **stratum.html** では環境名とタスク番号の組み合わせで履歴を識別します。
+- **`stratum.html`**：環境名とタスク番号の組み合わせで履歴を識別します。
   ほかの環境のタスク名と説明は表示しません。
 
 ## 表示されない環境がある場合
