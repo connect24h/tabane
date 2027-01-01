@@ -98,6 +98,10 @@ function totalsTable(counts: readonly number[], t: Messages, days: number): View
   ]);
 }
 
+function isStale(generatedAt: string, now: number): boolean {
+  return now - Date.parse(generatedAt) > STALE_MS;
+}
+
 function envTable(envs: readonly ProjectEnv[], input: DashboardInput, t: Messages): ViewNode {
   const now = Date.parse(input.generatedAt);
   return h('table', {}, [
@@ -120,7 +124,7 @@ function envTable(envs: readonly ProjectEnv[], input: DashboardInput, t: Message
             dateTime(generatedAt, input.timeZone),
             h('div', { class: 'note' }, [
               h('span', {}, ageLabel(generatedAt, input.generatedAt, input.lang)),
-              ...(now - Date.parse(generatedAt) > STALE_MS ? [h('span', { class: 'badge stale' }, t.stale)] : []),
+              ...(isStale(generatedAt, now) ? [h('span', { class: 'badge stale' }, t.stale)] : []),
             ]),
           ]),
           h('td', {}, label(t.workDays, { n: days })),
@@ -164,14 +168,19 @@ export function renderWorkResults(input: DashboardInput): ViewNode[] {
   const t = messages(input.lang);
   const cards: ViewNode[] = [];
   const empty: string[] = [];
+  const now = Date.parse(input.generatedAt);
   for (const [id, group] of [...byProject(input.workResults)].sort(([a], [b]) => a.localeCompare(b))) {
     const totals = new Map<number, readonly number[]>();
     for (const { days, counts } of group.envs.values()) {
       totals.set(days, sumCounts(totals.get(days) ?? [0, 0, 0, 0, 0, 0], counts));
     }
-    if (group.recent.length === 0 && [...totals.values()].every((row) => row.every((count) => count === 0)))
+    if (
+      group.recent.length === 0 &&
+      [...totals.values()].every((row) => row.every((count) => count === 0)) &&
+      ![...group.envs.values()].some(({ generatedAt }) => isStale(generatedAt, now))
+    ) {
       empty.push(id);
-    else cards.push(workCard(id, group, totals, input, t));
+    } else cards.push(workCard(id, group, totals, input, t));
   }
   return [
     h('section', { id: 'work-results', 'aria-labelledby': 'work-results-title' }, [

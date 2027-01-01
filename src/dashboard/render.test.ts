@@ -88,6 +88,37 @@ describe('redesigned dashboard', () => {
     ).toEqual({ tables: [['6'], ['3', '3']], tasks: 2 });
   });
 
+  it('keeps idle projects compact through 26 hours and flags only stale environments after that', () => {
+    const results = {
+      schema: 'tabane-work-results/v1',
+      generatedAt: '2026-12-02T10:00:00Z',
+      days: 7,
+      projects: [
+        {
+          id: 'sample',
+          done: 0,
+          failed: 0,
+          rejected: 0,
+          waiting: { merge: 0, proposals: 0, attention: 0 },
+          recent: [],
+        },
+      ],
+    } as const;
+    const fresh = { env: 'env-a', results };
+    const compact = renderDashboard(dashboardInput({ workResults: [fresh] }));
+    expect(compact).toContain('No activity: sample');
+    expect(compact).not.toContain('id="work-project-sample"');
+
+    const stale = { env: 'env-b', results: { ...results, generatedAt: '2026-12-01T12:00:00Z' } };
+    const html = renderDashboard(dashboardInput({ workResults: [fresh, stale] }));
+    const section = /<section id="work-results"[\s\S]*?<\/section>/.exec(html)?.[0] ?? '';
+    expect(section).not.toContain('No activity: sample');
+    expect(section).toContain('<th scope="row">env-a</th>');
+    expect(section.match(/class="badge stale"/g)).toHaveLength(1);
+    expect(section).toMatch(/<th scope="row">env-b<\/th>(?:(?!<\/tr>)[\s\S])*?class="badge stale"/);
+    expect(section).toContain('<time datetime="2026-12-01T12:00:00Z">2026-12-01 21:00</time>');
+  });
+
   it('merges recent project tasks newest first with their env and shows each snapshot’s day span', () => {
     const empty = {
       id: 'project-a',
