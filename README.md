@@ -4,6 +4,7 @@ tabane shows token usage and remaining quota across your development environment
 If you use one account on a laptop and a development VM, you can compare usage by environment and see how much quota the account has left.
 
 [日本語](README.ja.md) · [Storage setup and sample dashboard](docs/SETUP.md)
+[Share task counts and Stratum session metrics](docs/STRATUM.md)
 
 ![Claude and Codex quotas, work locations and daily tokens for two sample environments](docs/images/dashboard.png)
 

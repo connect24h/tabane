@@ -28,6 +28,7 @@ Bundle AI CLI usage into an encrypted ledger.
 Commands:
   init         Set up this machine and its encryption keys
   collect      Collect and publish usage
+  work-results export   Read encrypted environment summaries as private JSON
   work-results publish  Publish this environment's task results
   preview      Show canonical JSON that would leave this machine
   status       Show local rate-limit windows

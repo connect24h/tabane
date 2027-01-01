@@ -25,11 +25,38 @@ const project = z
     recent: z.array(recentTask).max(20).readonly(),
   })
   .readonly();
+const traceSchema = z.strictObject({
+  until: count.max(8640000000000000),
+  partial: z.boolean(),
+  rows: z
+    .array(
+      z.strictObject({
+        taskId: count,
+        harness: z.enum(['claude', 'codex']),
+        review: count.nullable(),
+        startedAt: count.max(8640000000000000),
+        durationMs: count,
+        events: count,
+        tokens: count,
+        toolCalls: count,
+        toolErrors: count,
+        anomalies: z.strictObject({
+          repeated_shell_failure: count.optional(),
+          edit_test_loop: count.optional(),
+          error_burst: count.optional(),
+          unverified_edit: count.optional(),
+        }),
+      }),
+    )
+    .max(16000),
+});
+
 const workResultsSchema = z
   .strictObject({
     schema: z.literal('tabane-work-results/v1'),
     generatedAt: timestamp,
     days: count,
+    trace: traceSchema.optional(),
     projects: z.array(project).max(100).readonly(),
   })
   .readonly();
@@ -82,4 +109,14 @@ export function parseWorkResults(text: string): WorkResults {
   const duplicate = duplicateProjectIndex(parsed.data.projects);
   if (duplicate !== -1) throw new DuplicateWorkProjectError(duplicate);
   return parsed.data;
+}
+
+/** A trace publication never includes recent task titles. */
+export function attachTrace(results: WorkResults, text: string): WorkResults {
+  try {
+    const trace = traceSchema.parse(JSON.parse(text));
+    return { ...results, projects: results.projects.map((project) => ({ ...project, recent: [] })), trace };
+  } catch {
+    throw new TabaneError('CONFIG_INVALID', 'Expected numeric Stratum session metrics without task text');
+  }
 }

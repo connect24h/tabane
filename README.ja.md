@@ -4,6 +4,7 @@ tabane は、複数の開発環境で使っている AI コーディング CLI �
 たとえば、ノート PC と開発用 VM で同じアカウントを使っているときに、環境別の使用量とアカウント全体の残量を見比べられます。
 
 [English](README.md) · [保存先の選び方と3環境の画面例](docs/SETUP.ja.md)
+[複数の環境でタスクの件数と Stratum の実行履歴を共有する](docs/STRATUM.ja.md)
 
 ![架空の2環境での Claude と Codex の残量、作業場所、日別のトークン数](docs/images/dashboard.ja.png)
 

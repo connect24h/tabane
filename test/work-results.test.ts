@@ -73,6 +73,35 @@ describe('work results in a folder ledger', () => {
     return { identities, recipient };
   }
 
+  it('round trips only numeric session metrics through the encrypted ledger', async () => {
+    const path = join(home, 'trace.json');
+    const row = {
+      taskId: 7,
+      harness: 'codex',
+      review: null,
+      startedAt: 1,
+      durationMs: 2,
+      events: 3,
+      tokens: 4,
+      toolCalls: 1,
+      toolErrors: 0,
+      anomalies: {},
+    };
+    const trace = { until: 123, partial: false, rows: [row] };
+    const args = ['work-results', 'publish', '--trace-file', path];
+    await writeFile(path, JSON.stringify(trace));
+    expect((await invoke(args, JSON.stringify(results))).code).toBe(0);
+    const output = await invoke(['work-results', 'export']);
+    expect(output.code).toBe(0);
+    expect(output.stdout).not.toContain('synthetic');
+    expect(JSON.parse(output.stdout)).toMatchObject({
+      local: 'laptop',
+      snapshots: [{ env: 'laptop', results: { trace } }],
+    });
+    await writeFile(path, JSON.stringify({ ...trace, rows: [{ ...row, prompt: 'private' }] }));
+    expect((await invoke(args, JSON.stringify(results))).code).toBe(1);
+  });
+
   it('publishes encrypted stdin and atomically replaces it with an explicit input file', async () => {
     const { identities } = await dashboardIdentity();
     const dir = join(ledger, 'work');
