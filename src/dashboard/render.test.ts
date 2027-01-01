@@ -166,8 +166,14 @@ describe('redesigned dashboard', () => {
     expect(section).toContain('No activity: project-b, project-c');
     expect(section).toMatch(/>env-a<[^]*?Last 7 days[^]*?>env-b<[^]*?Last 30 days/);
     const recent = /<ul class="work-recent">[\s\S]*?<\/ul>/.exec(section)?.[0] ?? '';
-    expect([...recent.matchAll(/>task-(\d+)<[^]*?>(env-[ab]) · /g)].map((match) => [match[1], match[2]])).toEqual(
-      Array.from({ length: 20 }, (_, minute) => [String(minute), minute % 2 === 0 ? 'env-a' : 'env-b']),
+    expect(
+      [...recent.matchAll(/>task-(\d+)<[^]*?>(env-[ab]):(\d+) · /g)].map((match) => [match[1], match[2], match[3]]),
+    ).toEqual(
+      Array.from({ length: 20 }, (_, minute) => [
+        String(minute),
+        minute % 2 === 0 ? 'env-a' : 'env-b',
+        String(Math.floor(minute / 2)),
+      ]),
     );
   });
 

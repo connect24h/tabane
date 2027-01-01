@@ -3,11 +3,12 @@
 // never overwritten.
 
 import { lstat, mkdir, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { parseConfig } from '../config/load.ts';
 import { configPath } from '../config/paths.ts';
 import { TabaneError } from '../core/errors.ts';
-import { idSchema } from '../core/usage.ts';
+import { displayNameSchema, idSchema } from '../core/usage.ts';
 import { isValidTimeZone } from '../core/time.ts';
 import { formatIdentityFile, generateKeyPair, isRecipient } from '../crypto/age.ts';
 import type { StorageConfig } from '../storage/store.ts';
@@ -23,7 +24,9 @@ export function expandAppHome(value: string, ctx: AppContext): string {
 /** Machine identity, shared storage and dashboard recipient for first-time setup. */
 export interface InitOptions {
   /** This machine's pseudonym in the ledger, e.g. "laptop" */
-  readonly env: string;
+  readonly env?: string;
+  /** Human-readable label, independent of the ledger environment ID. */
+  readonly displayName?: string;
   readonly storage: StorageConfig;
   /** IANA zone; every machine of one ledger should use the same */
   readonly timeZone: string;
@@ -104,11 +107,16 @@ async function readSourceConfig(path: string, ctx: AppContext): Promise<unknown>
 
 /** Validates first-time setup before creating private machine/dashboard keys and configuration. */
 export async function initMachine(options: InitOptions, ctx: AppContext): Promise<InitResult> {
-  if (!idSchema.safeParse(options.env).success) {
+  const env = options.env ?? `env-${randomBytes(8).toString('hex')}`;
+  if (!idSchema.safeParse(env).success) {
     throw new TabaneError(
       'CONFIG_INVALID',
       'env must be 1-32 characters of a-z, 0-9 and "-" (use a pseudonym, not a host name)',
     );
+  }
+  const displayName = options.displayName === undefined ? undefined : displayNameSchema.safeParse(options.displayName);
+  if (displayName !== undefined && !displayName.success) {
+    throw new TabaneError('CONFIG_INVALID', 'displayName must be 1-48 characters without control characters');
   }
   if (options.dashboardRecipient !== undefined && !isRecipient(options.dashboardRecipient)) {
     throw new TabaneError('CONFIG_INVALID', 'the dashboard key must be an age public key (age1...)');
@@ -118,11 +126,12 @@ export async function initMachine(options: InitOptions, ctx: AppContext): Promis
   const path = configPath(ctx.environment);
   await requireMissingConfig(path);
   const baseConfig = {
-    env: options.env,
+    env,
+    ...(displayName === undefined ? {} : { displayName: displayName.data }),
     timeZone: options.timeZone,
     storage: options.storage,
     ...(options.accountAliases !== undefined && Object.keys(options.accountAliases).length > 0
-      ? { accountAliases: { [options.env]: options.accountAliases } }
+      ? { accountAliases: { [env]: options.accountAliases } }
       : {}),
     ...(options.sourceConfig === undefined ? {} : { sources: await readSourceConfig(options.sourceConfig, ctx) }),
   };
@@ -139,10 +148,14 @@ export async function initMachine(options: InitOptions, ctx: AppContext): Promis
     throw new TabaneError('CONFIG_INVALID', 'Invalid --source-config; expected a supported sources configuration');
   }
 
-  return createInitialFiles(path, options, baseConfig);
+  return createInitialFiles(path, { ...options, env }, baseConfig);
 }
 
-async function createInitialFiles(path: string, options: InitOptions, baseConfig: object): Promise<InitResult> {
+async function createInitialFiles(
+  path: string,
+  options: InitOptions & { readonly env: string },
+  baseConfig: object,
+): Promise<InitResult> {
   const dir = dirname(path);
   const machineKeyFile = join(dir, 'machine.key');
   const createdKeys: string[] = [];

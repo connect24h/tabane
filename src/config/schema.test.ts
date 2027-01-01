@@ -21,6 +21,18 @@ const base = {
 };
 const configSchema = createConfigSchema({ platform: 'linux', homeDir: '/synthetic', localTimeZone: 'UTC' });
 
+it('accepts an optional display name without changing the environment ID', () => {
+  expect(configSchema.parse(base)).toMatchObject({ env: 'test-env' });
+  expect(configSchema.parse({ ...base, displayName: '  My Laptop  ' })).toMatchObject({
+    env: 'test-env',
+    displayName: 'My Laptop',
+  });
+  for (const displayName of [' ', 'x'.repeat(49), 'a\u0000b', 'a\u001fb', 'a\u007fb', 'a\u0085b']) {
+    expect(configSchema.safeParse({ ...base, displayName }).success, displayName).toBe(false);
+  }
+  expect(configSchema.safeParse({ ...base, displayName: 'x'.repeat(48) }).success).toBe(true);
+});
+
 it('defaults the dashboard theme and accepts explicit themes and safe dashboard links', () => {
   expect(configSchema.parse(base).dashboard).toMatchObject({ defaultTheme: 'system', links: [] });
   const links = ['/overview', './report', '../reports', 'https://example.invalid/report#section'].map((href) => ({

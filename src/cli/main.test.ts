@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appConfigPath, loadAppConfig } from '../app/config.ts';
 import type { AppContext } from '../app/context.ts';
 import { loadDashboardInput } from '../app/dashboard-data.ts';
+import { loadConfig } from '../config/load.ts';
 import { configDir, stateDir } from '../config/paths.ts';
 import { TabaneError } from '../core/errors.ts';
 import { encrypt } from '../crypto/age.ts';
@@ -425,6 +426,46 @@ describe('CLI', () => {
     expect(prompt).toHaveBeenCalled();
     expect(JSON.parse(await readFile(appConfigPath(ctx), 'utf-8'))).toMatchObject({
       accountAliases: { laptop: { claude: 'team' } },
+    });
+  });
+
+  it('generates a persistent random environment ID and accepts a trimmed display name', async () => {
+    const result = await invoke([
+      'init',
+      '--storage',
+      'folder',
+      '--path',
+      join(home, 'ledger'),
+      '--display-name',
+      '  Work Laptop  ',
+    ]);
+    expect(result.code).toBe(0);
+    const config = JSON.parse(await readFile(appConfigPath(ctx), 'utf-8')) as { env: string; displayName: string };
+    expect(config.env).toMatch(/^env-[a-f0-9]{16}$/);
+    expect(config.displayName).toBe('Work Laptop');
+    expect((await loadAppConfig(ctx)).env).toBe(config.env);
+    await rename(appConfigPath(ctx), join(configDir(ctx.environment), 'renamed.json'));
+    expect(
+      await loadConfig(join(configDir(ctx.environment), 'renamed.json'), {
+        ...ctx.environment,
+        localTimeZone: ctx.localTimeZone,
+      }),
+    ).toMatchObject({
+      env: config.env,
+      displayName: 'Work Laptop',
+    });
+  });
+
+  it('keeps an explicit environment ID and rejects invalid display names before creating keys', async () => {
+    const args = ['init', '--env', 'laptop', '--storage', 'folder', '--path', join(home, 'ledger')];
+    for (const displayName of [' ', 'x'.repeat(49), 'bad\u001fname']) {
+      expect((await invoke([...args, '--display-name', displayName])).code).toBe(1);
+      await expect(stat(appConfigPath(ctx))).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+    expect((await invoke([...args, '--display-name', ' Laptop '])).code).toBe(0);
+    expect(JSON.parse(await readFile(appConfigPath(ctx), 'utf-8'))).toMatchObject({
+      env: 'laptop',
+      displayName: 'Laptop',
     });
   });
 

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { appConfigPath } from '../../app/config.ts';
 import { expandAppHome, initMachine, requireMissingConfig } from '../../app/init.ts';
 import { isValidTimeZone } from '../../core/time.ts';
-import { idSchema } from '../../core/usage.ts';
+import { displayNameSchema, idSchema } from '../../core/usage.ts';
 import { ageRecipientSchema, gitBranchSchema, rcloneRemoteSchema } from '../../core/rules.ts';
 import { parseInput, parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
@@ -25,7 +25,8 @@ function initSchema(io: CliIO) {
     .transform((s) => paths.normalize(s));
   return z
     .object({
-      env: idSchema,
+      env: idSchema.optional(),
+      'display-name': displayNameSchema.optional(),
       storage: z.enum(['folder', 'git', 'rclone']),
       path,
       remote: rcloneRemoteSchema.optional(),
@@ -82,17 +83,17 @@ async function promptAccountAliases(io: CliIO): Promise<Readonly<Record<string, 
 export async function initCommand(args: readonly string[], io: CliIO): Promise<number> {
   const { values } = parseOptions(args, {
     ...Object.fromEntries(
-      ['env', 'storage', 'path', 'remote', 'branch', 'dashboard-key', 'time-zone', 'source-config'].map((key) => [
-        key,
-        { type: 'string' },
-      ]),
+      ['env', 'display-name', 'storage', 'path', 'remote', 'branch', 'dashboard-key', 'time-zone', 'source-config'].map(
+        (key) => [key, { type: 'string' }],
+      ),
     ),
     account: { type: 'string', multiple: true },
   });
   if (values.help) {
     io.stdout.write(
-      'Usage: tabane init --env <name> --storage <folder|git|rclone> --path <dir> [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>]\n' +
+      'Usage: tabane init --storage <folder|git|rclone> --path <dir> [--env <id>] [--display-name <name>] [--remote <name:path>] [--branch <b>] [--dashboard-key <age1...>] [--time-zone <IANA>]\n' +
         '       [--account <source=label> ...] [--source-config <file>]\n' +
+        'Without --env, a random env- ID is saved to config. --display-name sets a separate readable label.\n' +
         'Repeat --account for different sources. Supply a JSON sources object with --source-config for named profiles.\n' +
         'An interactive terminal asks for account labels if neither option is supplied. Default time zone: the local IANA zone.\n',
     );
@@ -111,7 +112,8 @@ export async function initCommand(args: readonly string[], io: CliIO): Promise<n
         : { type: 'folder' as const, path: v.path };
   const result = await initMachine(
     {
-      env: v.env,
+      ...(v.env === undefined ? {} : { env: v.env }),
+      ...(v['display-name'] === undefined ? {} : { displayName: v['display-name'] }),
       storage,
       timeZone: v['time-zone'],
       accountAliases,

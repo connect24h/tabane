@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { TabaneError } from './errors.ts';
+import { displayNameSchema } from './usage.ts';
 import { formatPath } from './issues.ts';
 
 /** Bounds a work snapshot even when every title character is JSON-escaped. */
@@ -25,37 +26,46 @@ const project = z
     recent: z.array(recentTask).max(20).readonly(),
   })
   .readonly();
-const traceSchema = z.strictObject({
-  until: count.max(8640000000000000),
-  partial: z.boolean(),
-  rows: z
-    .array(
-      z.strictObject({
-        taskId: count,
-        harness: z.enum(['claude', 'codex']),
-        review: count.nullable(),
-        startedAt: count.max(8640000000000000),
-        durationMs: count,
-        events: count,
-        tokens: count,
-        toolCalls: count,
-        toolErrors: count,
-        anomalies: z.strictObject({
-          repeated_shell_failure: count.optional(),
-          edit_test_loop: count.optional(),
-          error_burst: count.optional(),
-          unverified_edit: count.optional(),
+const taskPreview = z.strictObject({ title: z.string().max(201), summary: z.string().max(361) });
+const traceSchema = z
+  .strictObject({
+    tasks: z.record(z.string().regex(/^(0|[1-9][0-9]*)$/), taskPreview).optional(),
+    until: count.max(8640000000000000),
+    partial: z.boolean(),
+    rows: z
+      .array(
+        z.strictObject({
+          taskId: count,
+          harness: z.enum(['claude', 'codex']),
+          review: count.nullable(),
+          startedAt: count.max(8640000000000000),
+          durationMs: count,
+          events: count,
+          tokens: count,
+          toolCalls: count,
+          toolErrors: count,
+          anomalies: z.strictObject({
+            repeated_shell_failure: count.optional(),
+            edit_test_loop: count.optional(),
+            error_burst: count.optional(),
+            unverified_edit: count.optional(),
+          }),
         }),
-      }),
-    )
-    .max(16000),
-});
+      )
+      .max(16000),
+  })
+  .refine(({ rows, tasks }) => {
+    if (!tasks) return true;
+    const ids = new Set(rows.map((row) => String(row.taskId)));
+    return Object.keys(tasks).every((id) => ids.has(id));
+  }, 'Unlinked task preview');
 
 const workResultsSchema = z
   .strictObject({
     schema: z.literal('tabane-work-results/v1'),
     generatedAt: timestamp,
     days: count,
+    displayName: displayNameSchema.optional(),
     trace: traceSchema.optional(),
     projects: z.array(project).max(100).readonly(),
   })
@@ -112,11 +122,14 @@ export function parseWorkResults(text: string): WorkResults {
 }
 
 /** A trace publication never includes recent task titles. */
-export function attachTrace(results: WorkResults, text: string): WorkResults {
+export function attachTrace(results: WorkResults, text: string, shareTaskText = false): WorkResults {
   try {
     const trace = traceSchema.parse(JSON.parse(text));
+    if (trace.tasks && !shareTaskText)
+      throw new TabaneError('CONFIG_INVALID', 'Task previews require --share-task-text');
     return { ...results, projects: results.projects.map((project) => ({ ...project, recent: [] })), trace };
-  } catch {
-    throw new TabaneError('CONFIG_INVALID', 'Expected numeric Stratum session metrics without task text');
+  } catch (error) {
+    if (error instanceof TabaneError) throw error;
+    throw new TabaneError('CONFIG_INVALID', 'Invalid Stratum metrics or task previews');
   }
 }

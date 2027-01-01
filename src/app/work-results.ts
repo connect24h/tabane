@@ -24,7 +24,7 @@ export async function readWorkResultsInput(path: string, platform: string): Prom
 export async function publishWorkResults(config: Config, ctx: AppContext, results: WorkResults): Promise<boolean> {
   if (!config.encryption.enabled)
     throw new TabaneError('CONFIG_INVALID', 'Work results publication requires encryption');
-  const text = JSON.stringify(results);
+  const text = JSON.stringify({ ...results, displayName: config.displayName });
   if (Buffer.byteLength(text, 'utf8') > MAX_WORK_RESULTS_BYTES) {
     throw new TabaneError('CONFIG_INVALID', 'Invalid work results: serialized document exceeds 4 MiB');
   }

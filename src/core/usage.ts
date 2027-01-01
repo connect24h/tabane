@@ -9,6 +9,14 @@ export const idSchema = z
   .refine((s) => !RESERVED_OBJECT_KEYS.has(s), 'reserved name');
 export type Id = z.infer<typeof idSchema>;
 
+/** A label can change independently of the environment's ledger ID. */
+export const displayNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(48)
+  .regex(/^[^\p{Cc}]+$/u, 'must not contain control characters');
+
 /** Native session ID shape used by Claude Code, Codex and herdr. */
 export const SESSION_ID_PATTERN = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 export const sessionIdSchema = z

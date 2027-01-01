@@ -13,6 +13,7 @@ type Project = WorkResults['projects'][number];
 
 interface ProjectEnv {
   readonly env: string;
+  readonly displayName: string | undefined;
   readonly counts: readonly number[];
   readonly generatedAt: string;
   readonly days: number;
@@ -55,6 +56,7 @@ function byProject(snapshots: NonNullable<DashboardInput['workResults']>): Reado
       const previous = group.envs.get(env);
       group.envs.set(env, {
         env,
+        displayName: results.displayName,
         counts: previous === undefined ? counts : sumCounts(previous.counts, counts),
         generatedAt: results.generatedAt,
         days: results.days,
@@ -116,9 +118,9 @@ function envTable(envs: readonly ProjectEnv[], input: DashboardInput, t: Message
     h(
       'tbody',
       {},
-      envs.map(({ env, counts, generatedAt, days }) =>
+      envs.map(({ env, displayName, counts, generatedAt, days }) =>
         h('tr', {}, [
-          h('th', { scope: 'row' }, env),
+          h('th', { scope: 'row' }, displayName ? `${displayName} (${env})` : env),
           ...countCells(counts),
           h('td', {}, [
             dateTime(generatedAt, input.timeZone),
@@ -149,7 +151,10 @@ function workCard(
       h('li', {}, [
         h('span', { class: `badge ${BADGES[task.status]}` }, t[STATUSES[task.status]]),
         h('span', {}, task.title),
-        h('div', { class: 'note' }, [h('span', {}, `${task.env} · `), dateTime(task.finishedAt, input.timeZone)]),
+        h('div', { class: 'note' }, [
+          h('span', {}, `${task.env}:${task.id} · `),
+          dateTime(task.finishedAt, input.timeZone),
+        ]),
       ]),
     );
   return h('article', { class: 'card work-project' }, [

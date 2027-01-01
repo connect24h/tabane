@@ -102,6 +102,52 @@ describe('work results in a folder ledger', () => {
     expect((await invoke(args, JSON.stringify(results))).code).toBe(1);
   });
 
+  it('requires consent for linked task previews and keeps the ID when renamed', async () => {
+    const path = join(home, 'preview.json');
+    const config = join(home, 'config', 'config.json');
+    const original = JSON.parse(await readFile(config, 'utf8')) as Record<string, unknown>;
+    const rename = (displayName: string) => writeFile(config, JSON.stringify({ ...original, displayName }));
+    await rename('Workshop');
+    const rows = [
+      {
+        taskId: 7,
+        harness: 'codex',
+        review: null,
+        startedAt: 1,
+        durationMs: 2,
+        events: 3,
+        tokens: 4,
+        toolCalls: 1,
+        toolErrors: 0,
+        anomalies: {},
+      },
+    ];
+    const preview = { title: 'Demo', summary: 'Short sample' };
+    const trace = { until: 123, partial: false, rows, tasks: { '7': preview } };
+    const args = ['work-results', 'publish', '--trace-file', path];
+    const consent = [...args, '--share-task-text'];
+    await writeFile(path, JSON.stringify(trace));
+    expect((await invoke(args, JSON.stringify(results))).code).toBe(1);
+    expect((await invoke(['work-results', 'publish'], JSON.stringify({ ...results, trace }))).code).toBe(1);
+    expect((await invoke(consent, JSON.stringify(results))).code).toBe(0);
+    await rename('Studio');
+    const output = await invoke(['work-results', 'export']);
+    expect(JSON.parse(output.stdout)).toMatchObject({
+      local: 'laptop',
+      displayName: 'Studio',
+      snapshots: [{ env: 'laptop', results: { displayName: 'Workshop', trace } }],
+    });
+    expect(output.stdout).not.toContain('synthetic');
+    for (const tasks of [
+      { '8': preview },
+      { '7': { ...preview, prompt: 'hidden' } },
+      { '7': { ...preview, title: 'x'.repeat(202) } },
+    ]) {
+      await writeFile(path, JSON.stringify({ ...trace, tasks }));
+      expect((await invoke(consent, JSON.stringify(results))).code).toBe(1);
+    }
+  });
+
   it('publishes encrypted stdin and atomically replaces it with an explicit input file', async () => {
     const { identities } = await dashboardIdentity();
     const dir = join(ledger, 'work');

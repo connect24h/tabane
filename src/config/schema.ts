@@ -8,7 +8,7 @@
 import { z } from 'zod';
 import { COLLECTION_HEARTBEAT_HOURS } from '../core/ledger/merge.ts';
 import { isValidTimeZone } from '../core/time.ts';
-import { idSchema } from '../core/usage.ts';
+import { displayNameSchema, idSchema } from '../core/usage.ts';
 import { ageRecipientSchema, gitBranchSchema, isSafeDashboardHref, rcloneRemoteSchema } from '../core/rules.ts';
 import { expandHome, pathModule } from '../io/paths.ts';
 
@@ -260,6 +260,7 @@ export function createConfigSchema(deps: ConfigSchemaDeps) {
       $schema: z.string().max(1024).optional(),
       /** This machine's name in the ledger. Use a pseudonym, not a host name. */
       env: idSchema,
+      displayName: displayNameSchema.optional(),
       timeZone: z
         .string()
         .max(64)
