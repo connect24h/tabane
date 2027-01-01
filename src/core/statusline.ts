@@ -101,13 +101,15 @@ export function parseStatusline(json: unknown, provider: StatuslineProvider) {
   const size = reportedSize > 0 ? reportedSize : provider === 'claude' ? 200_000 : null;
   const reported = context?.used_percentage;
   const used = usedTokens(context, size, reported === undefined ? undefined : clampPercent(reported));
-  const inferred = size !== null && used !== null ? (100 * used) / size : 0;
+  const inferred = size !== null && used !== null ? (100 * used) / size : undefined;
+  const percent = reported ?? inferred;
   const agentState = label(data.agent_state) ?? 'idle';
   return {
     sessionId: (provider === 'agy' ? data.conversation_id : undefined) ?? data.session_id,
     model: label(data.model?.display_name) ?? label(data.model?.id) ?? 'Unknown',
     size,
-    percent: Math.floor(clampPercent(reported ?? inferred)),
+    /** Null when neither a reported percentage nor a usage count with a known capacity is available. */
+    percent: percent === undefined ? null : Math.floor(clampPercent(percent)),
     used,
     totalIn: context?.total_input_tokens ?? 0,
     totalOut: context?.total_output_tokens ?? 0,
@@ -178,7 +180,8 @@ function minutes(value: number): string {
   return whole >= 60 ? `${Math.floor(whole / 60)}h${whole % 60}m` : `${whole}m`;
 }
 
-function zone(percent: number): readonly [string, number] {
+function zone(percent: number | null): readonly [string, number] {
+  if (percent === null) return ['[??]Unknown', 2];
   if (percent < 50) return ['[OK]Good', 32];
   if (percent < 70) return ['[!!]Caution', 33];
   if (percent < 90) return ['[!!]Warning', 33];
@@ -232,15 +235,17 @@ export function renderStatusline(
 ): string {
   const paint = colorize(options.color);
   const elapsed = Math.max(1, Math.floor((options.now - state.startedAt) / 1_000));
-  const remaining = status.size === null ? null : Math.max(0, status.size - (status.used ?? 0));
+  // Unknown usage must not read as an empty context, so the remaining capacity and ETA stay unknown too.
+  const remaining = status.size === null || status.used === null ? null : Math.max(0, status.size - status.used);
   const addedIn = Math.max(0, status.totalIn - (state.baselineIn ?? status.totalIn));
   const rate = elapsed > 60 ? Math.floor((addedIn * 60) / elapsed) : 0;
   const eta = rate > 0 && remaining !== null && remaining > 0 ? minutes(remaining / rate) : '--';
-  const filled = Math.floor((status.percent * 12) / 100);
+  const filled = Math.floor(((status.percent ?? 0) * 12) / 100);
+  const used = status.used === null ? '--' : tokens(status.used);
   const bar = `[${'#'.repeat(filled)}${'-'.repeat(12 - filled)}]`;
   const [zoneName, zoneColor] = zone(status.percent);
   const line1 = [
-    `${paint(`1;${zoneColor}`, status.model)} ${tokens(status.used ?? 0)}/${status.size === null ? '--' : tokens(status.size)} ${paint(zoneColor, bar)} ${status.percent}% ${paint(zoneColor, zoneName)}`,
+    `${paint(`1;${zoneColor}`, status.model)} ${used}/${status.size === null ? '--' : tokens(status.size)} ${paint(zoneColor, bar)} ${status.percent ?? '--'}% ${paint(zoneColor, zoneName)}`,
     `In:${paint(36, tokens(status.totalIn))} Out:${paint(36, tokens(status.totalOut))}`,
     `Rem:${remaining === null ? '--' : paint(32, tokens(remaining))} ETA:${eta}`,
     state.compactions > 0 ? paint(33, `compact:${state.compactions}`) : '',

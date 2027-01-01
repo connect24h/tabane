@@ -243,6 +243,32 @@ describe('rich status lines', () => {
     expect(shrunk).toContain('T:2m | Burn:--/min');
   });
 
+  it('shows usage, remaining capacity and ETA as unknown when the context usage is not reported', async () => {
+    const status = (totalIn: number, context: Record<string, unknown> = {}) => ({
+      ...claudeStatus,
+      context_window: { total_input_tokens: totalIn, total_output_tokens: 2_000, ...context },
+    });
+    await rich('claude', status(120_000));
+    now += 61_000;
+    const unknown = await rich('claude', status(181_000));
+    expect(unknown.split('\n')[0]).toBe(
+      'Test Model --/200.0k [------------] --% [??]Unknown | In:181.0k Out:2.0k | Rem:-- ETA:-- | 5h:80% 7d:60%',
+    );
+    expect(unknown).toContain('T:1m | Burn:60.0k/min');
+
+    const empty = await rich('claude', status(181_000, { current_usage: { input_tokens: 0 } }));
+    expect(empty).toContain('Test Model 0/200.0k [------------] 0% [OK]Good |');
+    expect(empty).toContain('Rem:200.0k ETA:3m |');
+
+    const estimated = await rich('claude', status(181_000, { used_percentage: 25 }));
+    expect(estimated).toContain('Test Model 50.0k/200.0k [###---------] 25% [OK]Good |');
+    expect(estimated).toContain('Rem:150.0k ETA:2m |');
+
+    const agy = await rich('agy', { ...status(181_000), conversation_id: 'synthetic-conversation-id' });
+    expect(agy).toContain('Test Model --/-- [------------] --% [??]Unknown |');
+    expect(agy).toContain('Rem:-- ETA:--');
+  });
+
   it('restarts the burn measurement when a saved state predates the input baseline', async () => {
     const status = (totalIn: number) => ({
       ...claudeStatus,
