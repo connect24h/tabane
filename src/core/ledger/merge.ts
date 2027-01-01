@@ -122,14 +122,22 @@ function compareSlots(a: LimitObservation, b: LimitObservation): number {
   );
 }
 
-function retainSlots(slots: LimitObservation[]): LimitObservation[] {
+// The collector fixes now before it reads sources, so a concurrent hook can be a few seconds ahead.
+const COLLECTION_GRACE_MS = 10_000;
+
+function usableFirst(a: LimitObservation, b: LimitObservation, now: Date): number {
+  const cutoff = now.getTime() + COLLECTION_GRACE_MS;
+  return Number(Date.parse(a.observedAt) > cutoff) - Number(Date.parse(b.observedAt) > cutoff);
+}
+
+function retainSlots(slots: LimitObservation[], now: Date): LimitObservation[] {
   if (slots.length <= MAX_LIMIT_WINDOWS) return slots;
 
   // Reserve the newest reading for each named window before filling spare space with older cycles.
   const seen = new Set<string>();
   const current: LimitObservation[] = [];
   const history: LimitObservation[] = [];
-  for (const slot of slots.sort((a, b) => newestReading(a, b) || compareSlots(a, b))) {
+  for (const slot of slots.sort((a, b) => usableFirst(a, b, now) || newestReading(a, b) || compareSlots(a, b))) {
     const key = JSON.stringify([slot.account, normalizeWindowName(slot.name)]);
     if (slot.account !== undefined && seen.has(key)) history.push(slot);
     else {
@@ -137,12 +145,14 @@ function retainSlots(slots: LimitObservation[]): LimitObservation[] {
       current.push(slot);
     }
   }
-  return [...current, ...history].slice(0, MAX_LIMIT_WINDOWS);
+  // Rank distinct windows by recency even if a window has only a future reading.
+  return [...current.sort(newestReading), ...history].slice(0, MAX_LIMIT_WINDOWS);
 }
 
 function mergeSlots(
   previous: readonly LimitObservation[],
   incoming: readonly LimitObservation[],
+  now: Date,
 ): readonly LimitObservation[] {
   const slots = [...previous];
   for (const observation of incoming.toSorted((a, b) => newestReading(b, a) || compareSlots(a, b))) {
@@ -168,9 +178,11 @@ function mergeSlots(
             : 0) || newestReading(a.slot, b.slot),
       )[0];
     if (match === undefined) slots.push(observation);
-    else if (newestReading(match.slot, observation) > 0) slots[match.index] = observation;
+    else if ((usableFirst(match.slot, observation, now) || newestReading(match.slot, observation)) > 0) {
+      slots[match.index] = observation;
+    }
   }
-  return retainSlots(slots).sort(compareSlots);
+  return retainSlots(slots, now).sort(compareSlots);
 }
 
 /**
@@ -209,7 +221,7 @@ export function mergeLedger(input: MergeInput): MergeResult {
     for (const [day, observations] of observationsByDay(snapshot, timeZone)) {
       const month = monthFor(day);
       const dayLimits = month.limits[day] ?? {};
-      const merged = mergeSlots(dayLimits[source] ?? [], observations);
+      const merged = mergeSlots(dayLimits[source] ?? [], observations, now);
       months[month.month] = { ...month, limits: { ...month.limits, [day]: { ...dayLimits, [source]: merged } } };
     }
   }

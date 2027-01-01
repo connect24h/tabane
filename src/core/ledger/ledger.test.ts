@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { accountWindows } from '../goals/accounts.ts';
 import type { LimitSnapshot, LimitWindow, UsageEvent } from '../usage.ts';
 import { aggregateDays, aggregateSources } from './aggregate.ts';
 import { mergeLedger, recountStart, type MergeInput } from './merge.ts';
@@ -325,6 +326,61 @@ describe('mergeLedger', () => {
     expect(newer.months['2026-12']?.limits['2026-12-03']?.claude?.[0]?.usedPercent).toBe(55);
   });
 
+  const noon = new Date('2026-12-03T12:00:00Z');
+  const future = new Date('2026-12-03T15:00:00Z');
+  const namedLimits = (at: Date, usedPercent: number) => {
+    const windows = [{ name: '5h', account: 'alpha', usedPercent, resetsAt: null }];
+    return new Map([['claude', { observedAt: at.toISOString(), notes: [], windows }]]);
+  };
+
+  it('restores the warning for a named window after a clock rollback', () => {
+    const stored = merge({ timeZone: 'UTC', now: future, limits: namedLimits(future, 10) });
+    const corrected = merge({ timeZone: 'UTC', now: noon, existing: stored.months, limits: namedLimits(noon, 95) });
+    expect(corrected.changed).toEqual(['2026-12']);
+    expect(corrected.months['2026-12']?.limits['2026-12-03']?.claude).toMatchObject([
+      { observedAt: noon.toISOString(), usedPercent: 95 },
+    ]);
+    expect(accountWindows(Object.values(corrected.months), noon, 90)).toMatchObject([
+      { accountLabel: 'alpha', window: '5h', usedPercent: 95, level: 'warning' },
+    ]);
+  });
+
+  it.each([future, new Date('2026-12-03T12:00:10.001Z'), new Date('2026-12-03T11:00:00Z')])(
+    'keeps the noon reading when receiving %s',
+    (at) => {
+      const first = merge({ timeZone: 'UTC', now: noon, limits: namedLimits(noon, 95) });
+      const result = merge({ timeZone: 'UTC', now: noon, existing: first.months, limits: namedLimits(at, 10) });
+      expect(result.changed).toEqual([]);
+    },
+  );
+
+  it.each([3, 10])('updates a stored window %i seconds after collection started', (seconds) => {
+    const first = merge({ now: noon, limits: namedLimits(noon, 20) });
+    const duringRun = new Date(noon.getTime() + seconds * 1000);
+    const result = merge({ now: noon, existing: first.months, limits: namedLimits(duringRun, 50) });
+    expect(result.months['2026-12']?.limits['2026-12-03']?.claude).toMatchObject([
+      { observedAt: duringRun.toISOString(), usedPercent: 50 },
+    ]);
+  });
+
+  it('keeps the newest usable reading when a snapshot also includes a future reading', () => {
+    const earlier = new Date('2026-12-03T11:00:00Z');
+    const stored = merge({ timeZone: 'UTC', now: noon, limits: namedLimits(earlier, 20) });
+    const latest = { name: '5h', account: 'alpha', usedPercent: 95, resetsAt: null, observedAt: noon.toISOString() };
+    const windows = [{ ...latest, usedPercent: 10, observedAt: future.toISOString() }, latest];
+    const limits = new Map([['claude', { observedAt: null, notes: [], windows }]]);
+    const result = merge({ timeZone: 'UTC', now: noon, existing: stored.months, limits });
+    expect(result.months['2026-12']?.limits['2026-12-03']?.claude).toEqual([latest]);
+  });
+
+  it('preserves an unmatched weekly reading after a clock rollback', () => {
+    const weekly = { name: '7d', account: 'alpha', usedPercent: 30, resetsAt: null, observedAt: future.toISOString() };
+    const limits = new Map([['claude', { observedAt: null, notes: [], windows: [weekly] }]]);
+    const stored = merge({ timeZone: 'UTC', now: future, limits });
+    const result = merge({ timeZone: 'UTC', now: noon, existing: stored.months, limits: namedLimits(noon, 95) });
+    expect(result.months['2026-12']?.limits['2026-12-03']?.claude).toContainEqual(weekly);
+  });
+
   it('ignores snapshots without an observation time or known values', () => {
     const { changed } = merge({
       limits: new Map([
@@ -439,18 +495,39 @@ describe('mergeLedger', () => {
     expect(stored).toEqual(expect.arrayContaining(agyWindows));
   });
 
-  it('keeps the latest reading for every agy profile and window when weekly cycles overflow', () => {
+  it.each([
+    ['13:00:00', '13:00:00'],
+    ['14:00:03', '14:00:03'],
+    ['14:00:11', '12:00:00'],
+  ])('on overflow, a weekly reading at %s UTC leaves the %s cycle in the ledger', (time, expectedTime) => {
     const first = merge({ limits: agyLimits(agyWindows) });
     const weekly = { account: 'profile-0', name: '7d', resetsAt: '2026-12-10T12:00:00.000Z', usedPercent: 10 };
-    const latest = { ...weekly, observedAt: '2026-12-03T13:00:00.000Z' };
+    const latest = { ...weekly, observedAt: `2026-12-03T${time}.000Z` };
     const older = { ...weekly, observedAt: '2026-12-03T12:00:00.000Z', resetsAt: '2026-12-03T12:00:00.000Z' };
     const result = merge({ existing: first.months, limits: agyLimits([latest, older]) });
     const stored = result.months['2026-12']?.limits['2026-12-03']?.agy;
     expect(stored).toHaveLength(80);
+    const retained = expectedTime === '12:00:00' ? older : latest;
     const expected = agyWindows.map((window) =>
-      window.account === weekly.account && window.name === weekly.name ? latest : window,
+      window.account === weekly.account && window.name === weekly.name ? retained : window,
     );
     expect(stored).toEqual(expect.arrayContaining(expected));
+  });
+
+  it('reserves a separate named window even when its only reading is in the future', () => {
+    const unique = { name: '5h', account: 'alpha', usedPercent: 10, resetsAt: null, observedAt: future.toISOString() };
+    const weekly = {
+      name: '7d',
+      account: 'profile-0',
+      usedPercent: 20,
+      observedAt: noon.toISOString(),
+      resetsAt: '2026-12-10T12:00:00.000Z',
+    };
+    const result = merge({ timeZone: 'UTC', now: noon, limits: agyLimits([...agyWindows.slice(1), weekly, unique]) });
+    const stored = result.months['2026-12']?.limits['2026-12-03']?.agy;
+    expect(stored).toHaveLength(MAX_LIMIT_WINDOWS);
+    expect(stored).toContainEqual(unique);
+    expect(stored).toContainEqual(weekly);
   });
 
   it('retains the newest windows up to the limit before sorting the stored slots', () => {
