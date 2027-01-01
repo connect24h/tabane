@@ -3,8 +3,7 @@
 tabane は、複数の開発環境で使っている AI コーディング CLI のトークン数と利用枠の残量を、1つのダッシュボードに表示します。
 たとえば、ノート PC と開発用 VM で同じアカウントを使っているときに、環境別の使用量とアカウント全体の残量を見比べられます。
 
-[English](README.md) · [保存先の選び方と3環境の画面例](docs/SETUP.ja.md)
-[複数の環境でタスクの件数と Stratum の実行履歴を共有する](docs/STRATUM.ja.md)
+[English](README.md) · [保存先の選び方と3環境の画面例](docs/SETUP.ja.md) · [複数環境での作業結果と Stratum 集計の共有](docs/STRATUM.ja.md)
 
 ![架空の2環境での Claude と Codex の残量、作業場所、日別のトークン数](docs/images/dashboard.ja.png)
 
@@ -28,7 +27,7 @@ herdr の集計を有効にすると、作業場所の名前も記録します�
 
 表にないツールは[宣言型の定義](#読み取り対象を足す)やローカルのプラグインで追加できます。
 
-| CLI                    | トークン数                                      | 費用                                 | 使用枠の割合                                                              |
+| CLI                    | トークン数                                      | 費用                                 | 利用枠の割合                                                              |
 | ---------------------- | ----------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------- |
 | Claude Code            | 入力、出力、キャッシュの読み取りと書き込み      | 価格表にあるモデルは API 価格で推定  | ステータスラインの5時間枠と週枠                                           |
 | Codex CLI              | 入力、出力、キャッシュの読み取りと書き込み      | 取得不可                             | セッションログに記録された枠（5時間枠や週枠など）                         |
@@ -104,7 +103,7 @@ tabane init --env workstation --storage folder --path ~/synced-folder/tabane --d
 
 端末で `tabane init` を実行すると、Claude、Codex、Gemini（`agy`）のアカウント名を入力できます。
 スクリプトでは `--account claude=personal --account agy=work-gemini` のように指定します。
-同じアカウントを収集元の環境では名前をそろえます。
+同じアカウントを共有する環境では名前をそろえます。
 プロファイルごとに名前を付ける場合は `--source-config` を使います。
 [初期設定でのアカウント名の登録](docs/OPERATIONS.ja.md#初期設定でアカウント名を登録する)
 
@@ -167,11 +166,11 @@ WSL 内の AI CLI を対象にする場合は、tabane のインストールと�
 
 ## 保存先
 
-| 保存先                                                             | 設定                                                                                   | 補足                                                                                                                                                                                                       |
-| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 同期フォルダ（Google ドライブ、OneDrive、Dropbox、Syncthing、NAS） | `{"type": "folder", "path": "~/synced-folder/tabane"}`                                 | tabane はファイルを書くだけで、転送はデスクトップの同期アプリが行います。tabane はクラウドの認証情報を持ちません。                                                                                         |
-| git（GitHub、GitLab、自前のサーバー）                              | `{"type": "git", "path": "~/tabane-ledger", "branch": "main"}`                         | 非公開のリポジトリと、環境ごとの deploy key を使います。コミットの作者は `tabane-<env>@users.noreply.invalid` になります。                                                                                 |
-| rclone                                                             | `{"type": "rclone", "path": "~/.local/state/tabane/staging", "remote": "dash:tabane"}` | 同期アプリを使えないサーバーでも利用できます。Tailscale などのプライベートネットワーク経由で SFTP を使う場合は、受信側の鍵で利用できるサービスを SFTP に限定し、アクセス先を専用フォルダに絞ってください。 |
+| 保存先                                                          | 設定                                                                                   | 補足                                                                                                                                                                                                       |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 同期フォルダ（Google Drive、OneDrive、Dropbox、Syncthing、NAS） | `{"type": "folder", "path": "~/synced-folder/tabane"}`                                 | tabane はファイルを書くだけで、転送はデスクトップの同期アプリが行います。tabane はクラウドの認証情報を持ちません。                                                                                         |
+| git（GitHub、GitLab、自前のサーバー）                           | `{"type": "git", "path": "~/tabane-ledger", "branch": "main"}`                         | 非公開のリポジトリと、環境ごとの deploy key を使います。コミットの作者は `tabane-<env>@users.noreply.invalid` になります。                                                                                 |
+| rclone                                                          | `{"type": "rclone", "path": "~/.local/state/tabane/staging", "remote": "dash:tabane"}` | 同期アプリを使えないサーバーでも利用できます。Tailscale などのプライベートネットワーク経由で SFTP を使う場合は、受信側の鍵で利用できるサービスを SFTP に限定し、アクセス先を専用フォルダに絞ってください。 |
 
 SFTP の受け側で直接ファイルを読む場合は `folder` を使います。
 クラウドからダウンロードする場合は、ダッシュボード側でも `rclone` を選び、同じ接続先を指定します。
@@ -205,9 +204,9 @@ Slack Bot には `chat:write` スコープを付け、投稿先のチャンネ�
 | --------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `goals.cautionPercent`      | `70`    | 「注意（caution）」通知を送る利用枠の使用率（%）。                                                                                                    |
 | `goals.warnPercent`         | `90`    | 「警告（critical）」通知を送る利用枠の使用率（%）。`tabane status` が終了コード 2 を返す閾値。                                                        |
-| `notify.agmsg`              | 未設定  | 使用枠の通知を agmsg に送ります。`team`、`from`、`to` を指定し、必要に応じて `sendScript` を指定します。                                              |
-| `notify.herdr`              | 未設定  | 使用枠の通知を herdr に表示します。`true` を指定するか、`bin` に絶対パスを指定します。                                                                |
-| `notify.desktop`            | `false` | デスクトップ通知を送る（macOS は `osascript`、Linux は `notify-send`）。                                                                              |
+| `notify.agmsg`              | 未設定  | 利用枠の通知を agmsg に送ります。`team`、`from`、`to` を指定し、必要に応じて `sendScript` を指定します。                                              |
+| `notify.herdr`              | 未設定  | 利用枠の通知を herdr に表示します。`true` を指定するか、`bin` に絶対パスを指定します。                                                                |
+| `notify.desktop`            | `false` | デスクトップ通知を送ります（macOS は `osascript`、Linux は `notify-send`）。                                                                          |
 | `notify.webhookUrlFile`     | 未設定  | HTTPS の Incoming Webhook URL（Slack と Discord 互換）を収めた権限 600 のファイル。                                                                   |
 | `notify.slack.botTokenFile` | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を収めた権限 600 のファイル。                                                          |
 | `notify.slack.botTokenEnv`  | 未設定  | `chat.postMessage` 用の Slack Bot トークン（`chat:write` 権限）を入れる環境変数名。                                                                   |
@@ -293,7 +292,8 @@ OpenRouter は設定で有効にします。
 ```
 
 - `credits`（既定）：通常の API キー（`OPENROUTER_API_KEY`）で `GET /api/v1/key` を呼び、日ごとの使用額を記録します。
-- `activity`：`GET /api/v1/activity` で、日ごと、モデルごとのトークン数を取ります。**管理用キー**（`OPENROUTER_MANAGEMENT_KEY`）が必要です。
+- `activity`：`GET /api/v1/activity` で、日ごと、モデルごとのトークン数を取ります。
+  **管理用キー**（`OPENROUTER_MANAGEMENT_KEY`）が必要です。
   管理用キーはキーの作成と削除までできるので、ダッシュボードを表示する環境だけで使います。
 
 OpenRouter は activity を UTC の日単位で報告します。

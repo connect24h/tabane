@@ -185,7 +185,7 @@ const JA: Record<keyof typeof EN, string> = {
   workMerge: 'マージ',
   workProposals: '提案',
   workAttention: '要確認',
-  herdrExperimental: '実験的：herdr 0.9 のプレビュー版の API を使用',
+  herdrExperimental: '実験的：herdr 0.9 プレビュー版の API を使用',
   total: '計',
   lastUsed: '最後に使った日',
   observation: '残量の観測',
@@ -195,7 +195,7 @@ const JA: Record<keyof typeof EN, string> = {
   missingTodayEnv: '{env}（最終 {at}）',
   listSeparator: '、',
   missingProfile:
-    '{source} / {account}: 台帳に使用枠の記録がありません。このプロファイルのサインインを確認してください。',
+    '{source} / {account}: 台帳に利用枠の記録がありません。このプロファイルのサインインを確認してください。',
   collectionStopped: '停止',
   collectionProblem: '{env}: {hours}時間 collect されていません（最終 {at}）',
   collectionNotification: 'tabane: {env} が{hours}時間 collect していません（最終 {at}）',

@@ -132,7 +132,7 @@ describe('herdr workspace collection', () => {
     const html = await readFile(report, 'utf8');
     expect(html).toContain('Experimental: uses herdr 0.9 preview API');
     expect(html).toContain(workspaceName.replace('<synthetic>', '&lt;synthetic&gt;'));
-    expect(renderDashboard({ ...input, lang: 'ja' })).toContain('実験的：herdr 0.9 のプレビュー版の API を使用');
+    expect(renderDashboard({ ...input, lang: 'ja' })).toContain('実験的：herdr 0.9 プレビュー版の API を使用');
     if (!config.encryption.enabled) throw new Error('Expected encrypted test ledger');
     const directory = join(home, 'ledger', 'data', 'laptop');
     const identities = parseIdentityFile(await readFile(config.encryption.identityFile, 'utf8'));
