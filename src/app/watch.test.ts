@@ -641,8 +641,8 @@ it('sends a single monthly alert when fractional spend reaches exactly 90% of th
 it('retries a budget alert only on the channel that failed', async () => {
   const watch = await watchFixture({ webhook: true });
   watch.fetch.mockResolvedValueOnce(new Response(null, { status: 500 }));
-  expect((await watch.checkBudget(30)).errors).toEqual(['webhook returned HTTP 500']);
-  expect((await watch.checkBudget(30)).sent).toHaveLength(1);
+  expect(await watch.checkBudget(30)).toMatchObject({ errors: ['webhook returned HTTP 500'], deliveryFailed: true });
+  expect(await watch.checkBudget(30)).toMatchObject({ sent: [expect.any(String)], deliveryFailed: false });
   expect((await watch.checkBudget(30)).sent).toEqual([]);
   const hosts = watch.fetch.mock.calls.map(([url]) => new URL(url).hostname);
   expect(hosts).toEqual(['hooks.example.invalid', 'slack.com', 'hooks.example.invalid']);

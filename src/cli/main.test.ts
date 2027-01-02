@@ -1031,13 +1031,49 @@ describe('CLI', () => {
     const raw = await readFile(configFile, 'utf-8');
     await writeFile(configFile, raw.replace('"timeZone": "UTC",', '"timeZone": "UTC", "notify": {"herdr": true},'));
     const failed = await invoke(['watch', '--once']);
-    expect(failed.code).toBe(0);
-    expect(failed.stderr).toContain('herdr: command failed');
+    expect(failed).toMatchObject({ code: 1, stdout: '' });
+    expect(failed.stderr).toBe('Warning: herdr: command failed\n');
     ctx = { ...ctx, run: () => Promise.resolve({ stdout: '' }) };
     const successful = await invoke(['watch', '--once']);
     expect(successful.code).toBe(0);
     expect(successful.stdout).toContain('claude 5h window 93% (critical)');
     expect(successful.stderr).toBe('');
+  });
+
+  it('exits with an error on watch --once when only some notifications were delivered, then retries the rest', async () => {
+    const command = await setupLedgerWatch();
+    command.mockImplementationOnce(() => Promise.resolve({ stdout: '' })); // rclone sync
+    command.mockRejectedValueOnce(new Error('Synthetic delivery failure'));
+    const partial = await invoke(['watch', '--once', '--ledger']);
+    expect(partial).toMatchObject({ code: 1, stderr: 'Warning: herdr: command failed\n' });
+    expect(partial.stdout.trim().split('\n')).toEqual([expect.stringContaining('account 2/2 95% (critical')]);
+
+    const retry = await invoke(['watch', '--once', '--ledger']);
+    expect(retry).toMatchObject({ code: 0, stderr: '' });
+    expect(retry.stdout.trim().split('\n')).toEqual([expect.stringContaining('account 1/2 72% (caution')]);
+    expect(await invoke(['watch', '--once', '--ledger'])).toEqual({ code: 0, stdout: '', stderr: '' });
+  });
+
+  it('keeps exit code 0 on watch --once when the only warnings are about reading the ledger', async () => {
+    await setupLedgerWatch();
+    await writeFile(join(home, 'ledger', 'data', 'lab', '2026-12.json.age'), 'synthetic damage');
+    const result = await invoke(['watch', '--once', '--ledger']);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toMatch(/^Warning: .+\n$/);
+    expect(result.stdout).toContain('(critical');
+  });
+
+  it('keeps the resident watch running after a failed delivery and retries at the next interval', async () => {
+    const command = await setupLedgerWatch();
+    command.mockImplementationOnce(() => Promise.resolve({ stdout: '' })); // rclone sync
+    command.mockRejectedValueOnce(new Error('Synthetic delivery failure'));
+    const controller = new AbortController();
+    vi.mocked(sleep).mockImplementationOnce(() => Promise.resolve());
+    const pending = invoke(['watch', '--ledger'], '', controller.signal);
+    await abortDuringWatchDelay(controller, 2);
+    const result = await pending;
+    expect(result).toMatchObject({ code: 0, stderr: 'Warning: herdr: command failed\n' });
+    expect(command.mock.calls.map(([cmd]) => cmd)).toEqual(['rclone', 'herdr', 'herdr', 'rclone', 'herdr']);
   });
 
   it('warns on a failed ledger sync and sends notifications after the next interval', async () => {

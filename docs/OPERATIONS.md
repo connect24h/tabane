@@ -319,6 +319,8 @@ The watcher records successful deliveries in `watch-state.json` in tabane's stat
 
 Without `--once`, the watcher stays resident. When a check fails on storage, such as a sync that cannot reach the remote or a lock that times out, it prints the error and a warning to stderr and checks again after the normal interval. Other errors, and invalid configuration or options at startup, end the command with exit code 1. With `--once`, every failed check exits with code 1 so the scheduler can report it.
 
+With `--once`, the command also exits with code 1 when at least one notification could not be delivered, for example because a webhook URL or Slack token was revoked, even if other channels received it. Each failure is printed to stderr as a `Warning:` line. Failed deliveries are not recorded, so the next run retries them on the channels that failed. Warnings about reading sources or ledger files do not change the exit code on their own. Without `--once`, a failed delivery prints the same warning and the watcher keeps running.
+
 ### Incoming webhook (Slack or Discord)
 
 1. Save the HTTPS webhook URL in a separate mode-600 file outside shared storage:

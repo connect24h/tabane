@@ -35,6 +35,8 @@ Current version: `0.7.0-beta.1` (public beta). The ledger format may still chang
 
 ### Changed
 
+- `tabane watch --once` exits with code 1 when a notification could not be delivered, so a scheduler can report it.
+  Previously it printed a warning and exited with code 0. Source-read warnings alone do not change the exit code.
 - An expired window of unknown length, such as `quota` after a quota hit, is hidden once the same named account has a newer live window.
 - Named accounts merge quota within the current reset cycle. Weekly history reflects per-environment corrections and omits superseded zero-usage cycles.
 - Dashboard: task results are grouped by project, with totals and an environment breakdown.

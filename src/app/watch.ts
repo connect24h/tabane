@@ -575,7 +575,10 @@ export interface WatchResult {
   readonly warnings: readonly AccountWindow[];
   /** Messages sent this run (already-notified cycles are skipped) */
   readonly sent: readonly string[];
+  /** Source-read warnings followed by delivery failures */
   readonly errors: readonly string[];
+  /** True when at least one notification failed on a channel; it stays unrecorded, so the next check retries it */
+  readonly deliveryFailed: boolean;
 }
 
 /** One check. `tabane watch` runs it every 15 minutes, or a timer calls `tabane watch --once`. */
@@ -639,6 +642,6 @@ export async function watchOnce(
       })}\n`;
       if (updated !== original) await writePrivateFile(statePath, updated);
     }
-    return { warnings, sent, errors: [...status.failures, ...errors] };
+    return { warnings, sent, errors: [...status.failures, ...errors], deliveryFailed: errors.length > 0 };
   });
 }

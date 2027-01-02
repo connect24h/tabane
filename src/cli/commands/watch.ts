@@ -18,7 +18,8 @@ export async function watchCommand(args: readonly string[], io: CliIO): Promise<
     io.stdout.write(
       'Usage: tabane watch [--once] [--ledger] [--interval <minutes>]\n' +
         'Notify when local account windows reach caution or critical thresholds. Default interval: 15 minutes.\n' +
-        '--ledger checks all machines in shared storage using the dashboard identity.\n',
+        '--ledger checks all machines in shared storage using the dashboard identity.\n' +
+        '--once checks once and exits with code 1 if the check fails or a notification cannot be delivered.\n',
     );
     return 0;
   }
@@ -34,11 +35,13 @@ export async function watchCommand(args: readonly string[], io: CliIO): Promise<
         throw error;
       }
       printError(error, io);
-      return { sent: [], errors: ['check failed; retrying at the next interval.'] };
+      return { sent: [], errors: ['check failed; retrying at the next interval.'], deliveryFailed: false };
     });
     for (const sent of result.sent) io.stdout.write(`${sent}\n`);
     for (const error of result.errors) io.stderr.write(`Warning: ${error}\n`);
-    if (values.once || io.signal?.aborted) break;
+    // A scheduler sees only the exit code, so an undelivered alert must not look like a successful run.
+    if (values.once) return result.deliveryFailed ? 1 : 0;
+    if (io.signal?.aborted) break;
     try {
       await setTimeout(interval * 60_000, undefined, { signal: io.signal });
     } catch (error) {
