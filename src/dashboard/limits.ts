@@ -214,6 +214,7 @@ function accountTile(card: AccountCard, input: DashboardInput, color: string): V
 
 function budgetTile(budget: BudgetStatus, input: DashboardInput, color: string): ViewNode {
   const t = messages(input.lang);
+  const projected = budget.projectedPercent;
   const remaining = Math.max(0, budget.budgetUsd - budget.spentUsd);
   return h('article', { class: 'card lim-card', 'data-source': budget.source }, [
     h('div', { class: 'limit-head' }, [
@@ -228,9 +229,15 @@ function budgetTile(budget: BudgetStatus, input: DashboardInput, color: string):
     track(budget, input),
     h('div', { class: 'limit-meta' }, [
       h('span', { class: 'num' }, `${formatUsd(budget.spentUsd)} / ${formatUsd(budget.budgetUsd)}`),
-      ...(budget.projectedPercent === null
+      ...(projected === null
         ? []
-        : [h('span', {}, label(t.projected, { n: Math.round(budget.projectedPercent) }))]),
+        : [
+            h(
+              'span',
+              projected > 100 ? { class: 'warn-text', title: t.overBudget } : {},
+              label(t.projected, { n: Math.round(projected) }),
+            ),
+          ]),
     ]),
   ]);
 }

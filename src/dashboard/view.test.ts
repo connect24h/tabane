@@ -1,10 +1,52 @@
 import { describe, expect, it } from 'vitest';
+import { renderLimits } from './limits.ts';
+import { renderNode } from './nodes.ts';
 import { buildDashboardView } from './view.ts';
 import { dashboardInput, ledger, usage } from './test-fixtures.ts';
 
 function oneDay(day: string, env = 'laptop', extra = {}) {
   return ledger({ env, month: day.slice(0, 7), days: { [day]: { claude: { model: { ...usage, ...extra } } } } });
 }
+
+describe('monthly budget tile', () => {
+  function renderBudget(projectedPercent: number | null, lang: 'en' | 'ja' = 'en') {
+    const input = dashboardInput({
+      lang,
+      budgets: [
+        {
+          source: 'openrouter',
+          level: 'ok',
+          spentUsd: 6,
+          budgetUsd: 10,
+          usedPercent: 60,
+          elapsed: 1 / 3,
+          projectedPercent,
+        },
+      ],
+    });
+    return renderLimits(input).content.map(renderNode).join('');
+  }
+
+  it.each([180, 100.1])('warns at %f%% before rounding the projection for display', (percent) => {
+    expect(renderBudget(percent)).toContain(
+      `<span class="warn-text" title="At this pace, spending will exceed the monthly budget">Projected ${Math.round(percent)}%</span>`,
+    );
+  });
+
+  it('localizes the monthly budget warning in Japanese', () => {
+    expect(renderBudget(180, 'ja')).toContain(
+      '<span class="warn-text" title="このペースだと今月の予算を超えます">見込み 180%</span>',
+    );
+  });
+
+  it.each([80, 100])('keeps a projection of %i%% plain', (percent) => {
+    expect(renderBudget(percent)).toContain(`<span>Projected ${percent}%</span>`);
+  });
+
+  it('omits an unknown projection', () => {
+    expect(renderBudget(null)).not.toContain('Projected');
+  });
+});
 
 describe('dashboard range view', () => {
   it('creates all ranges, zero-filled bars and null costs/cache ratios for no data', () => {
