@@ -90,13 +90,26 @@ export function recordToEvent(
   return { at, model, tokens, costUsd };
 }
 
-/** Minimal RFC 4180 CSV parser: quoted fields, doubled quotes, CRLF or LF line ends. */
-export function parseCsv(text: string): string[][] {
+/** Complete CSV rows, and whether the text ended inside a quoted field. */
+export interface CsvScan {
+  readonly rows: string[][];
+  /** A quoted field was still open at the end; the row it started in is not in `rows`. */
+  readonly unclosedQuote: boolean;
+}
+
+/**
+ * Minimal RFC 4180 CSV parser: quoted fields, doubled quotes, CRLF or LF line ends. A quote opens a
+ * quoted field only as the first character of a field; anywhere else in an unquoted field (`5" panel`)
+ * it is an ordinary character, so it cannot swallow the rows after it. A leading byte order mark is
+ * dropped so that it does not hide a quote at the start of the header.
+ */
+export function scanCsv(text: string): CsvScan {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';
   let quoted = false;
-  for (let i = 0; i < text.length; i++) {
+  let atFieldStart = true;
+  for (let i = text.startsWith('\uFEFF') ? 1 : 0; i < text.length; i++) {
     const char = text.charAt(i);
     if (quoted) {
       if (char === '"' && text[i + 1] === '"') {
@@ -104,32 +117,58 @@ export function parseCsv(text: string): string[][] {
         i++;
       } else if (char === '"') quoted = false;
       else field += char;
-    } else if (char === '"') quoted = true;
-    else if (char === ',') {
+    } else if (char === '"' && atFieldStart) {
+      quoted = true;
+      atFieldStart = false;
+    } else if (char === ',') {
       row.push(field);
       field = '';
+      atFieldStart = true;
     } else if (char === '\n' || char === '\r') {
       if (char === '\r' && text[i + 1] === '\n') i++;
       row.push(field);
       rows.push(row);
       row = [];
       field = '';
-    } else field += char;
+      atFieldStart = true;
+    } else {
+      field += char;
+      atFieldStart = false;
+    }
   }
-  if (field !== '' || row.length > 0) {
+  // Everything after an unclosed quote is one field, possibly many lines long, so that row is not data.
+  if (!quoted && (field !== '' || row.length > 0)) {
     row.push(field);
     rows.push(row);
   }
-  return rows.filter((r) => r.length > 1 || r[0] !== '');
+  return { rows: rows.filter((r) => r.length > 1 || r[0] !== ''), unclosedQuote: quoted };
+}
+
+/** The complete rows of a CSV text. Use `scanCsv` to learn whether a quoted field was left open. */
+export function parseCsv(text: string): string[][] {
+  return scanCsv(text).rows;
+}
+
+/** CSV rows as records, and whether the text ended inside a quoted field. */
+export interface CsvRecords {
+  readonly records: Record<string, string>[];
+  readonly unclosedQuote: boolean;
 }
 
 /**
  * CSV rows as records keyed by the header row. Object.fromEntries defines own properties, so a
  * column named "__proto__" stays an ordinary key.
  */
-export function csvRecords(text: string): Record<string, string>[] {
-  const [header, ...rows] = parseCsv(text);
-  if (!header) return [];
+export function scanCsvRecords(text: string): CsvRecords {
+  const { rows: allRows, unclosedQuote } = scanCsv(text);
+  const [header, ...rows] = allRows;
+  if (!header) return { records: [], unclosedQuote };
   const names = header.map((name) => name.trim());
-  return rows.map((row) => Object.fromEntries(names.map((name, index) => [name, row[index] ?? ''])));
+  const records = rows.map((row) => Object.fromEntries(names.map((name, index) => [name, row[index] ?? ''])));
+  return { records, unclosedQuote };
+}
+
+/** The records of a CSV text, without the row of a quoted field that is never closed. */
+export function csvRecords(text: string): Record<string, string>[] {
+  return scanCsvRecords(text).records;
 }

@@ -7,7 +7,7 @@ import type { UsageEvent } from '../../core/usage.ts';
 import { withDroppedEvents, type Source, type SourceContext, type SourceReading } from '../source.ts';
 import type { DeclarativeSourceDefinition } from './definition.ts';
 import { compilePathPattern, DEFAULT_FIND_LIMITS, findMatchingFiles, type FindLimits } from './path-pattern.ts';
-import { csvRecords, pick, recordToEvent, type RecordSkip, type SourceRecord } from './records.ts';
+import { pick, recordToEvent, scanCsvRecords, type RecordSkip, type SourceRecord } from './records.ts';
 
 /** JSON Lines files are streamed, so they may be large; JSON and CSV files are parsed in memory. */
 const MAX_STREAMED_BYTES = 1024 * 1024 * 1024;
@@ -29,7 +29,10 @@ export interface DeclarativeScanStats {
   readonly filesTooLarge: number;
   /** Records decoded from the files */
   readonly records: number;
-  /** Read errors, invalid JSON lines or documents, and JSON files without a record array */
+  /**
+   * Read errors, invalid JSON lines or documents, JSON files without a record array, and CSV files
+   * that end inside a quoted field
+   */
   readonly unparseable: number;
   readonly events: number;
   /** Records that produced no event, by reason */
@@ -100,7 +103,13 @@ async function scan(
           'utf8',
         );
         if (definition.format === 'csv') {
-          csvRecords(text).forEach(add);
+          const { records: rows, unclosedQuote } = scanCsvRecords(text);
+          rows.forEach(add);
+          // The rows from the opening quote to the end of the file could not be told apart.
+          if (unclosedQuote) {
+            unparseable++;
+            failedFiles++;
+          }
           continue;
         }
         const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/, ''));

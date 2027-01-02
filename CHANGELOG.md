@@ -46,6 +46,9 @@ Current version: `0.7.0-beta.1` (public beta). The ledger format may still chang
 
 - `tabane hook claude-statusline` keeps an active 5-hour or weekly window that a later reading for the same
   account omits, with its original observation time. Previously the omitted window was erased from the snapshot.
+- Declarative sources (`csv`): a quote in the middle of an unquoted field, such as `5" panel`, is kept as a
+  character. Previously it merged the rest of the file into one field and that usage was left out without a
+  warning. A file that ends inside a quoted field now keeps the rows before it and is reported as unreadable.
 - Declarative sources: files older than the recount window no longer count towards the 10,000-file limit, which
   could silently leave out recent files. If more recent files than that match, the reading warns that some usage
   may be missing.

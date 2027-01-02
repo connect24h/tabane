@@ -9,7 +9,7 @@ import { TabaneError } from '../../core/errors.ts';
 import { parseDeclarativeSource, loadDeclarativeSource, type DeclarativeSourceDefinition } from './definition.ts';
 import { compilePathPattern, findMatchingFiles } from './path-pattern.ts';
 import { createDeclarativeSource, testDeclarativeSource } from './reader.ts';
-import { csvRecords, parseCsv, pick, recordToEvent } from './records.ts';
+import { csvRecords, parseCsv, pick, recordToEvent, scanCsv } from './records.ts';
 
 vi.mock(import('node:fs/promises'), async (importOriginal) => {
   const fs = await importOriginal();
@@ -120,6 +120,62 @@ describe('records', () => {
     const [row] = csvRecords('__proto__,n\nx,1\n');
     expect(Object.getPrototypeOf(row)).toBe(Object.prototype);
     expect(Object.getOwnPropertyDescriptor(row, '__proto__')?.value).toBe('x');
+  });
+
+  it.each([
+    ['in the middle of a field', 'a,b\n5" x,1\ny,2\n', ['5" x', '1']],
+    ['at the end of a field', 'a,b\n5",1\ny,2\n', ['5"', '1']],
+    ['paired inside a field', 'a,b\n5 "x" z,1\ny,2\n', ['5 "x" z', '1']],
+    ['after leading space', 'a,b\n "x",1\ny,2\n', [' "x"', '1']],
+    ['after a closed quoted field', 'a,b\n"5"" x"y"z,1\ny,2\n', ['5" xy"z', '1']],
+  ])('keeps a quote %s as a literal character', (_name, text, expected) => {
+    expect(scanCsv(text)).toEqual({ rows: [['a', 'b'], expected, ['y', '2']], unclosedQuote: false });
+  });
+
+  it('opens a quoted field at the start of any field', () => {
+    expect(parseCsv('"a","b\nc"\r\n"",""""\n"x,y",2')).toEqual([
+      ['a', 'b\nc'],
+      ['', '"'],
+      ['x,y', '2'],
+    ]);
+  });
+
+  it('produces events for the rows after a stray quote', () => {
+    const def = definition({ format: 'csv', fields: { time: 't', model: 'model', input: 'n' } });
+    const records = csvRecords('t,model,n\n2026-12-01T00:00:00Z,5" panel,10\n2026-12-02T00:00:00Z,x,20\n');
+    expect(records).toEqual([
+      { t: '2026-12-01T00:00:00Z', model: '5" panel', n: '10' },
+      { t: '2026-12-02T00:00:00Z', model: 'x', n: '20' },
+    ]);
+    const events = records.map((record) => recordToEvent(def, record, time));
+    expect(events).toMatchObject([
+      { at: new Date('2026-12-01T00:00:00Z'), model: 'my-tool', tokens: { input: 10 } },
+      { at: new Date('2026-12-02T00:00:00Z'), model: 'x', tokens: { input: 20 } },
+    ]);
+  });
+
+  it.each([
+    [
+      'in a data row',
+      'a,b\nx,1\ny,"2\nz,3\n',
+      [
+        ['a', 'b'],
+        ['x', '1'],
+      ],
+    ],
+    [
+      'at the very end',
+      'a,b\nx,1\ny,"',
+      [
+        ['a', 'b'],
+        ['x', '1'],
+      ],
+    ],
+    ['in the header', '"a,b\nx,1\n', []],
+  ])('reports a quoted field left open %s and leaves out its row', (_name, text, rows) => {
+    expect(scanCsv(text)).toEqual({ rows, unclosedQuote: true });
+    expect(parseCsv(text)).toEqual(rows);
+    expect(csvRecords(text)).toHaveLength(Math.max(0, rows.length - 1));
   });
 });
 
@@ -427,6 +483,32 @@ describe('reading files', () => {
         costUsd: 0.5,
       },
     ]);
+  });
+
+  it('reads the CSV rows after a quote in the middle of a field', async () => {
+    const path = join(dir, 'usage.csv');
+    await writeFile(path, 'ts,model,usage.in\n2026-12-02T01:00:00Z,5" panel,10\n2026-12-02T02:00:00Z,x,20\n');
+    const def = definition({ path, format: 'csv' });
+    const { stats, sample } = await testDeclarativeSource(def, time, { homeDir: dir });
+    expect(sample.map((event) => [event.tokens.input, event.model])).toEqual([
+      [10, 'my-tool'],
+      [20, 'x'],
+    ]);
+    expect(stats).toMatchObject({ records: 2, events: 2, unparseable: 0 });
+    const reading = await createDeclarativeSource(def, { homeDir: dir }).read({ ...time, signal });
+    expect(reading).not.toHaveProperty('unreadableFiles');
+  });
+
+  it('counts a CSV file that ends inside a quoted field as unreadable and keeps the rows before it', async () => {
+    const path = join(dir, 'usage.csv');
+    await writeFile(path, 'ts,model,usage.in\n2026-12-02T01:00:00Z,x,10\n2026-12-02T02:00:00Z,"y,20\nz,z,30\n');
+    const def = definition({ path, format: 'csv' });
+    const { stats, sample } = await testDeclarativeSource(def, time, { homeDir: dir });
+    expect(sample.map((event) => event.tokens.input)).toEqual([10]);
+    expect(stats).toMatchObject({ records: 1, events: 1, unparseable: 1 });
+    const reading = await createDeclarativeSource(def, { homeDir: dir }).read({ ...time, signal });
+    expect(reading.events).toHaveLength(1);
+    expect(reading).toMatchObject({ unreadableFiles: 1 });
   });
 
   it('reads every record of a JSON file with a byte order mark', async () => {
