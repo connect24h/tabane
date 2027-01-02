@@ -22,7 +22,7 @@ Run `tabane preview` to inspect pending changes as JSON.
 By default, tabane encrypts files with [age](https://age-encryption.org) using the dashboard's public key.
 The storage provider can still see environment names, months and file sizes.
 
-Version 0.7 is a public beta. The ledger format may change before 1.0. See [CHANGELOG.md](CHANGELOG.md).
+Version 0.7 (`0.7.0-beta.1`) is a public beta. The ledger format may change before 1.0. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Supported tools
 

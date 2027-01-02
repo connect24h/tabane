@@ -13,7 +13,7 @@ body:
     attributes:
       label: tabane version
       description: Output of `tabane --version`.
-      placeholder: '0.7.0'
+      placeholder: '0.7.0-beta.1'
     validations:
       required: true
   - type: input

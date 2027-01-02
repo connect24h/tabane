@@ -4,6 +4,8 @@ Release notes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+Current version: `0.7.0-beta.1` (public beta). The ledger format may still change before 1.0.
+
 ### Added
 
 - Read and publish encrypted session metrics with work results. Add local Stratum totals to HTML reports with `build --trace-stdin`.
