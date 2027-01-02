@@ -133,6 +133,25 @@ describe('budgets', () => {
     expect(evaluateBudget('openrouter', 8.1, 9, now, 'UTC', 90)).toMatchObject({ usedPercent: 90, level: 'warning' });
   });
 
+  it('starts projecting at exactly 36 hours (5%) into April in UTC', () => {
+    const threshold = new Date('2026-04-02T12:00:00Z');
+    const before = new Date(threshold.getTime() - 1);
+    expect(evaluateBudget('openrouter', 4, 50, before, 'UTC', 90).projectedPercent).toBeNull();
+
+    const status = evaluateBudget('openrouter', 4, 50, threshold, 'UTC', 90);
+    expect(status.elapsed).toBe(0.05);
+    expect(status.projectedPercent).toBe(8 / 0.05);
+  });
+
+  it('accounts for the lost hour when daylight saving time starts in New York', () => {
+    const now = new Date('2026-03-16T00:00:00-04:00');
+    const status = evaluateBudget('openrouter', 20, 50, now, 'America/New_York', 90);
+    // The spring transition removes one hour from both intervals.
+    const elapsed = (15 * 24 - 1) / 743;
+    expect(status.elapsed).toBeCloseTo(elapsed, 10);
+    expect(status.projectedPercent).toBeCloseTo(40 / elapsed, 10);
+  });
+
   it('warns at the threshold and projects to the end of the month', () => {
     const now = new Date('2026-12-16T15:00:00Z'); // Dec 17 00:00 in Tokyo: 16 of 31 days passed
     const status = evaluateBudget('openrouter', 45, 50, now, 'Asia/Tokyo', 90);
