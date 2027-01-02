@@ -1,6 +1,5 @@
 // Turning one record of a declarative source into a usage event. Records are arbitrary JSON or
-// CSV rows; each picked value is parsed by a small schema, and anything unusable becomes "absent"
-// rather than an error, because real logs mix usage lines with other kinds of lines.
+// CSV rows. Missing usage fields are common because real logs mix several kinds of records.
 
 import { z } from 'zod';
 import type { TokenCounts, UsageEvent } from '../../core/usage.ts';
@@ -59,10 +58,14 @@ function parseTime(value: unknown, format: Fields['timeFormat'], timeZone: strin
   return at !== null && Number.isFinite(at.getTime()) ? at : null;
 }
 
-const count = (value: unknown): number => countValue.safeParse(value).data ?? 0;
+// Null means absent. Undefined means a supplied value failed validation.
+function usageNumber(value: unknown, schema: z.ZodType<number>): number | null | undefined {
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) return null;
+  return schema.safeParse(value).data;
+}
 
 /** Why a record produced no event. Counted by `testDeclarativeSource`. */
-export type RecordSkip = 'no-time' | 'before-since' | 'no-usage';
+export type RecordSkip = 'no-time' | 'before-since' | 'no-usage' | 'invalid-usage';
 
 /** The window to read, and the ledger time zone for times without an offset. */
 export interface RecordContext extends Pick<SourceContext, 'since' | 'now'> {
@@ -77,20 +80,35 @@ export function recordToEvent(
 ): UsageEvent | RecordSkip {
   const fields = definition.fields;
   const flat = definition.format === 'csv';
-  const cachedInput = count(pick(record, fields.cachedInput, flat));
-  const rawInput = count(pick(record, fields.input, flat));
+  const at = parseTime(pick(record, fields.time, flat), fields.timeFormat, timeZone);
+  const validTime = at !== null && isValidEventTimestamp(at, now);
+  if (validTime && at < since) return 'before-since';
+
+  const input = usageNumber(pick(record, fields.input, flat), countValue);
+  const cached = usageNumber(pick(record, fields.cachedInput, flat), countValue);
+  const cacheWrite = usageNumber(pick(record, fields.cacheWrite, flat), countValue);
+  const output = usageNumber(pick(record, fields.output, flat), countValue);
+  const costUsd = usageNumber(pick(record, fields.cost, flat), costValue);
+  if (
+    input === undefined ||
+    cached === undefined ||
+    cacheWrite === undefined ||
+    output === undefined ||
+    costUsd === undefined
+  ) {
+    return 'invalid-usage';
+  }
+  const cachedInput = cached ?? 0;
+  const rawInput = input ?? 0;
   const tokens: TokenCounts = {
     input: fields.inputIncludesCached ? Math.max(0, rawInput - cachedInput) : rawInput,
     cachedInput,
-    cacheWrite: count(pick(record, fields.cacheWrite, flat)),
-    output: count(pick(record, fields.output, flat)),
+    cacheWrite: cacheWrite ?? 0,
+    output: output ?? 0,
   };
-  const costUsd = costValue.safeParse(pick(record, fields.cost, flat)).data ?? null;
   if (tokens.input + tokens.cachedInput + tokens.cacheWrite + tokens.output === 0 && !costUsd) return 'no-usage';
 
-  const at = parseTime(pick(record, fields.time, flat), fields.timeFormat, timeZone);
-  if (at === null || !isValidEventTimestamp(at, now)) return 'no-time';
-  if (at < since) return 'before-since';
+  if (!validTime) return 'no-time';
   const model = storableModelSchema.safeParse(pick(record, fields.model, flat)).data ?? definition.id;
   return { at, model, tokens, costUsd };
 }

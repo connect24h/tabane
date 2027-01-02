@@ -88,7 +88,33 @@ describe('records', () => {
     const def = definition();
     expect(recordToEvent(def, { ts: 'not a time', usage: { in: 1 } }, time)).toBe('no-time');
     expect(recordToEvent(def, { ts: '2026-11-01T00:00:00Z', usage: { in: 1 } }, time)).toBe('before-since');
-    expect(recordToEvent(def, { ts: '2026-12-02T00:00:00Z', usage: { in: -5 } }, time)).toBe('no-usage');
+    expect(recordToEvent(def, { ts: '2026-12-02T00:00:00Z', usage: { in: 0 } }, time)).toBe('no-usage');
+  });
+
+  it.each([{ in: -5 }, { cached: -1 }, { write: false }, { out: '1,234' }, { cost: '$0.50' }, { cost: -1 }])(
+    'rejects the whole record for invalid usage %j',
+    (usage) => {
+      const def = definition({ fields: { ...definition().fields, cacheWrite: 'usage.write' } });
+      expect(recordToEvent(def, { ts: '2026-12-02T00:00:00Z', usage: { in: 3, ...usage } }, time)).toBe(
+        'invalid-usage',
+      );
+    },
+  );
+
+  it('accepts numeric strings alongside null and missing fields', () => {
+    const usage = { in: null, out: '12', cost: '0.50' };
+    expect(recordToEvent(definition(), { ts: '2026-12-02T00:00:00Z', usage }, time)).toMatchObject({
+      tokens: { input: 0, cachedInput: 0, cacheWrite: 0, output: 12 },
+      costUsd: 0.5,
+    });
+  });
+
+  it('skips invalid usage before the window but counts it at the boundary or with an invalid time', () => {
+    const def = definition();
+    const usage = { in: '1,234', out: 7 };
+    expect(recordToEvent(def, { ts: '2026-11-30T23:59:59Z', usage }, time)).toBe('before-since');
+    expect(recordToEvent(def, { ts: SINCE.toISOString(), usage }, time)).toBe('invalid-usage');
+    expect(recordToEvent(def, { ts: '1999-12-31T23:59:59Z', usage }, time)).toBe('invalid-usage');
   });
 
   it('parses epoch times', () => {
@@ -363,7 +389,7 @@ describe('reading files', () => {
       records: 3,
       unparseable: 1,
       events: 2,
-      skipped: { 'no-time': 0, 'before-since': 1, 'no-usage': 0 },
+      skipped: { 'no-time': 0, 'before-since': 1, 'no-usage': 0, 'invalid-usage': 0 },
     });
     expect(result.sample).toHaveLength(1);
   });
@@ -478,7 +504,42 @@ describe('reading files', () => {
     expect(result.stats.filesRead).toBe(0);
   });
 
-  it('reports only usage rows with invalid timestamps as dropped', async () => {
+  it('counts each invalid CSV record once and omits partial events', async () => {
+    const path = join(dir, 'usage.csv');
+    const ts = '2026-12-02T01:00:00Z';
+    await writeFile(
+      path,
+      [
+        'ts,usage.in,usage.out,usage.cost',
+        '2026-11-30T23:59:59Z,"1,234",7,',
+        `${ts},"1,234",7,`,
+        `${ts},3,,$0.50`,
+        `${ts},-1,-2,$0.50`,
+        'invalid,-1,4,',
+        'invalid,1,,',
+        `${ts},,,`,
+        `${ts}, ,8,`,
+      ].join('\n'),
+    );
+    const def = definition({ path, format: 'csv' });
+    const deps = { homeDir: dir, timeZone: 'UTC' };
+    const { stats, sample } = await testDeclarativeSource(def, time, deps);
+    expect(stats.skipped).toEqual({ 'invalid-usage': 4, 'no-time': 1, 'no-usage': 1, 'before-since': 1 });
+    expect(sample).toEqual([
+      {
+        at: new Date(ts),
+        model: def.id,
+        tokens: { input: 0, cachedInput: 0, cacheWrite: 0, output: 8 },
+        costUsd: null,
+      },
+    ]);
+    expect(await createDeclarativeSource(def, deps).read({ ...time, signal })).toEqual({
+      events: sample,
+      droppedEvents: 5,
+    });
+  });
+
+  it('reports usage rows with invalid timestamps as dropped', async () => {
     const path = join(dir, 'usage.jsonl');
     await writeFile(
       path,

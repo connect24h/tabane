@@ -100,7 +100,13 @@ source's databases fail, the reading keeps the usable events and counts the fail
 `unreadableDatabases`. `collect` and `doctor` show that count without file names, paths or SQLite messages.
 
 OpenRouter counts each invalid activity row once in `droppedEvents`, including rows with an invalid
-model, usage amount or date. Declarative readers count only usage rows with invalid timestamps in this field.
+model, usage amount or date. Declarative readers discard the entire record if any mapped token count or
+cost is invalid, even when other amounts are valid. Readers treat missing fields, nulls and blank strings
+as absent. Records with a valid timestamp before `since` count only as `skipped.before-since`, even
+if an amount is invalid. Of the remaining records, each record with one or more invalid amounts adds
+one to `droppedEvents`, even if the timestamp is also invalid. Valid, nonzero usage with an invalid
+timestamp also adds one. `source test` reports these counts separately as `skipped.invalid-usage`
+and `skipped.no-time`, respectively.
 
 Declarative readers keep usable events and count each oversized file, read error, invalid JSON document
 or JSON document missing its record array once in `unreadableFiles`. A pattern that matches more than 10,000

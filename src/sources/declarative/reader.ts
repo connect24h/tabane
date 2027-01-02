@@ -56,7 +56,12 @@ async function scan(
     deps.limits ?? DEFAULT_FIND_LIMITS,
   );
   const context = { since: time.since, now: time.now, timeZone: deps.timeZone };
-  const skipped: Record<RecordSkip, number> = { 'no-time': 0, 'before-since': 0, 'no-usage': 0 };
+  const skipped: Record<RecordSkip, number> = {
+    'no-time': 0,
+    'before-since': 0,
+    'no-usage': 0,
+    'invalid-usage': 0,
+  };
   let filesRead = 0;
   let filesTooLarge = 0;
   let failedFiles = 0;
@@ -143,7 +148,7 @@ export function createDeclarativeSource(definition: DeclarativeSourceDefinition,
     async read(ctx: SourceContext): Promise<SourceReading> {
       const events: UsageEvent[] = [];
       const { stats, unreadableFiles } = await scan(definition, ctx, deps, ctx.signal, (event) => events.push(event));
-      const reading = withDroppedEvents({ events }, stats.skipped['no-time']);
+      const reading = withDroppedEvents({ events }, stats.skipped['no-time'] + stats.skipped['invalid-usage']);
       return unreadableFiles === 0 ? reading : { ...reading, unreadableFiles };
     },
   };
