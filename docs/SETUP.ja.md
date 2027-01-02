@@ -88,7 +88,7 @@ tabane init --env laptop --storage git --path "$HOME/tabane-ledger" --branch mai
 これだけではリモートへの書き込み確認にはなりません。
 送信先と内容を確認したら `tabane collect` を実行します。
 同期完了後、ダッシュボード側で `tabane build -o "$HOME/tabane-report.html"` を実行し、作業場所に各環境が表示されるか確認します。
-残量が出ない場合は [読み取り元と設定](OPERATIONS.ja.md) を確認します。
+残量が出ない場合は[読み取り元と設定](OPERATIONS.ja.md)を確認します。
 
 ## 4. タスクの実績も表示する場合
 
@@ -116,7 +116,7 @@ tabane-work results --json --counts-only | tabane work-results publish
 
 - Git の送信に失敗したら、origin、ブランチ名、SSH の書き込み権限を確認します。
   強制 push は使いません。
-- フォルダに他環境のデータがなければ、同期先と同期完了を確認します。
+- フォルダにほかの環境のデータがなければ、同期先と同期完了を確認します。
   rclone は `rclone lsd cloud:tabane-ledger/data` で確認できます。
 - 復号できない場合は設定済みの受信者と dashboard の公開鍵を照合します。
   秘密鍵を上書きしないでください。
