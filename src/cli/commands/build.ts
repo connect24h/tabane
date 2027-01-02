@@ -3,7 +3,6 @@ import { readStdin } from './work-results.ts';
 import { writePrivateFile } from '../../app/files.ts';
 import { loadAppConfig } from '../../app/config.ts';
 import { buildReport } from '../../app/report.ts';
-import { PLAINTEXT_MIGRATION_WARNING } from '../../app/store.ts';
 import { z } from 'zod';
 import { parseInput, parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
@@ -33,18 +32,20 @@ export async function buildCommand(args: readonly string[], io: CliIO): Promise<
   const sessionTrace = values['trace-stdin']
     ? parseSessionTrace(new TextDecoder().decode(await readStdin(io.stdin)))
     : undefined;
-  const { html, problems } = await buildReport(
-    await loadAppConfig(io.context),
-    io.context,
-    values.json ? undefined : (problem) => io.stderr.write(`Warning: ${problem}\n`),
-    sessionTrace,
-  );
+  const warned = new Set<string>();
+  const warn = (problem: string) => {
+    if (warned.has(problem)) return;
+    warned.add(problem);
+    io.stderr.write(`Warning: ${problem}\n`);
+  };
+  const config = await loadAppConfig(io.context);
+  const { html, problems } = await buildReport(config, io.context, values.json ? undefined : warn, sessionTrace);
   await writePrivateFile(output, html);
   if (values.json) {
     io.stdout.write(`${JSON.stringify({ output, problems })}\n`);
   } else {
     io.stdout.write(`Report: ${output}\n`);
-    if (problems.includes(PLAINTEXT_MIGRATION_WARNING)) io.stderr.write(`Warning: ${PLAINTEXT_MIGRATION_WARNING}\n`);
+    for (const problem of problems) warn(problem);
   }
   return 0;
 }

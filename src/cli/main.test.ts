@@ -854,6 +854,24 @@ describe('CLI', () => {
     expect((await invoke(['collect'])).code).toBe(0);
   });
 
+  it('warns once when build cannot decrypt a month and keeps JSON output quiet on stderr', async () => {
+    await init();
+    const dir = join(home, 'ledger', 'data', 'laptop');
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, '2026-12.json.age'), 'invalid ciphertext');
+    const report = join(home, 'report.html');
+    const problem = 'laptop: 2026-12: Cannot read ledger month';
+
+    expect(await invoke(['build', '-o', report])).toEqual({
+      code: 0,
+      stdout: `Report: ${report}\n`,
+      stderr: `Warning: ${problem}\n`,
+    });
+    const json = await invoke(['build', '-o', report, '--json']);
+    expect(json).toMatchObject({ code: 0, stderr: '' });
+    expect(JSON.parse(json.stdout)).toEqual({ output: report, problems: [problem] });
+  });
+
   it('says so on stderr when preview and status have nothing to show, keeping stdout empty', async () => {
     await init();
     const preview = await invoke(['preview']);
