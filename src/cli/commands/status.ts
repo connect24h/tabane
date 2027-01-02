@@ -4,6 +4,7 @@ import { formatAccount } from '../../core/goals/accounts.ts';
 import { dayIn } from '../../core/time.ts';
 import { parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
+import { incompleteReadWarnings } from './collect.ts';
 
 /** "14:00" for a reset later today, "10 Dec 02:00" otherwise: a weekly window needs the date. */
 export function formatReset(resetsAt: string | null, now: Date, timeZone: string): string {
@@ -34,7 +35,8 @@ export async function statusCommand(args: readonly string[], io: CliIO): Promise
     // The JSON carries windows and failures; stderr stays empty for scripts.
     io.stdout.write(`${JSON.stringify(status)}\n`);
   } else {
-    for (const failure of status.failures) io.stderr.write(`Warning: ${failure}\n`);
+    const warnings = [...status.failures, ...incompleteReadWarnings(status)];
+    for (const warning of warnings) io.stderr.write(`Warning: ${warning}\n`);
     if (status.windows.length === 0)
       io.stderr.write(
         `No rate-limit windows seen ${values.ledger ? 'locally or in the ledger' : 'in the last 24 hours'}. For Claude, set up the status-line hook.\n`,

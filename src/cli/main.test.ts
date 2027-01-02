@@ -1359,22 +1359,24 @@ describe('CLI', () => {
     const collected = await invoke(['collect', '--no-publish']);
     const doctor = await invoke(['doctor']);
     const json = await invoke(['collect', '--no-publish', '--json']);
-    const status = await invoke(['status', '--json']);
-    for (const result of [preview, collected, doctor, json, status]) {
+    const status = await invoke(['status']);
+    const statusJson = await invoke(['status', '--json']);
+    for (const result of [preview, collected, doctor, json, status, statusJson]) {
       expect(result.code).toBe(0);
       expect(result.stdout + result.stderr).not.toMatch(/private-log|sensitive-content/);
     }
     expect(preview.stderr).toContain(`Warning: ${warning}`);
     expect(collected.stderr).toContain(`Warning: ${warning}`);
+    expect(status.stderr).toContain(`Warning: ${warning}`);
     expect(doctor.stdout).toContain(`warn  source ${warning}`);
     expect(doctor.stdout).not.toContain('ok  sources');
-    for (const result of [json, status]) {
+    for (const result of [json, statusJson]) {
       expect(result.stderr).toBe('');
       expect(JSON.parse(result.stdout)).toMatchObject({ failures: [], unreadableFiles: { 'sample-tool': 1 } });
     }
   });
 
-  it('warns about unreadable agy databases in collect and doctor without identifying them', async () => {
+  it('warns about unreadable agy databases in collect, doctor and status without identifying them', async () => {
     await init();
     expect((await invoke(['doctor'])).stdout).toContain('ok  sources: all enabled sources read without error');
     const conversations = join(home, '.gemini', 'antigravity-cli', 'conversations');
@@ -1394,11 +1396,12 @@ describe('CLI', () => {
     expect(doctor.code).toBe(0);
     expect(doctor.stdout).toContain(`warn  source ${warning}`);
     expect(doctor.stdout).not.toContain('ok  sources');
-    for (const { stdout, stderr } of [collected, json, doctor]) {
+    const status = await invoke(['status']);
+    expect(status.code).toBe(0);
+    expect(status.stderr).toContain(`Warning: ${warning}`);
+    for (const { stdout, stderr } of [collected, json, doctor, status]) {
       expect(stdout + stderr).not.toMatch(/synthetic-|conversations|not a database/);
     }
-    // Quota windows do not come from these databases, so status keeps its exit code.
-    expect((await invoke(['status'])).code).toBe(0);
   });
 
   it('prints source read failures as warnings while collection succeeds', async () => {
