@@ -5,6 +5,9 @@ If you use one account on a laptop and a development VM, you can compare usage b
 
 [日本語](README.ja.md) · [Storage setup and sample dashboard](docs/SETUP.md) · [Share task counts and Stratum session metrics](docs/STRATUM.md)
 
+For task management, [install all three tools](https://github.com/connect24h/tabane-work/blob/main/docs/STRATUM.md) and [register each existing checkout](https://github.com/connect24h/tabane-work/blob/main/docs/PROJECTS.md) where you work on it.
+`tabane collect` tracks usage. tabane-work keeps the project registry and task counts.
+
 ![Claude and Codex quotas, work locations and daily tokens for two sample environments](docs/images/dashboard.png)
 
 Each environment collects usage from local logs and writes monthly files to a private Git repository, a synced folder or an rclone remote.

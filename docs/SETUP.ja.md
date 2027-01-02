@@ -92,9 +92,13 @@ tabane init --env laptop --storage git --path "$HOME/tabane-ledger" --branch mai
 
 ## 4. タスクの実績も表示する場合
 
-各環境で [tabane-work](https://github.com/connect24h/tabane-work) を導入します。
-プロジェクト ID は共有され、同じ ID の実績は合算されます。
-個別のタスク名を含めず、件数だけを反映する例です。
+ダッシュボードを表示するだけの環境では、作業する環境のリポジトリを複製する必要はありません。
+開発する環境ごとに[tabane-work を導入](https://github.com/connect24h/tabane-work/blob/main/docs/STRATUM.ja.md)し、[Git の作業コピーを登録](https://github.com/connect24h/tabane-work/blob/main/docs/PROJECTS.ja.md)してください。
+同じプロジェクトの ID をそろえると、環境別の実績をまとめて表示できます。
+`tabane-work project list` で登録と有効状態を確認し、共有する ID を確認してから件数を送ります。
+
+Stratum の実行履歴も共有する場合は、下の送信コマンドに代えて `tabane-stratum-sync publish` を使います。
+同じ環境から件数だけを再送すると、最新の集計から履歴が外れます。
 
 ```sh
 tabane-work results --json --counts-only

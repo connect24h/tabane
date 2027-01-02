@@ -5,6 +5,10 @@ tabane は、複数の開発環境で使っている AI コーディング CLI �
 
 [English](README.md) · [保存先の選び方と3環境の画面例](docs/SETUP.ja.md) · [複数環境での作業結果と Stratum 集計の共有](docs/STRATUM.ja.md)
 
+タスクも管理する場合は、[3つのツールをまとめて導入](https://github.com/connect24h/tabane-work/blob/main/docs/STRATUM.ja.md)し、作業する環境ごとに[既存の Git プロジェクトを登録](https://github.com/connect24h/tabane-work/blob/main/docs/PROJECTS.ja.md)します。
+`tabane collect` は利用量を収集します。
+プロジェクトの登録とタスクの集計は tabane-work が担当します。
+
 ![架空の2環境での Claude と Codex の残量、作業場所、日別のトークン数](docs/images/dashboard.ja.png)
 
 各環境でログを集計し、月ごとのファイルを非公開の Git リポジトリ、同期フォルダ、または rclone の接続先に保存します。

@@ -65,7 +65,11 @@ Use matching account labels across environments sharing a subscription. Supply f
 
 On each environment run `tabane doctor` and `tabane preview`. Neither verifies remote write access. Confirm the destination and contents before running `tabane collect`. After sync, run `tabane build -o "$HOME/tabane-report.html"` on studio and check that all three locations appear.
 
-To include results, install [tabane-work](https://github.com/connect24h/tabane-work) in each environment. Review the project IDs before publishing. A matching ID across environments groups their results together.
+A display-only host does not need copies of the development repositories.
+On each development environment, [install tabane-work](https://github.com/connect24h/tabane-work/blob/main/docs/STRATUM.md) and [register the existing Git checkout](https://github.com/connect24h/tabane-work/blob/main/docs/PROJECTS.md).
+Use matching project IDs to group results. Run `tabane-work project list` and review the IDs before publishing.
+
+For session metrics, use `tabane-stratum-sync publish` in place of the counts-only upload below. A subsequent counts-only upload replaces that environment's latest metrics.
 
 ```sh
 tabane-work results --json --counts-only
