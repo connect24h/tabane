@@ -5,23 +5,23 @@ import { parseOptions } from '../args.ts';
 import type { CliIO } from '../io.ts';
 
 /** Reports incomplete reads by source and count only, keeping paths and error details private. */
-export function incompleteReadWarnings(
-  result: Pick<CollectResult, 'unreadableDatabases' | 'unreadableFiles'>,
+export function sourceReadWarnings(
+  result: Pick<CollectResult, 'droppedEvents' | 'unreadableDatabases' | 'unreadableFiles'>,
 ): readonly string[] {
   const warnings = (counts: Readonly<Record<string, number>>, noun: string) =>
     Object.entries(counts).map(
       ([id, count]) => `${id}: ${count} ${noun}${count === 1 ? '' : 's'} could not be read; some usage may be missing`,
     );
-  return [...warnings(result.unreadableDatabases, 'database'), ...warnings(result.unreadableFiles, 'file')];
+  const dropped = Object.entries(result.droppedEvents).map(
+    ([id, count]) => `${id}: dropped ${count} invalid usage record${count === 1 ? '' : 's'}`,
+  );
+  return [...dropped, ...warnings(result.unreadableDatabases, 'database'), ...warnings(result.unreadableFiles, 'file')];
 }
 
 /** Reports individual source failures as warnings without failing the collection. */
 export function printCollectionWarnings(result: CollectResult, io: CliIO): void {
   for (const failure of result.failures) io.stderr.write(`Warning: ${failure.id}: ${failure.error}\n`);
-  for (const [id, count] of Object.entries(result.droppedEvents)) {
-    io.stderr.write(`Warning: ${id}: dropped ${count} invalid usage record${count === 1 ? '' : 's'}\n`);
-  }
-  for (const warning of incompleteReadWarnings(result)) {
+  for (const warning of sourceReadWarnings(result)) {
     io.stderr.write(`Warning: ${warning}\n`);
   }
   for (const problem of result.problems) io.stderr.write(`Warning: ${problem}\n`);

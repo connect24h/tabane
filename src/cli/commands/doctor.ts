@@ -7,7 +7,7 @@ import { errorMessage } from '../../core/errors.ts';
 import { parseOptions } from '../args.ts';
 import { printError } from '../errors.ts';
 import type { CliIO } from '../io.ts';
-import { incompleteReadWarnings } from './collect.ts';
+import { sourceReadWarnings } from './collect.ts';
 
 /** Applies the rule used when reading keys and secrets: no access for group or others (600 and 400 both pass). */
 async function checkPrivateFile(path: string, label: string, problem: 'fail' | 'warn', io: CliIO): Promise<boolean> {
@@ -70,7 +70,7 @@ export async function doctorCommand(args: readonly string[], io: CliIO): Promise
   const openRouterEnabled = config.sources.openrouter.enabled;
   try {
     const status = await localStatus(config, io.context);
-    const warnings = [...status.failures, ...incompleteReadWarnings(status)];
+    const warnings = [...status.failures, ...sourceReadWarnings(status)];
     for (const warning of warnings) io.stdout.write(`warn  source ${warning}\n`);
     if (warnings.length === 0) {
       const scope = openRouterEnabled ? 'all enabled sources except openrouter' : 'all enabled sources';

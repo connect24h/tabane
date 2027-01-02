@@ -20,6 +20,8 @@ export interface LocalStatus {
   readonly windows: readonly AccountWindow[];
   /** Source and ledger read failures */
   readonly failures: readonly string[];
+  /** Invalid usage records discarded per source during the local read */
+  readonly droppedEvents: Readonly<Record<Id, number>>;
   /** Databases per source that could not be read completely; quota windows do not depend on them */
   readonly unreadableDatabases: Readonly<Record<Id, number>>;
   /** Declarative files per source that could not be read completely */
@@ -60,6 +62,7 @@ export async function localStatus(
 
   const months: LedgerMonth[] = [];
   const failures: string[] = [...built.problems];
+  const droppedEvents: Record<Id, number> = {};
   const unreadableDatabases: Record<Id, number> = {};
   const unreadableFiles: Record<Id, number> = {};
   const aliases = config.accountAliases[config.env];
@@ -68,6 +71,7 @@ export async function localStatus(
       failures.push(`${outcome.id}: ${outcome.error}`);
       continue;
     }
+    if (outcome.reading.droppedEvents !== undefined) droppedEvents[outcome.id] = outcome.reading.droppedEvents;
     if (outcome.reading.unreadableDatabases !== undefined) {
       unreadableDatabases[outcome.id] = outcome.reading.unreadableDatabases;
     }
@@ -123,6 +127,7 @@ export async function localStatus(
     ...(ledgerState && { ledgerState }),
     windows,
     failures,
+    droppedEvents,
     unreadableDatabases,
     unreadableFiles,
     warning: windows.some((w) => w.level === 'warning'),

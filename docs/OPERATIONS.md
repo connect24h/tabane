@@ -494,6 +494,8 @@ tabane doctor
 4. **Storage**: verifies `storage.path` exists, is a directory, and is writable.
 5. **Sources**: runs a local status read across enabled sources other than OpenRouter and reports per-source failures as warnings. For agy it also warns how many of the conversation databases changed in the last 24 hours could not be read (locked, damaged or an unknown schema). `tabane collect` prints the same warning for the period it recounts. When OpenRouter is enabled, `doctor` checks only its key and does not call the API: it warns if the key is missing, malformed or in a file accessible by group or others. As in `tabane collect`, the environment variable (`keyEnv`, or the default for the mode) takes precedence over `keyFile`. An `ok` for the key does not mean that OpenRouter accepts it.
 
+`tabane doctor` and `tabane status` read the last 24 hours of local logs. If a reader discards invalid usage records, for example because of bad timestamps, `tabane doctor` replaces the `ok  sources` line with a warning showing only the source ID and count. `tabane status --json` reports counts by source ID in `droppedEvents` (`{}` if none). These counts leave quota checks, plain `status` output and exit codes unchanged.
+
 Exit code is `0` when config, keys, and storage pass (even if a notification secret or an optional source warns), and `1` on any `fail`.
 
 `tabane status` exits with `2` when a window with a fresh reading reaches `goals.warnPercent`, otherwise with `1` when a source cannot be read. Other commands exit with `1` on an error. Set `TABANE_DEBUG=1` to print the stack trace after an error message.

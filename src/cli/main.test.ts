@@ -1352,6 +1352,40 @@ describe('CLI', () => {
     });
   });
 
+  it('reports dropped usage by source in doctor and status JSON without affecting quota checks', async () => {
+    await init();
+    const projects = join(home, '.claude', 'projects', 'synthetic');
+    await mkdir(projects, { recursive: true });
+    const log = join(projects, 'private-log.jsonl');
+    const record = (timestamp: string, id: string) =>
+      JSON.stringify({
+        timestamp,
+        message: { id, role: 'assistant', model: 'private-model', usage: { input_tokens: 17 } },
+      });
+    const valid = record('2026-12-03T10:00:00Z', 'valid');
+    await writeFile(log, valid);
+    expect((await invoke(['doctor'])).stdout).toContain('ok  sources: all enabled sources read without error');
+    expect(JSON.parse((await invoke(['status', '--json'])).stdout)).toMatchObject({ droppedEvents: {} });
+    const plain = await invoke(['status']);
+
+    const rows = [valid];
+    for (const count of [1, 2]) {
+      const noun = count === 1 ? 'record' : 'records';
+      rows.push(record('invalid-time', String(count)));
+      await writeFile(log, rows.join('\n'));
+      const doctor = await invoke(['doctor']);
+      expect(doctor.code).toBe(0);
+      expect(doctor.stdout).toContain(`warn  source claude: dropped ${count} invalid usage ${noun}\n`);
+      expect(doctor.stdout).not.toContain('ok  sources');
+      const json = await invoke(['status', '--json']);
+      expect(json.code).toBe(0);
+      expect(json.stderr).toBe('');
+      expect(JSON.parse(json.stdout)).toMatchObject({ failures: [], warning: false, droppedEvents: { claude: count } });
+      expect(doctor.stdout + doctor.stderr + json.stdout).not.toMatch(/private-log|private-model|invalid-time/);
+      expect(await invoke(['status'])).toEqual(plain);
+    }
+  });
+
   it('reports only the source and count for unreadable Grok files', async () => {
     await init();
     const session = join(home, '.grok', 'sessions', 'workspace', 'private-session');
