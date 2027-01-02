@@ -14,14 +14,37 @@ const tenth = (value: number): number => Math.round(value * 10) / 10;
 
 /** A compact sparkline of the supplied daily KPI values. */
 export function sparkline(values: readonly (number | null)[], title: string): ViewNode {
-  const max = Math.max(1, ...values.map((value) => value ?? 0));
-  const points = values
-    .map((value, i) => `${coord((i / Math.max(1, values.length - 1)) * 96)},${coord(30 - ((value ?? 0) / max) * 28)}`)
-    .join(' ');
+  const max = Math.max(1, ...values.filter((value) => value !== null));
+  const segments: { x: number; y: number }[][] = [];
+  let segment: { x: number; y: number }[] = [];
+  for (const [i, value] of values.entries()) {
+    if (value === null) {
+      segment = [];
+      continue;
+    }
+    if (segment.length === 0) segments.push(segment);
+    const x = coord((i / Math.max(1, values.length - 1)) * 96);
+    segment.push({ x, y: coord(30 - (value / max) * 28) });
+  }
   return h('svg', { class: 'spark', viewBox: '0 0 96 32', role: 'img', 'aria-label': title }, [
     h('title', {}, title),
-    h('polyline', { points: `0,32 ${points} 96,32`, fill: 'var(--accent)', opacity: 0.06 }),
-    h('polyline', { points, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 1.5, 'stroke-linejoin': 'round' }),
+    ...segments.flatMap((points) => {
+      const first = points[0];
+      const last = points.at(-1);
+      if (!first || !last) return [];
+      if (points.length === 1) return [h('circle', { cx: first.x, cy: first.y, r: 1.5, fill: 'var(--accent)' })];
+      const line = points.map(({ x, y }) => `${x},${y}`).join(' ');
+      return [
+        h('polyline', { points: `${first.x},32 ${line} ${last.x},32`, fill: 'var(--accent)', opacity: 0.06 }),
+        h('polyline', {
+          points: line,
+          fill: 'none',
+          stroke: 'var(--accent)',
+          'stroke-width': 1.5,
+          'stroke-linejoin': 'round',
+        }),
+      ];
+    }),
   ]);
 }
 

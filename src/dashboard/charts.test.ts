@@ -1,10 +1,40 @@
 import { expect, it } from 'vitest';
-import { barChart, calendarChart, historyChart, historyLegend } from './charts.ts';
+import { barChart, calendarChart, historyChart, historyLegend, sparkline } from './charts.ts';
 import { renderNode } from './nodes.ts';
 import { renderDashboard } from './render.ts';
 import { sourceLabel } from './i18n.ts';
 import { dashboardInput, ledger, syntheticDashboardInput } from './test-fixtures.ts';
 import { buildDashboardView } from './view.ts';
+
+it('shows isolated observations on their original days without drawing across a missing day', () => {
+  expect(sparkline([1, null, 1], 'Cost').children).toMatchObject([
+    { tag: 'title' },
+    { tag: 'circle', attrs: { cx: 0, cy: 2 } },
+    { tag: 'circle', attrs: { cx: 96, cy: 2 } },
+  ]);
+});
+
+it('splits both the sparkline and its fill at missing days', () => {
+  const chart = sparkline([null, 2, 1, null, 1, 2, null], 'Cost');
+  expect(chart.children.filter(({ tag }) => tag === 'polyline').map(({ attrs }) => attrs.points)).toEqual([
+    '16,32 16,2 32,16 32,32',
+    '16,2 32,16',
+    '64,32 64,16 80,2 80,32',
+    '64,16 80,2',
+  ]);
+});
+
+it('draws a measured zero on the sparkline baseline', () => {
+  expect(sparkline([1, 0, 1], 'Cache ratio').children).toMatchObject([
+    { tag: 'title' },
+    { tag: 'polyline', attrs: { points: '0,32 0,2 48,30 96,2 96,32' } },
+    { tag: 'polyline', attrs: { points: '0,2 48,30 96,2', fill: 'none' } },
+  ]);
+});
+
+it('keeps only the title when every sparkline value is missing', () => {
+  expect(sparkline([null, null, null], 'Cost').children).toMatchObject([{ tag: 'title', text: 'Cost' }]);
+});
 
 it('formats weekly history reset timestamps in the selected zone and shows cycle labels', () => {
   const input = syntheticDashboardInput('ja');
