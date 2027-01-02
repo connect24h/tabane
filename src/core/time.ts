@@ -88,6 +88,29 @@ export function startOfDay(day: Day, timeZone: string): Date {
   return new Date(high);
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** How far the zone's wall clock is ahead of UTC at an instant, in milliseconds. */
+function utcOffset(epochMs: number, timeZone: string): number {
+  const w = wallClock(epochMs, timeZone);
+  return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute, w.second) - Math.floor(epochMs / 1000) * 1000;
+}
+
+/**
+ * The instant at which a zone's wall clock shows a date and time, given as the instant at which a UTC
+ * clock shows them. Like Date and Temporal, a time repeated by a DST change is its first occurrence,
+ * and a time skipped by one moves forward by the length of the gap.
+ */
+export function instantOfWallClock(wallAsUtc: Date, timeZone: string): Date {
+  const wallMs = wallAsUtc.getTime();
+  if (!Number.isFinite(wallMs)) return new Date(NaN);
+  // Zones are within a day of UTC, so these are the offsets in force before and after the wall time.
+  const before = wallMs - utcOffset(wallMs - DAY_MS, timeZone);
+  const after = wallMs - utcOffset(wallMs + DAY_MS, timeZone);
+  const shows = (epochMs: number): boolean => epochMs + utcOffset(epochMs, timeZone) === wallMs;
+  return new Date(!shows(before) && shows(after) ? after : before);
+}
+
 /** Adds whole calendar days to a "YYYY-MM-DD" day. */
 export function addDays(day: Day, delta: number): Day {
   const d = new Date(`${day}T00:00:00Z`);

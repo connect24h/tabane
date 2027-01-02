@@ -1,6 +1,7 @@
 // The contract every usage source implements: built-in readers, declarative definitions and
 // local code plugins alike. See docs/ARCHITECTURE.md.
 
+import { instantOfWallClock } from '../core/time.ts';
 import type { Id, LimitSnapshot, UsageEvent } from '../core/usage.ts';
 
 export interface SourceContext {
@@ -45,6 +46,21 @@ export function parseEventTimestamp(value: unknown): Date {
     if (!Number.isFinite(midnight.getTime()) || !midnight.toISOString().startsWith(day)) return new Date(NaN);
   }
   return new Date(value);
+}
+
+/** An ISO date, or date and time, without Z, a zone name or a numeric offset. */
+const OFFSETLESS_ISO = /^\s*\d{4}-\d{2}-\d{2}(?:[Tt\s][\d\s:.]*(?:[AaPp][Mm])?)?\s*$/;
+
+/**
+ * Like `parseEventTimestamp`, but reads an ISO value without an offset in `timeZone` instead of the
+ * process's zone. A date alone is the start of that day. Every other value is read the same way.
+ */
+export function parseEventTimestampIn(value: unknown, timeZone: string): Date {
+  const at = parseEventTimestamp(value);
+  if (typeof value !== 'string' || !Number.isFinite(at.getTime()) || !OFFSETLESS_ISO.test(value)) return at;
+  // Date accepts "T10:00Z" only without a space before the Z, and "10:00 PM Z" only with one.
+  const wallClock = [new Date(`${value}Z`), new Date(`${value} Z`)].find((date) => Number.isFinite(date.getTime()));
+  return wallClock === undefined ? at : instantOfWallClock(wallClock, timeZone);
 }
 
 /** Tests the timestamp independently of the recount window, which may omit valid older events. */

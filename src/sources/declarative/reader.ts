@@ -17,6 +17,8 @@ const MAX_WHOLE_FILE_BYTES = 64 * 1024 * 1024;
 export interface DeclarativeReaderDeps {
   /** Expands `~/` in the definition's path */
   readonly homeDir: string;
+  /** The ledger's IANA time zone, in which ISO times without an offset are read */
+  readonly timeZone: string;
   readonly limits?: FindLimits;
 }
 
@@ -53,6 +55,7 @@ async function scan(
     { since: time.since, signal },
     deps.limits ?? DEFAULT_FIND_LIMITS,
   );
+  const context = { since: time.since, now: time.now, timeZone: deps.timeZone };
   const skipped: Record<RecordSkip, number> = { 'no-time': 0, 'before-since': 0, 'no-usage': 0 };
   let filesRead = 0;
   let filesTooLarge = 0;
@@ -63,7 +66,7 @@ async function scan(
 
   const add = (record: SourceRecord): void => {
     records++;
-    const result = recordToEvent(definition, record, time);
+    const result = recordToEvent(definition, record, context);
     if (typeof result === 'string') skipped[result]++;
     else {
       events++;

@@ -46,6 +46,10 @@ Current version: `0.7.0-beta.1` (public beta). The ledger format may still chang
 
 - `tabane hook claude-statusline` keeps an active 5-hour or weekly window that a later reading for the same
   account omits, with its original observation time. Previously the omitted window was erased from the snapshot.
+- Declarative sources: ISO times without an offset, such as `2026-12-02T10:00:00`, are read in the ledger's
+  `timeZone`. Previously they were read in the collector process's zone, so the same record could land on
+  different days under cron and in a shell. A date alone is now the start of that day in the ledger's zone
+  instead of midnight UTC.
 - Declarative sources (`csv`): a quote in the middle of an unquoted field, such as `5" panel`, is kept as a
   character. Previously it merged the rest of the file into one field and that usage was left out without a
   warning. A file that ends inside a quoted field now keeps the rows before it and is reported as unreadable.

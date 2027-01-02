@@ -9,6 +9,7 @@
 //   "fields": {
 //     "time": "created_at",                   // required
 //     "timeFormat": "iso",                    // iso | epoch-s | epoch-ms (default iso)
+//                                             // iso without an offset is read in the ledger's timeZone
 //     "model": "model",                       // optional; defaults to the source id
 //     "input": "usage.prompt_tokens",
 //     "cachedInput": "usage.cached_tokens",
@@ -49,6 +50,7 @@ export const declarativeSourceSchema = z
     fields: z
       .strictObject({
         time: fieldPathSchema,
+        /** An iso value without an offset is read in the ledger's time zone, not the process's */
         timeFormat: z.enum(['iso', 'epoch-s', 'epoch-ms']).default('iso'),
         model: fieldPathSchema.optional(),
         input: fieldPathSchema.optional(),

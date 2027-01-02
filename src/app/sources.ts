@@ -27,7 +27,10 @@ export interface BuiltSources {
 
 interface BuildSourcesOptions {
   readonly writeState?: boolean;
-  /** The ledger time zone for OpenRouter credits and reported activity days. Defaults to the configured time zone. */
+  /**
+   * The ledger time zone for OpenRouter credits and reported activity days, and for times without an
+   * offset in declarative sources. Defaults to the configured time zone.
+   */
   readonly timeZone?: string;
 }
 
@@ -131,6 +134,7 @@ export async function buildSources(
   options: BuildSourcesOptions = {},
 ): Promise<BuiltSources> {
   const sources = builtinSources(config, ctx, options);
+  const { timeZone = config.timeZone } = options;
   const problems: string[] = [];
   const storageRoot = config.storage.path;
 
@@ -138,7 +142,8 @@ export async function buildSources(
     try {
       if (await isInsideDir(file, storageRoot, ctx.environment.platform))
         throw new Error('definitions inside the storage folder are not loaded');
-      sources.push(createDeclarativeSource(await loadDeclarativeSource(file), { homeDir: ctx.environment.homeDir }));
+      const definition = await loadDeclarativeSource(file);
+      sources.push(createDeclarativeSource(definition, { homeDir: ctx.environment.homeDir, timeZone }));
     } catch (error) {
       problems.push(`custom source ${file}: ${errorMessage(error)}`);
     }

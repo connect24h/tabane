@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, dayIn, isValidTimeZone, startOfDay } from './time.ts';
+import { addDays, dayIn, instantOfWallClock, isValidTimeZone, startOfDay } from './time.ts';
 
 describe('dayIn', () => {
   const instant = new Date('2026-12-03T20:30:00Z');
@@ -27,6 +27,28 @@ describe('startOfDay', () => {
   ])('%s %s starts at %s', (zone, day, expected) => {
     expect(startOfDay(day, zone).toISOString()).toBe(expected);
     expect(dayIn(startOfDay(day, zone), zone)).toBe(day);
+  });
+});
+
+describe('instantOfWallClock', () => {
+  it.each([
+    ['Asia/Tokyo', '2026-12-04T00:00:00.001Z', '2026-12-03T15:00:00.001Z'],
+    ['Pacific/Kiritimati', '2026-12-04T00:00:00.000Z', '2026-12-03T10:00:00.000Z'],
+    // Around spring forward: 01:59 PST, the skipped 02:30, 03:00 PDT
+    ['America/Los_Angeles', '2026-03-08T01:59:00.000Z', '2026-03-08T09:59:00.000Z'],
+    ['America/Los_Angeles', '2026-03-08T02:30:00.000Z', '2026-03-08T10:30:00.000Z'],
+    ['America/Los_Angeles', '2026-03-08T03:00:00.000Z', '2026-03-08T10:00:00.000Z'],
+    // Around fall back: the repeated 01:30 is the first one, 02:00 is PST
+    ['America/Los_Angeles', '2026-11-01T01:30:00.000Z', '2026-11-01T08:30:00.000Z'],
+    ['America/Los_Angeles', '2026-11-01T02:00:00.000Z', '2026-11-01T10:00:00.000Z'],
+    // Midnight does not exist, so it moves to 01:00 on the same day
+    ['America/Havana', '2026-03-08T00:00:00.000Z', '2026-03-08T05:00:00.000Z'],
+  ])('%s %s is %s', (zone, wallAsUtc, expected) => {
+    expect(instantOfWallClock(new Date(wallAsUtc), zone).toISOString()).toBe(expected);
+  });
+
+  it('keeps an invalid date invalid', () => {
+    expect(instantOfWallClock(new Date(NaN), 'UTC').getTime()).toBeNaN();
   });
 });
 

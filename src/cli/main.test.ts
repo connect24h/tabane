@@ -1335,6 +1335,25 @@ describe('CLI', () => {
     expect(JSON.parse(json.stdout)).toMatchObject({ failures: [], unreadableFiles: { grok: 1 } });
   });
 
+  it('reads source test times without an offset in the configured zone, or the local zone without a config', async () => {
+    const definition = join(home, 'definition.json');
+    const fields = { time: 'time', input: 'input' };
+    const path = join(home, 'usage.jsonl');
+    await writeFile(definition, JSON.stringify({ id: 'sample-tool', path, format: 'jsonl', fields }));
+    await writeFile(path, JSON.stringify({ time: '2026-12-02T10:00:00', input: 1 }));
+    ctx = { ...ctx, localTimeZone: 'Asia/Tokyo' };
+    expect((await invoke(['source', 'test', definition])).stdout).toContain('2026-12-02T01:00:00.000Z');
+    ctx = { ...ctx, localTimeZone: 'Not/AZone' };
+    expect((await invoke(['source', 'test', definition])).stdout).toContain('2026-12-02T10:00:00.000Z');
+
+    ctx = { ...ctx, localTimeZone: 'UTC' };
+    await init();
+    const file = appConfigPath(ctx);
+    const config = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
+    await writeFile(file, JSON.stringify({ ...config, timeZone: 'America/New_York' }));
+    expect((await invoke(['source', 'test', definition])).stdout).toContain('2026-12-02T15:00:00.000Z');
+  });
+
   it('reports only the source and count for unreadable declarative files', async () => {
     await init();
     const definition = join(home, 'definition.json');

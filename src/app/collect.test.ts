@@ -781,3 +781,54 @@ it('collects named Claude and Codex profiles from configured and default paths i
     },
   });
 });
+
+describe.each(['UTC', 'America/Los_Angeles'])('declarative times without an offset, process in %s', (processZone) => {
+  beforeEach(() => {
+    vi.stubEnv('TZ', processZone);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['the configured zone', undefined],
+    ['the recorded zone when the configured one differs', 'Asia/Tokyo'],
+  ])('are filed under their written day in %s', async (_name, recorded) => {
+    const storage = join(root, 'ledger');
+    await mkdir(storage);
+    if (recorded !== undefined) {
+      const month = { ...existing, timeZone: recorded };
+      await writeMonths(storage, month.env, { months: { '2026-12': month }, changed: ['2026-12'], recipients: null });
+    }
+    const definition = join(root, 'definition.json');
+    await writeFile(
+      definition,
+      JSON.stringify({
+        id: 'sample-tool',
+        path: join(root, 'usage.csv'),
+        format: 'csv',
+        fields: { time: 'time', input: 'input' },
+      }),
+    );
+    await writeFile(
+      join(root, 'usage.csv'),
+      'time,input\n2026-12-02T00:00:00,1\n2026-12-02 23:59:59,2\n2026-12-03T00:00:00,4\n',
+    );
+    const result = await runCollect(
+      {
+        storage: { type: 'folder', path: storage },
+        sources: disabledSources,
+        customSources: [definition],
+        timeZone: recorded === undefined ? 'Asia/Tokyo' : 'America/Los_Angeles',
+      },
+      { write: false },
+    );
+    expect(result.failures).toEqual([]);
+    const days = result.months['2026-12']?.days ?? {};
+    const inputs = Object.entries(days).map(([day, sources]) => [
+      day,
+      Object.values(sources['sample-tool'] ?? {}).reduce((sum, usage) => sum + usage.input, 0),
+    ]);
+    expect(Object.fromEntries(inputs)).toEqual({ '2026-12-02': 3, '2026-12-03': 4 });
+  });
+});

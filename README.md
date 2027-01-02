@@ -240,6 +240,9 @@ Then list the file in `customSources`. Definitions do not execute code. Check fo
 `jsonl`, `json` (with `records` pointing at the array) and `csv` (fields are column headers). A JSON Schema
 for editors is in [`schemas/source.schema.json`](schemas/source.schema.json).
 
+ISO times without `Z` or an offset, such as `2026-12-02T10:00:00`, are read in the ledger's `timeZone`, whatever
+the collector process's own zone is. A date alone means the start of that day.
+
 ### Plugins
 
 An ES module whose default export is `{ id, read(ctx) }`, listed by absolute path in `plugins`. A plugin

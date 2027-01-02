@@ -4,7 +4,7 @@
 
 import { z } from 'zod';
 import type { TokenCounts, UsageEvent } from '../../core/usage.ts';
-import { isValidEventTimestamp, parseEventTimestamp, type SourceContext } from '../source.ts';
+import { isValidEventTimestamp, parseEventTimestampIn, type SourceContext } from '../source.ts';
 import { storableModelSchema } from '../../core/rules.ts';
 import type { DeclarativeSourceDefinition } from './definition.ts';
 
@@ -44,14 +44,14 @@ const numberLike = z.union([
 const countValue = numberLike.pipe(z.number().nonnegative().max(Number.MAX_SAFE_INTEGER)).transform(Math.round);
 const costValue = numberLike.pipe(z.number().nonnegative().max(1e9));
 
-const isoTime = z.string().max(64).transform(parseEventTimestamp);
+const isoTime = z.string().max(64);
 const epochNumber = numberLike.pipe(z.number().nonnegative());
 
-function parseTime(value: unknown, format: Fields['timeFormat']): Date | null {
+function parseTime(value: unknown, format: Fields['timeFormat'], timeZone: string): Date | null {
   let at: Date | null = null;
   if (format === 'iso') {
     const result = isoTime.safeParse(value);
-    at = result.success ? result.data : null;
+    at = result.success ? parseEventTimestampIn(result.data, timeZone) : null;
   } else {
     const result = epochNumber.safeParse(value);
     if (result.success) at = new Date(format === 'epoch-s' ? result.data * 1000 : result.data);
@@ -64,11 +64,16 @@ const count = (value: unknown): number => countValue.safeParse(value).data ?? 0;
 /** Why a record produced no event. Counted by `testDeclarativeSource`. */
 export type RecordSkip = 'no-time' | 'before-since' | 'no-usage';
 
+/** The window to read, and the ledger time zone for times without an offset. */
+export interface RecordContext extends Pick<SourceContext, 'since' | 'now'> {
+  readonly timeZone: string;
+}
+
 /** Parses one record. Returns an event, or the reason there is none. */
 export function recordToEvent(
   definition: DeclarativeSourceDefinition,
   record: SourceRecord,
-  { since, now }: Pick<SourceContext, 'since' | 'now'>,
+  { since, now, timeZone }: RecordContext,
 ): UsageEvent | RecordSkip {
   const fields = definition.fields;
   const flat = definition.format === 'csv';
@@ -83,7 +88,7 @@ export function recordToEvent(
   const costUsd = costValue.safeParse(pick(record, fields.cost, flat)).data ?? null;
   if (tokens.input + tokens.cachedInput + tokens.cacheWrite + tokens.output === 0 && !costUsd) return 'no-usage';
 
-  const at = parseTime(pick(record, fields.time, flat), fields.timeFormat);
+  const at = parseTime(pick(record, fields.time, flat), fields.timeFormat, timeZone);
   if (at === null || !isValidEventTimestamp(at, now)) return 'no-time';
   if (at < since) return 'before-since';
   const model = storableModelSchema.safeParse(pick(record, fields.model, flat)).data ?? definition.id;

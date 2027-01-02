@@ -280,6 +280,9 @@ tabane source test my-tool.json   # 手元のファイルに当てて確認す�
 形式は `jsonl`、`json`（配列の場所を `records` で指す）、`csv`（項目名は列の見出し）の3つに対応します。
 エディタ向けの JSON Schema は [`schemas/source.schema.json`](schemas/source.schema.json) にあります。
 
+`2026-12-02T10:00:00` のように `Z` もオフセットもない ISO 形式の時刻は、収集プロセスのタイムゾーンに関係なく、台帳の `timeZone` の時刻として読みます。
+日付だけの値は、その日の始まりとして扱います。
+
 ### プラグイン
 
 既定のエクスポートが `{ id, read(ctx) }` の ES モジュールを、設定の `plugins` に絶対パスで書きます。

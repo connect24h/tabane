@@ -18,7 +18,7 @@ vi.mock(import('node:fs/promises'), async (importOriginal) => {
 
 const SINCE = new Date('2026-12-01T00:00:00Z');
 const NOW = new Date('2026-12-03T12:00:00Z');
-const time = { since: SINCE, now: NOW };
+const time = { since: SINCE, now: NOW, timeZone: 'UTC' };
 const signal = new AbortController().signal;
 const BOM = '\uFEFF';
 
@@ -98,6 +98,71 @@ describe('records', () => {
     const millis = { ...def, fields: { ...def.fields, timeFormat: 'epoch-ms' as const } };
     expect(recordToEvent(seconds, { ts: at.getTime() / 1000, usage: { out: 1 } }, time)).toMatchObject({ at });
     expect(recordToEvent(millis, { ts: String(at.getTime()), usage: { out: 1 } }, time)).toMatchObject({ at });
+  });
+
+  describe.each([
+    ['UTC', 0],
+    ['Asia/Tokyo', -540],
+    ['America/Los_Angeles', 480],
+  ])('with the process in %s', (processZone, offsetMinutes) => {
+    beforeEach(() => {
+      vi.stubEnv('TZ', processZone);
+      // Guards against a test pool in which changing TZ has no effect.
+      expect(new Date('2026-12-02T00:00:00Z').getTimezoneOffset()).toBe(offsetMinutes);
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    const timeOf = (ts: string, timeZone: string): string => {
+      const window = { since: new Date('2026-01-01T00:00:00Z'), now: NOW, timeZone };
+      const event = recordToEvent(definition(), { ts, usage: { in: 1 } }, window);
+      return typeof event === 'string' ? event : event.at.toISOString();
+    };
+
+    it.each([
+      ['2026-12-02T10:00:00', 'Asia/Tokyo', '2026-12-02T01:00:00.000Z'],
+      ['2026-12-02 10:00:00', 'Asia/Tokyo', '2026-12-02T01:00:00.000Z'],
+      ['2026-12-02t10:00', 'Asia/Tokyo', '2026-12-02T01:00:00.000Z'],
+      ['2026-12-02  9:05', 'Asia/Tokyo', '2026-12-02T00:05:00.000Z'],
+      ['2026-12-02 10:00 PM', 'Asia/Tokyo', '2026-12-02T13:00:00.000Z'],
+      ['2026-12-02T10:00:00.123456', 'Asia/Kolkata', '2026-12-02T04:30:00.123Z'],
+      // The first and last moments of a ledger day
+      ['2026-12-02T00:00:00', 'America/Los_Angeles', '2026-12-02T08:00:00.000Z'],
+      ['2026-12-02T23:59:59.999', 'America/Los_Angeles', '2026-12-03T07:59:59.999Z'],
+      ['2026-12-01T24:00:00', 'America/Los_Angeles', '2026-12-02T08:00:00.000Z'],
+      ['2026-12-02', 'America/Los_Angeles', '2026-12-02T08:00:00.000Z'],
+      ['2026-12-02 ', 'Asia/Tokyo', '2026-12-01T15:00:00.000Z'],
+      // Skipped and repeated by DST changes in the ledger zone
+      ['2026-03-08T02:30:00', 'America/Los_Angeles', '2026-03-08T10:30:00.000Z'],
+      ['2026-11-01T01:30:00', 'America/Los_Angeles', '2026-11-01T08:30:00.000Z'],
+    ])('reads %j in the ledger zone %s', (ts, timeZone, expected) => {
+      expect(timeOf(ts, timeZone)).toBe(expected);
+    });
+
+    it.each([
+      ['2026-12-02T10:00:00Z', '2026-12-02T10:00:00.000Z'],
+      ['2026-12-02T10:00Z', '2026-12-02T10:00:00.000Z'],
+      ['2026-12-02T10:00:00+09:00', '2026-12-02T01:00:00.000Z'],
+      ['2026-12-02T10:00:00+0900', '2026-12-02T01:00:00.000Z'],
+      ['2026-12-02 10:00:00 -0500', '2026-12-02T15:00:00.000Z'],
+      ['2026-12-02 10:00:00 UTC', '2026-12-02T10:00:00.000Z'],
+      ['2026-12-02 10:00 EST', '2026-12-02T15:00:00.000Z'],
+      ['Wed, 02 Dec 2026 10:00:00 GMT', '2026-12-02T10:00:00.000Z'],
+    ])('keeps the offset of %j', (ts, expected) => {
+      expect(timeOf(ts, 'America/Los_Angeles')).toBe(expected);
+    });
+
+    it.each(['2026-02-30T10:00:00', '2026-02-30', '2026-12-02T25:00:00', '2026-12-02T10:00:00 '])(
+      'still rejects %j',
+      (ts) => {
+        expect(timeOf(ts, 'Asia/Tokyo')).toBe('no-time');
+      },
+    );
+
+    it.each(['2026/12/02 10:00:00', 'Dec 2, 2026 10:00'])('reads the non-ISO value %j as before', (ts) => {
+      expect(timeOf(ts, 'Asia/Kolkata')).toBe(new Date(2026, 11, 2, 10).toISOString());
+    });
   });
 
   it('falls back to the source id for missing or unusual model names', () => {
@@ -278,13 +343,17 @@ describe('reading files', () => {
     await writeFile(join(dir, 'a', 'two.jsonl'), line('2026-12-02T02:00:00Z', 20) + '\n');
     await writeFile(join(dir, 'a', 'ignored.txt'), line('2026-12-02T02:00:00Z', 99));
 
-    const source = createDeclarativeSource(definition({ path: join(dir, '**', '*.jsonl') }), { homeDir: dir });
+    const source = createDeclarativeSource(definition({ path: join(dir, '**', '*.jsonl') }), {
+      homeDir: dir,
+      timeZone: 'UTC',
+    });
     const reading = await source.read({ since: SINCE, now: NOW, signal });
     expect(source.id).toBe('my-tool');
     expect(reading.events.map((event) => event.tokens.input)).toEqual([10, 20]);
 
     const result = await testDeclarativeSource(definition({ path: join(dir, '**', '*.jsonl') }), time, {
       homeDir: dir,
+      timeZone: 'UTC',
       sampleSize: 1,
     });
     expect(result.stats).toEqual({
@@ -304,7 +373,10 @@ describe('reading files', () => {
     const ts = '2026-12-02T01:00:00Z';
     const oversized = line(ts, 2, '界'.repeat(12 * 1024 * 1024));
     await writeFile(path, [line(ts, 1), oversized, line(ts, 3)].join('\n'));
-    const { stats, sample } = await testDeclarativeSource(definition({ path }), time, { homeDir: dir });
+    const { stats, sample } = await testDeclarativeSource(definition({ path }), time, {
+      homeDir: dir,
+      timeZone: 'UTC',
+    });
     expect(sample.map((event) => event.tokens.input)).toEqual([1, 3]);
     expect(stats).toMatchObject({ records: 2, unparseable: 0 });
     // Writing and scanning a 36 MB line exceeds the default 5 s on a machine busy with other workers.
@@ -324,7 +396,7 @@ describe('reading files', () => {
       });
       return input;
     });
-    const source = createDeclarativeSource(definition({ path }), { homeDir: dir });
+    const source = createDeclarativeSource(definition({ path }), { homeDir: dir, timeZone: 'UTC' });
     await expect(source.read({ ...time, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
     expect(stream.mock.results[0]?.value).toMatchObject({ destroyed: true });
     expect(handle.fd).toBe(-1);
@@ -341,7 +413,10 @@ describe('reading files', () => {
       await symlink(target, path);
       return fs.open(file, flags);
     });
-    const { stats } = await testDeclarativeSource(definition({ format, path }), time, { homeDir: dir });
+    const { stats } = await testDeclarativeSource(definition({ format, path }), time, {
+      homeDir: dir,
+      timeZone: 'UTC',
+    });
     expect((await lstat(path)).isSymbolicLink()).toBe(true);
     expect(stats).toMatchObject({ filesRead: 1, unparseable: 1, records: 0 });
   });
@@ -358,7 +433,10 @@ describe('reading files', () => {
       await truncate(path, 64 * 1024 * 1024 + 1);
       return info;
     });
-    const { stats } = await testDeclarativeSource(definition({ format, path }), time, { homeDir: dir });
+    const { stats } = await testDeclarativeSource(definition({ format, path }), time, {
+      homeDir: dir,
+      timeZone: 'UTC',
+    });
     expect(stats).toMatchObject({ filesRead: 1, unparseable: 1, records: 0 });
     // The reader must stop at the extra byte, before an EOF read or a parse failure.
     expect(reads.mock.settledResults.at(-1)).toMatchObject({ type: 'fulfilled', value: { bytesRead: 1 } });
@@ -379,7 +457,11 @@ describe('reading files', () => {
     const reading =
       format === 'definition'
         ? loadDeclarativeSource(path, controller.signal)
-        : testDeclarativeSource(definition({ format, path }), time, { homeDir: dir, signal: controller.signal });
+        : testDeclarativeSource(definition({ format, path }), time, {
+            homeDir: dir,
+            timeZone: 'UTC',
+            signal: controller.signal,
+          });
     await expect(reading).rejects.toMatchObject({ name: 'AbortError' });
     expect(handle.fd).toBe(-1);
   });
@@ -388,7 +470,10 @@ describe('reading files', () => {
     const file = join(dir, 'old.jsonl');
     await writeFile(file, line('2026-12-02T01:00:00Z', 10));
     await utimes(file, new Date('2026-11-01T00:00:00Z'), new Date('2026-11-01T00:00:00Z'));
-    const result = await testDeclarativeSource(definition({ path: join(dir, '*.jsonl') }), time, { homeDir: dir });
+    const result = await testDeclarativeSource(definition({ path: join(dir, '*.jsonl') }), time, {
+      homeDir: dir,
+      timeZone: 'UTC',
+    });
     expect(result.stats.filesMatched).toBe(1);
     expect(result.stats.filesRead).toBe(0);
   });
@@ -406,7 +491,7 @@ describe('reading files', () => {
         line('2026-12-02T01:00:00Z', 20),
       ].join('\n'),
     );
-    const source = createDeclarativeSource(definition({ path }), { homeDir: dir });
+    const source = createDeclarativeSource(definition({ path }), { homeDir: dir, timeZone: 'UTC' });
     const reading = await source.read({ since: SINCE, now: NOW, signal });
     expect(reading.events.map((event) => event.tokens.input)).toEqual([20]);
     expect(reading.droppedEvents).toBe(2);
@@ -420,11 +505,11 @@ describe('reading files', () => {
     await writeFile(join(dir, 'missing.json'), '{}');
     await writeFile(join(dir, 'good.json'), `{"data":[${line('2026-12-02T03:00:00Z', 7)}]}`);
     const def = definition({ path: join(dir, '*.json'), format: 'json', records: 'data' });
-    const source = createDeclarativeSource(def, { homeDir: dir });
+    const source = createDeclarativeSource(def, { homeDir: dir, timeZone: 'UTC' });
     const reading = await source.read({ ...time, signal });
     expect(reading.events.map((event) => event.tokens.input)).toEqual([7]);
     expect(reading).toMatchObject({ unreadableFiles: 3 });
-    expect((await testDeclarativeSource(def, time, { homeDir: dir })).stats).toMatchObject({
+    expect((await testDeclarativeSource(def, time, { homeDir: dir, timeZone: 'UTC' })).stats).toMatchObject({
       filesTooLarge: 1,
       filesRead: 3,
       unparseable: 2,
@@ -434,7 +519,7 @@ describe('reading files', () => {
   it.each(['json', 'jsonl', 'csv'])('counts %s read errors but ignores vanished files', async (format) => {
     const path = join(dir, 'usage.' + format);
     await writeFile(path, '');
-    const source = createDeclarativeSource(definition({ path, format }), { homeDir: dir });
+    const source = createDeclarativeSource(definition({ path, format }), { homeDir: dir, timeZone: 'UTC' });
     vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }));
     expect(await source.read({ ...time, signal })).toEqual({ events: [], unreadableFiles: 1 });
     vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error('gone'), { code: 'ENOENT' }));
@@ -444,7 +529,10 @@ describe('reading files', () => {
   it.each(['', '{"ts":'])('reads JSONL without a file warning for tail %j', async (tail) => {
     const path = join(dir, 'usage.jsonl');
     await writeFile(path, line('2026-12-02T03:00:00Z', 7) + '\n' + tail);
-    const reading = await createDeclarativeSource(definition({ path }), { homeDir: dir }).read({ ...time, signal });
+    const reading = await createDeclarativeSource(definition({ path }), { homeDir: dir, timeZone: 'UTC' }).read({
+      ...time,
+      signal,
+    });
     expect(reading.events).toHaveLength(1);
     expect(reading).not.toHaveProperty('unreadableFiles');
   });
@@ -455,7 +543,7 @@ describe('reading files', () => {
       JSON.stringify({ data: [{ ts: '2026-12-02T03:00:00Z', usage: { in: 3, out: 4 } }, { nothing: true }] }),
     );
     const def = definition({ path: join(dir, 'usage.json'), format: 'json', records: 'data' });
-    const { stats, sample } = await testDeclarativeSource(def, time, { homeDir: dir });
+    const { stats, sample } = await testDeclarativeSource(def, time, { homeDir: dir, timeZone: 'UTC' });
     expect(sample.map((event) => event.model)).toEqual(['my-tool']);
     expect(stats.skipped).toMatchObject({ 'no-time': 0, 'no-usage': 1 });
   });
@@ -463,7 +551,7 @@ describe('reading files', () => {
   it('counts a JSON document without a record array as unparseable', async () => {
     await writeFile(join(dir, 'usage.json'), JSON.stringify({ data: 'nope' }));
     const def = definition({ path: join(dir, 'usage.json'), format: 'json', records: 'data' });
-    expect((await testDeclarativeSource(def, time, { homeDir: dir })).stats.unparseable).toBe(1);
+    expect((await testDeclarativeSource(def, time, { homeDir: dir, timeZone: 'UTC' })).stats.unparseable).toBe(1);
   });
 
   it('reads CSV files by column name', async () => {
@@ -474,7 +562,11 @@ describe('reading files', () => {
       format: 'csv',
       fields: { time: 'when', input: 'usage.in', cost: 'cost' },
     });
-    const reading = await createDeclarativeSource(def, { homeDir: dir }).read({ since: SINCE, now: NOW, signal });
+    const reading = await createDeclarativeSource(def, { homeDir: dir, timeZone: 'UTC' }).read({
+      since: SINCE,
+      now: NOW,
+      signal,
+    });
     expect(reading.events).toEqual([
       {
         at: new Date('2026-12-02T04:00:00Z'),
@@ -489,13 +581,13 @@ describe('reading files', () => {
     const path = join(dir, 'usage.csv');
     await writeFile(path, 'ts,model,usage.in\n2026-12-02T01:00:00Z,5" panel,10\n2026-12-02T02:00:00Z,x,20\n');
     const def = definition({ path, format: 'csv' });
-    const { stats, sample } = await testDeclarativeSource(def, time, { homeDir: dir });
+    const { stats, sample } = await testDeclarativeSource(def, time, { homeDir: dir, timeZone: 'UTC' });
     expect(sample.map((event) => [event.tokens.input, event.model])).toEqual([
       [10, 'my-tool'],
       [20, 'x'],
     ]);
     expect(stats).toMatchObject({ records: 2, events: 2, unparseable: 0 });
-    const reading = await createDeclarativeSource(def, { homeDir: dir }).read({ ...time, signal });
+    const reading = await createDeclarativeSource(def, { homeDir: dir, timeZone: 'UTC' }).read({ ...time, signal });
     expect(reading).not.toHaveProperty('unreadableFiles');
   });
 
@@ -503,10 +595,10 @@ describe('reading files', () => {
     const path = join(dir, 'usage.csv');
     await writeFile(path, 'ts,model,usage.in\n2026-12-02T01:00:00Z,x,10\n2026-12-02T02:00:00Z,"y,20\nz,z,30\n');
     const def = definition({ path, format: 'csv' });
-    const { stats, sample } = await testDeclarativeSource(def, time, { homeDir: dir });
+    const { stats, sample } = await testDeclarativeSource(def, time, { homeDir: dir, timeZone: 'UTC' });
     expect(sample.map((event) => event.tokens.input)).toEqual([10]);
     expect(stats).toMatchObject({ records: 1, events: 1, unparseable: 1 });
-    const reading = await createDeclarativeSource(def, { homeDir: dir }).read({ ...time, signal });
+    const reading = await createDeclarativeSource(def, { homeDir: dir, timeZone: 'UTC' }).read({ ...time, signal });
     expect(reading.events).toHaveLength(1);
     expect(reading).toMatchObject({ unreadableFiles: 1 });
   });
@@ -516,7 +608,7 @@ describe('reading files', () => {
     const ts = '2026-12-02T01:00:00Z';
     // Only the leading mark is dropped: a model name containing one stays unusual and falls back to the id.
     await writeFile(path, `${BOM}[${line(ts, 1)},${line(ts, 2, `tool${BOM}-small`)}]`);
-    const source = createDeclarativeSource(definition({ path, format: 'json' }), { homeDir: dir });
+    const source = createDeclarativeSource(definition({ path, format: 'json' }), { homeDir: dir, timeZone: 'UTC' });
     const reading = await source.read({ ...time, signal });
     expect(reading.events.map((event) => [event.tokens.input, event.model])).toEqual([
       [1, 'tool-small'],
@@ -532,7 +624,10 @@ describe('reading files', () => {
       path,
       [BOM + line(ts, 1), line(ts, 2, `tool${BOM}-small`), BOM + line(ts, 3), line(ts, 4)].join('\n'),
     );
-    const { stats, sample } = await testDeclarativeSource(definition({ path }), time, { homeDir: dir });
+    const { stats, sample } = await testDeclarativeSource(definition({ path }), time, {
+      homeDir: dir,
+      timeZone: 'UTC',
+    });
     expect(sample.map((event) => [event.tokens.input, event.model])).toEqual([
       [1, 'tool-small'],
       [2, 'my-tool'],
@@ -544,14 +639,17 @@ describe('reading files', () => {
   it('removes only one leading byte order mark', async () => {
     const path = join(dir, 'usage.jsonl');
     await writeFile(path, BOM + BOM + line('2026-12-02T01:00:00Z', 1));
-    const { stats } = await testDeclarativeSource(definition({ path }), time, { homeDir: dir });
+    const { stats } = await testDeclarativeSource(definition({ path }), time, { homeDir: dir, timeZone: 'UTC' });
     expect(stats).toMatchObject({ records: 0, unparseable: 1 });
   });
 
   it.each(['ts', '"ts"'])('reads a CSV file with a byte order mark before the header %s', async (header) => {
     const path = join(dir, 'usage.csv');
     await writeFile(path, `${BOM}${header},usage.in\n2026-12-02T04:00:00Z,7\n`);
-    const { sample } = await testDeclarativeSource(definition({ path, format: 'csv' }), time, { homeDir: dir });
+    const { sample } = await testDeclarativeSource(definition({ path, format: 'csv' }), time, {
+      homeDir: dir,
+      timeZone: 'UTC',
+    });
     expect(sample.map((event) => event.tokens.input)).toEqual([7]);
   });
 
@@ -587,10 +685,13 @@ describe('reading files', () => {
     await writeFile(join(dir, 'f.jsonl'), line('2026-12-02T01:00:00Z', 10));
     const limits = { maxDepth: 1, maxFiles: 1 };
     const def = definition({ path: join(dir, '*.jsonl') });
-    const reading = await createDeclarativeSource(def, { homeDir: dir, limits }).read({ ...time, signal });
+    const reading = await createDeclarativeSource(def, { homeDir: dir, timeZone: 'UTC', limits }).read({
+      ...time,
+      signal,
+    });
     expect(reading.events.map((event) => event.tokens.input)).toEqual([10]);
     expect(reading).not.toHaveProperty('unreadableFiles');
-    const { stats } = await testDeclarativeSource(def, time, { homeDir: dir, limits });
+    const { stats } = await testDeclarativeSource(def, time, { homeDir: dir, timeZone: 'UTC', limits });
     expect(stats).toMatchObject({ filesMatched: 9, filesRead: 1 });
   });
 
@@ -600,7 +701,10 @@ describe('reading files', () => {
     }
     const def = definition({ path: join(dir, '*.jsonl') });
     const read = (maxFiles: number) =>
-      createDeclarativeSource(def, { homeDir: dir, limits: { maxDepth: 1, maxFiles } }).read({ ...time, signal });
+      createDeclarativeSource(def, { homeDir: dir, timeZone: 'UTC', limits: { maxDepth: 1, maxFiles } }).read({
+        ...time,
+        signal,
+      });
     const limited = await read(2);
     expect(limited.events).toHaveLength(2);
     expect(limited.unreadableFiles).toBe(1);
@@ -612,7 +716,10 @@ describe('reading files', () => {
   it('honours an aborted signal', async () => {
     const controller = new AbortController();
     controller.abort();
-    const source = createDeclarativeSource(definition({ path: join(dir, '*.jsonl') }), { homeDir: dir });
+    const source = createDeclarativeSource(definition({ path: join(dir, '*.jsonl') }), {
+      homeDir: dir,
+      timeZone: 'UTC',
+    });
     await expect(source.read({ since: SINCE, now: NOW, signal: controller.signal })).rejects.toThrow();
   });
 
