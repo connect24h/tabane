@@ -15,6 +15,28 @@ it('formats weekly history reset timestamps in the selected zone and shows cycle
   expect(html).toMatch(/<text[^>]*y="178"/);
 });
 
+it.each([
+  { lang: 'ja', current: '途中', completed: '終了', day: '12/10' },
+  { lang: 'en', current: 'In progress', completed: 'Completed', day: '10/12' },
+] as const)(
+  'labels only unanimously current weekly columns as in progress in $lang',
+  ({ lang, current, completed, day }) => {
+    const base = syntheticDashboardInput(lang).windows.find((account) => account.history.length > 0)!;
+    const ended = { resetsAt: '2026-12-03T10:00:00Z', usedPercent: 80, inProgress: false };
+    const active = { resetsAt: '2026-12-10T11:30:00Z', usedPercent: 30, inProgress: true };
+    const first = { ...base, source: 'claude', history: [ended, active] };
+    const second = { ...base, source: 'codex', history: [ended] };
+    const mixed = historyChart([first, second], lang, 'UTC');
+    expect(mixed.children.filter((node) => node.tag === 'text').at(-1)?.text).toBe(day);
+    const titles = mixed.children.filter((node) => node.tag === 'g').map((bar) => bar.children[0]?.text);
+    expect(titles[1]).toContain(`11:30 · ${current}`);
+    expect(titles[2]).toContain(`10:00 · ${completed}`);
+
+    const ongoing = historyChart([first, { ...second, history: [active] }], lang, 'UTC');
+    expect(ongoing.children.filter((node) => node.tag === 'text').at(-1)?.text).toBe(current);
+  },
+);
+
 it('keeps weekly chart bars and their legend in the same fixed source order', () => {
   const input = syntheticDashboardInput();
   const base = input.windows.find((account) => account.history.length > 0)!;

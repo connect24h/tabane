@@ -187,6 +187,9 @@ export function historyChart(accounts: readonly AccountWindow[], lang: Lang, tim
   for (const [index, cycle] of firstHistory.entries()) {
     const column = index + 12 - firstHistory.length;
     if (column % 3 !== 0 && column !== 11) continue;
+    // Histories align at the right edge, so shorter series may have no bar in this column.
+    const offsetFromEnd = index - firstHistory.length;
+    const allInProgress = series.every(({ account }) => account.history.at(offsetFromEnd)?.inProgress !== false);
     const day = new Intl.DateTimeFormat(lang === 'ja' ? 'ja-JP' : 'en-GB', {
       timeZone,
       month: 'numeric',
@@ -200,7 +203,7 @@ export function historyChart(accounts: readonly AccountWindow[], lang: Lang, tim
           y: height + 18,
           'text-anchor': column === 11 ? 'end' : 'middle',
         },
-        cycle.inProgress ? t.currentCycle : day,
+        allInProgress ? t.currentCycle : day,
       ),
     );
   }
