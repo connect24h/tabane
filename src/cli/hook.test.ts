@@ -120,6 +120,36 @@ it('accepts a Claude account flag, falls back to the environment, and ignores in
   expect(text).not.toMatch(/invalid@label|also invalid|INVALID/);
 });
 
+describe('hook --print', () => {
+  it('prints Claude percentages when the snapshot cannot be saved', async () => {
+    await writeFile(stateHome, 'blocked');
+    const stdin = JSON.stringify({
+      rate_limits: { five_hour: { used_percentage: 42 }, seven_day: { used_percentage: 63 } },
+    });
+    expect(await invoke(['claude-statusline', '--print'], stdin)).toEqual({
+      code: 0,
+      stdout: '5h 42% · 7d 63%\n',
+      stderr: '',
+    });
+  });
+
+  it('stays silent when Claude supplies no usable windows', async () => {
+    expect(await invoke(['claude-statusline', '--print'], '{"rate_limits":{}}')).toEqual({
+      code: 0,
+      stdout: '',
+      stderr: '',
+    });
+  });
+
+  it('stays silent when Antigravity keeps a newer quota cycle', async () => {
+    const quota = (reset: string) =>
+      JSON.stringify({ quota: { 'gemini-5h': { remaining_fraction: 0.25, reset_time: reset } } });
+    const args = ['agy-statusline', '--print'];
+    expect(await invoke(args, quota('2026-12-03T16:00:00Z'))).toEqual({ code: 0, stdout: '5h 75%\n', stderr: '' });
+    expect(await invoke(args, quota('2026-12-03T10:00:00Z'))).toEqual({ code: 0, stdout: '', stderr: '' });
+  });
+});
+
 describe('rich status lines', () => {
   it('promotes token counts to millions when thousands round to 1000.0', async () => {
     const line = await rich('claude', {

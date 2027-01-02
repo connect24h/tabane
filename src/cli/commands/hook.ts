@@ -98,7 +98,7 @@ export async function hookCommand(args: readonly string[], io: CliIO): Promise<n
       (provider === 'agy'
         ? saveAgyStatus(input, io.context, { account })
         : saveClaudeStatus(input, io.context, { account })
-      ).catch(() => false),
+      ).catch(() => undefined),
       captureHookWorkspaces(io.context),
     ]);
     if (values.rich) {
@@ -107,7 +107,8 @@ export async function hookCommand(args: readonly string[], io: CliIO): Promise<n
       if (text !== '') io.stdout.write(text + '\n');
       return 0;
     }
-    if (!saved || !values.print) return 0;
+    // Only an explicit false suppresses output. Storage errors still allow rendering from stdin.
+    if (saved === false || !values.print) return 0;
     const text = provider === 'agy' ? agyStatusText(input) : claudeStatusText(input);
     if (text !== '') io.stdout.write(`${text}\n`);
   } catch {
